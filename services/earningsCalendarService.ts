@@ -24,7 +24,8 @@ export const shiftWeek = (weekStart: string, weeks: number): string => {
 
 // Same-origin route (server/earningsCalendar.ts), which reads Nasdaq's calendar server-side.
 export const fetchEarningsWeek = async (weekStart: string, signal?: AbortSignal): Promise<EarningsWeek> => {
-  const response = await fetch(`/api/earnings-calendar?week=${encodeURIComponent(weekStart)}`, { signal });
+  // Version the response shape to bypass older cached calendars without exchange metadata.
+  const response = await fetch(`/api/earnings-calendar?week=${encodeURIComponent(weekStart)}&v=2`, { signal, cache: 'no-cache' });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.error?.message || `Earnings calendar lookup failed (${response.status}).`);
   // A server without this route answers with the app's index.html instead - restart `vite dev`
@@ -39,12 +40,14 @@ export interface EarningsFilter {
   mine: Set<string> | null; // only these tickers, when set
   minMarketCap: number;
   query: string;
+  exchange?: string;
 }
 
 export const filterEarnings = (events: EarningsEvent[], filter: EarningsFilter): EarningsEvent[] => {
   const query = filter.query.trim().toUpperCase();
   return events.filter(event =>
     (!filter.mine || filter.mine.has(event.symbol))
+    && (!filter.exchange || (event.exchange || 'Unknown') === filter.exchange)
     && (filter.minMarketCap <= 0 || (event.marketCap ?? 0) >= filter.minMarketCap)
     && (!query || event.symbol.startsWith(query) || event.name.toUpperCase().includes(query)));
 };

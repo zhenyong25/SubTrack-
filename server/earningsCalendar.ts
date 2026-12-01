@@ -3,6 +3,8 @@
 // sends no CORS headers, so it's fetched here server-side. It refuses requests without browser-
 // like headers, and can hang instead of failing, hence the headers and the timeout.
 
+import { fetchUsStockExchanges } from './usStockExchanges';
+
 const NASDAQ_EARNINGS_ENDPOINT = 'https://api.nasdaq.com/api/calendar/earnings';
 const NASDAQ_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
@@ -18,6 +20,7 @@ export type EarningsTime = 'bmo' | 'amc' | 'unknown'; // before market open, aft
 export interface EarningsEvent {
   date: string; // YYYY-MM-DD, New York
   symbol: string;
+  exchange?: string | null;
   name: string;
   time: EarningsTime;
   marketCap: number | null;
@@ -35,6 +38,7 @@ export interface EarningsWeek {
   days: string[];
   events: EarningsEvent[];
   failedDays: string[];
+  exchangeLookupFailed?: boolean;
 }
 
 interface NasdaqRow {
@@ -112,7 +116,7 @@ export const handleEarningsCalendar = async (request: Request): Promise<Response
   }
 
   const days = weekDays(requested);
-  const results = await Promise.allSettled(days.map(fetchDay));
+  const [results, listing] = await Promise.all([Promise.allSettled(days.map(fetchDay)), fetchUsStockExchanges()]);
   const failedDays = days.filter((_, index) => results[index].status === 'rejected');
   if (failedDays.length === days.length) {
     const reason = (results[0] as PromiseRejectedResult).reason;
@@ -122,9 +126,11 @@ export const handleEarningsCalendar = async (request: Request): Promise<Response
   const week: EarningsWeek = {
     weekStart: days[0],
     days,
-    events: results.flatMap(result => (result.status === 'fulfilled' ? result.value : [])),
+    events: results.flatMap(result => (result.status === 'fulfilled' ? result.value : []))
+      .map(event => ({ ...event, exchange: listing.exchanges.get(event.symbol) || null })),
     failedDays,
+    exchangeLookupFailed: !listing.complete,
   };
   // Estimates and results change through the day, but not by the minute.
-  return Response.json(week, { headers: { 'Cache-Control': failedDays.length ? 'no-store' : 'public, max-age=900' } });
+  return Response.json(week, { headers: { 'Cache-Control': failedDays.length || !listing.complete ? 'no-store' : 'public, max-age=900' } });
 };

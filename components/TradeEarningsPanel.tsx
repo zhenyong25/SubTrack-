@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Crosshair, Loader2, Moon, Plus, Search, Sun, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crosshair, Loader2, Moon, Plus, RefreshCw, Search, Sun, X } from 'lucide-react';
 import { getInvestmentLogoUrls } from '../services/investmentLogoService';
 import { normalizeTickerSymbol } from '../services/stockQuoteService';
 import {
@@ -50,11 +50,13 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [mineOnly, setMineOnly] = useState(false);
-  const [minMarketCap, setMinMarketCap] = useState(10e9);
+  const [minMarketCap, setMinMarketCap] = useState(0);
+  const [exchange, setExchange] = useState('');
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<string[]>([]);
   const [selected, setSelected] = useState<EarningsEvent | null>(null);
-  const cache = useRef(new Map<string, EarningsWeek>());
+  const [refresh, setRefresh] = useState(0);
+  const cache = useRef(new Map<string, { data: EarningsWeek; fetchedAt: number }>());
 
   const watchlist = useMemo(() => new Set(rules.watchlist.map(normalizeTickerSymbol)), [rules.watchlist]);
   const mine = useMemo(() => new Set([...watchlist, ...holdingSymbols.map(normalizeTickerSymbol)]), [watchlist, holdingSymbols]);
@@ -64,19 +66,29 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
     setSelected(null);
     setExpanded([]);
     setError('');
-    if (cached) { setWeek(cached); return; }
+    if (cached && Date.now() - cached.fetchedAt < 5 * 60 * 1000) { setWeek(cached.data); setLoading(false); return; }
     const controller = new AbortController();
     setLoading(true);
+    setWeek(null);
     fetchEarningsWeek(weekStart, controller.signal)
-      .then(data => { if (!data.failedDays.length) cache.current.set(weekStart, data); setWeek(data); })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        if (!data.failedDays.length && !data.exchangeLookupFailed && data.events.every(event => event.exchange !== undefined)) {
+          cache.current.set(weekStart, { data, fetchedAt: Date.now() });
+        }
+        setWeek(data);
+      })
       .catch(reason => { if (!controller.signal.aborted) { setWeek(null); setError(reason instanceof Error ? reason.message : 'Could not load the earnings calendar.'); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [weekStart]);
+  }, [weekStart, refresh]);
+
+  useEffect(() => { setSelected(null); setExpanded([]); }, [exchange, minMarketCap, mineOnly, query]);
 
   const days = week?.days || weekDays(weekStart);
   // "My tickers" ignores the size filter - a small holding is still worth knowing about.
-  const visible = useMemo(() => filterEarnings(week?.events || [], { mine: mineOnly ? mine : null, minMarketCap: mineOnly ? 0 : minMarketCap, query }), [week, mineOnly, mine, minMarketCap, query]);
+  const visible = useMemo(() => filterEarnings(week?.events || [], { mine: mineOnly ? mine : null, minMarketCap: mineOnly ? 0 : minMarketCap, query, exchange }), [week, mineOnly, mine, minMarketCap, query, exchange]);
+  const exchanges = useMemo(() => Array.from(new Set((week?.events || []).map(event => event.exchange || 'Unknown'))).sort(), [week]);
   const groups = useMemo(() => groupEarnings(visible, days), [visible, days]);
   const mineThisWeek = useMemo(() => (week?.events || []).filter(event => mine.has(event.symbol)), [week, mine]);
   const thisWeek = defaultWeekStart(today);
@@ -87,6 +99,7 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
       title="Earnings calendar"
       action={(
         <div className="flex items-center gap-1">
+          <button type="button" disabled={loading} onClick={() => { cache.current.delete(weekStart); setRefresh(value => value + 1); }} aria-label="Refresh earnings" title="Refresh reports and exchange labels" className="rounded-lg border border-border p-2 text-secondary hover:text-textMain disabled:opacity-40"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
           <button type="button" onClick={() => setWeekStart(shiftWeek(weekStart, -1))} aria-label="Previous week" className="rounded-lg border border-border p-2 text-secondary hover:text-textMain"><ChevronLeft size={15} /></button>
           <span className="min-w-[132px] text-center text-sm font-bold tabular-nums text-textMain">
             {dayLabel(days[0], { month: 'short', day: 'numeric' })} – {dayLabel(days[4], { month: 'short', day: 'numeric' })}
@@ -98,7 +111,7 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
     >
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex gap-1 rounded-xl border border-border bg-background p-1" role="group" aria-label="Which companies">
-          {[{ id: false, label: 'All' }, { id: true, label: `My tickers${mineThisWeek.length ? ` (${mineThisWeek.length})` : ''}` }].map(option => (
+          {[{ id: false, label: 'All companies' }, { id: true, label: `My tickers${mineThisWeek.length ? ` (${mineThisWeek.length})` : ''}` }].map(option => (
             <button key={String(option.id)} type="button" aria-pressed={mineOnly === option.id} onClick={() => setMineOnly(option.id)}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${mineOnly === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>
               {option.label}
@@ -109,11 +122,24 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
           className="rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-textMain disabled:opacity-40 [color-scheme:light] dark:[color-scheme:dark]">
           {CAP_FILTERS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
+        <select value={exchange} onChange={event => setExchange(event.target.value)} aria-label="Listing exchange"
+          className="rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-textMain [color-scheme:light] dark:[color-scheme:dark]">
+          <option value="">All exchanges</option>
+          {Array.from(new Set(['Nasdaq', 'NYSE', 'NYSE American', ...exchanges, ...(exchange ? [exchange] : [])])).map(value => <option key={value} value={value}>{value === 'Unknown' ? 'Exchange unknown' : value}</option>)}
+        </select>
         <div className="relative min-w-[160px] flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary" />
           <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Find a ticker or company" aria-label="Find a ticker or company" className={`${INPUT_CLASS} !py-2 pl-8 text-xs`} />
         </div>
       </div>
+
+      {week && !loading && (
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-secondary">
+          <span>US earnings across exchanges · Showing {visible.length} of {week.events.length} reports in this week's feed{week.failedDays.length ? ' (partial week)' : ''}.</span>
+          {(mineOnly || minMarketCap > 0 || query || exchange) && <button type="button" onClick={() => { setMineOnly(false); setMinMarketCap(0); setQuery(''); setExchange(''); }} className="font-bold text-primary">Clear filters</button>}
+          {(week.exchangeLookupFailed || week.events.some(event => event.exchange === undefined)) && <span>Exchange lookup is temporarily unavailable for some reports. Refresh to retry; All exchanges includes them.</span>}
+        </p>
+      )}
 
       {selected && (
         <EarningsDetail event={selected} watched={watchlist.has(selected.symbol)} held={mine.has(selected.symbol) && !watchlist.has(selected.symbol)}
@@ -143,7 +169,7 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
                   </p>
                   <span className="text-[10px] font-bold text-secondary">{day === today ? 'Today · ' : ''}{count}</span>
                 </div>
-                {count === 0 && <p className="mt-3 text-[11px] text-secondary">No reports{mineOnly || minMarketCap || query ? ' match' : ''}.</p>}
+                {count === 0 && <p className="mt-3 text-[11px] text-secondary">{week.failedDays.includes(day) ? 'Reports unavailable.' : `No reports${mineOnly || minMarketCap || query || exchange ? ' match' : ''}.`}</p>}
                 {(['bmo', 'amc', 'unknown'] as const).map(slot => {
                   const list = slots[slot];
                   if (list.length === 0) return null;
@@ -160,10 +186,11 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
                           const result = earningsResult(event);
                           const isSelected = selected?.symbol === event.symbol && selected.date === event.date;
                           return (
-                            <button key={event.symbol} type="button" onClick={() => setSelected(isSelected ? null : event)} title={`${event.name} · ${formatMarketCap(event.marketCap)}`}
+                            <button key={event.symbol} type="button" onClick={() => setSelected(isSelected ? null : event)} title={`${event.name} · ${event.exchange || 'Exchange unknown'} · ${formatMarketCap(event.marketCap)}`}
                               className={`relative flex min-w-0 flex-col items-center gap-1 rounded-xl border bg-surface px-1 py-1.5 hover:border-primary ${isSelected ? 'border-primary ring-2 ring-primary' : mine.has(event.symbol) ? 'border-primary' : 'border-border'}`}>
                               <TickerLogo symbol={event.symbol} />
                               <span className="w-full truncate text-center text-[10px] font-bold text-textMain">{event.symbol}</span>
+                              <span className="w-full truncate text-center text-[9px] text-secondary" title={event.exchange ? `Listed on ${event.exchange}` : 'Listing exchange unavailable; included under All exchanges'}>{event.exchange || 'Unverified'}</span>
                               {result !== 'pending' && <span className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${RESULT_TONES[result]}`} aria-label={result} />}
                             </button>
                           );
@@ -185,7 +212,7 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
       )}
 
       <p className="mt-3 text-[10px] text-secondary">
-        From Nasdaq's public earnings calendar, unofficial and sometimes late to update - confirm the date on the company's investor-relations page. Highlighted tiles are your watchlist and holdings; a dot shows a beat (green) or miss (red) against the EPS estimate. Gaps around earnings can blow straight through a stop.
+        Earnings data from Nasdaq covers companies listed on Nasdaq, NYSE and other US exchanges; coverage may be incomplete. Exchange labels use Nasdaq Trader's current listing directory. Dates may be estimated or change; confirm on the company's investor-relations page. Highlighted tiles are your watchlist and holdings; a dot shows an EPS beat (green) or miss (red).
       </p>
     </Panel>
   );
@@ -194,6 +221,7 @@ const TradeEarningsPanel: React.FC<TradeEarningsPanelProps> = ({ rules, holdingS
 const EarningsDetail: React.FC<{ event: EarningsEvent; watched: boolean; held: boolean; onClose: () => void; onPlan: () => void; onWatch: () => void }> = ({ event, watched, held, onClose, onPlan, onWatch }) => {
   const result = earningsResult(event);
   const facts = [
+    { label: 'Exchange', value: event.exchange || 'Unknown' },
     { label: 'Market cap', value: formatMarketCap(event.marketCap) },
     { label: 'Quarter', value: event.fiscalQuarter || '—' },
     { label: 'EPS estimate', value: formatEps(event.epsEstimate), note: event.estimateCount ? `${event.estimateCount} analyst${event.estimateCount === 1 ? '' : 's'}` : undefined },

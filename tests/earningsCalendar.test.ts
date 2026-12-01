@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseExchangeDirectory } from '../server/usStockExchanges';
 import { handleEarningsCalendar, normalizeNasdaqRow, parseEarningsTime, parseNasdaqNumber, weekDays } from '../server/earningsCalendar';
 import { defaultWeekStart, earningsResult, filterEarnings, formatEps, formatMarketCap, groupEarnings, shiftWeek, type EarningsEvent } from '../services/earningsCalendarService';
 
@@ -68,10 +69,46 @@ test('formats and scores results', () => {
   assert.equal(earningsResult(event('A', '2026-10-26', 'bmo', 1)), 'pending');
 });
 
-test('route fetches the week and reports days that failed', async () => {
+test('directory maps US exchanges and class-share aliases, skipping test issues', () => {
+  const directory = parseExchangeDirectory('ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol\nHD|Home Depot|N|HD|N|100|N|HD\nMOG.A|Moog|N|MOG.A|N|100|N|MOG.A\nSMALL|Small|A|SMALL|N|100|N|SMALL\nTEST|Test|N|TEST|N|100|Y|TEST\nFile Creation Time: 1234|||||||', false);
+  assert.equal(directory.get('HD'), 'NYSE');
+  assert.equal(directory.get('MOG.A'), 'NYSE');
+  assert.equal(directory.get('SMALL'), 'NYSE American');
+  assert.equal(directory.has('TEST'), false);
+  assert.equal(directory.size, 3);
+  assert.equal(parseExchangeDirectory('Symbol|Test Issue\nNVDA|N', true).get('NVDA'), 'Nasdaq');
+  assert.throws(() => parseExchangeDirectory('<html>Unavailable</html>', true));
+});
+
+test('all sizes includes small and unknown-cap companies across exchanges', () => {
+  const events = [event('HD', '2026-10-26', 'bmo', 400e9, { exchange: 'NYSE' }), event('NVDA', '2026-10-26', 'amc', 1e12, { exchange: 'Nasdaq' }), event('SMALL', '2026-10-26', 'bmo', null, { exchange: 'NYSE American' }), event('UNKNOWN', '2026-10-26', 'unknown', 1e8)];
+  assert.equal(filterEarnings(events, { mine: null, minMarketCap: 0, query: '' }).length, 4);
+  assert.deepEqual(filterEarnings(events, { mine: null, minMarketCap: 0, query: '', exchange: 'NYSE' }).map(e => e.symbol), ['HD']);
+  assert.deepEqual(filterEarnings(events, { mine: null, minMarketCap: 0, query: '', exchange: 'Unknown' }).map(e => e.symbol), ['UNKNOWN']);
+});
+
+test('directory failure keeps earnings available without guessing an exchange', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string) => input.includes('SymDir')
+    ? new Response('unavailable', { status: 503 })
+    : Response.json({ data: { rows: [{ symbol: 'HD' }] } })) as typeof fetch;
+  try {
+    const response = await handleEarningsCalendar(new Request('http://localhost/api/earnings-calendar?week=2026-10-26'));
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.events.length, 5);
+    assert.equal(body.events[0].exchange, null);
+    assert.equal(body.exchangeLookupFailed, true);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('route fetches the week, adds exchanges and reports days that failed', async () => {
   const realFetch = globalThis.fetch;
   const requested: string[] = [];
   globalThis.fetch = (async (input: string) => {
+    if (input.includes('nasdaqlisted.txt')) return new Response('Symbol|Test Issue\nNVDA|N');
+    if (input.includes('otherlisted.txt')) return new Response('ACT Symbol|Exchange|Test Issue\nKO|N|N');
     const date = new URL(input).searchParams.get('date')!;
     requested.push(date);
     if (date === '2026-10-30') return new Response('blocked', { status: 403 });
@@ -86,6 +123,8 @@ test('route fetches the week and reports days that failed', async () => {
     assert.equal(body.weekStart, '2026-10-26');
     assert.deepEqual(body.failedDays, ['2026-10-30']);
     assert.deepEqual(body.events.map((e: EarningsEvent) => e.symbol), ['KO']);
+    assert.equal(body.events[0].exchange, 'NYSE');
+    assert.equal(body.exchangeLookupFailed, false);
     assert.equal((await handleEarningsCalendar(new Request('http://localhost/api/earnings-calendar?week=soon'))).status, 400);
   } finally { globalThis.fetch = realFetch; }
 });
