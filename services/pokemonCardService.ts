@@ -26,7 +26,16 @@ export interface PokemonTrackedCard {
   catalogSourceUrl?: string;
   pokedexNumber?: number;
   englishSpeciesName?: string;
+  photos?: SlabPhoto[];
 }
+// Your own photos of the card, in the private Supabase bucket (services/pokemonPhotoService.ts).
+export type SlabPhotoSlot = 'front' | 'back' | 'beforeFront' | 'beforeBack';
+export interface SlabPhoto { slot: SlabPhotoSlot; path: string; type: string; size: number; uploadedAt: string }
+export const SLAB_PHOTO_SLOTS: Array<{ slot: SlabPhotoSlot; label: string }> = [
+  { slot: 'front', label: 'Graded front' }, { slot: 'back', label: 'Graded back' },
+  { slot: 'beforeFront', label: 'Before grading - front' }, { slot: 'beforeBack', label: 'Before grading - back' },
+];
+export const slabPhoto = (card: Pick<PokemonTrackedCard, 'photos'>, slot: SlabPhotoSlot) => card.photos?.find(photo => photo.slot === slot);
 export const CARD_GRADES: CardGrade[] = ['Raw', ...Array.from({ length: 10 }, (_, i) => `PSA ${i + 1}` as CardGrade)];
 export function safeMarketUrl(value: string): string | undefined {
   try { const url = new URL(value); return ['https:', 'http:'].includes(url.protocol) ? url.href : undefined; } catch { return undefined; }

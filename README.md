@@ -111,7 +111,6 @@ For account sync or optional integrations, copy [.env.example](.env.example) to 
 | `VITE_VAPID_PUBLIC_KEY` | Optional web-push subscription setup | Frontend build |
 | `HF_TOKEN` | Hugging Face statement-text parsing | Local dev server / application Worker secret |
 | `SOLANA_RPC_URL` | Optional Solana wallet RPC endpoint | Local dev server / application Worker secret |
-| `PSA_API_TOKEN` | Optional PSA certificate lookup token | Local dev server / application Worker secret |
 | `GEMINI_API_KEY` | Optional legacy subscription suggestions | Build-time value; the current implementation includes it in browser JavaScript |
 
 Values prefixed with `VITE_` are public build-time configuration. Keep service-role keys and server tokens in server/Worker secrets.

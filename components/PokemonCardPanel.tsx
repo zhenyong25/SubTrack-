@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Pencil, Trash2, ExternalLink, Download, Search, Loader2 } from 'lucide-react';
-import { CARD_GRADES, latestPokemonPrices, safeMarketUrl, type PokemonTrackedCard, type PokemonPrice } from '../services/pokemonCardService';
+import React, { useEffect, useRef, useState } from 'react';
+import { Plus, Pencil, Trash2, ExternalLink, Download, LayoutList, GalleryHorizontal } from 'lucide-react';
+import { CARD_GRADES, latestPokemonPrices, safeMarketUrl, slabPhoto, type PokemonTrackedCard, type PokemonPrice } from '../services/pokemonCardService';
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
-import { fetchPsaCert } from '../services/pokemonMarketService';
+import { removeSlabPhotos, slabPhotoUrls } from '../services/pokemonPhotoService';
 import PokemonCardPicker from './PokemonCardPicker';
 import PokemonMarketPanel from './PokemonMarketPanel';
+import { SlabGallery, SlabPhotoFields, psaCertUrl } from './PokemonSlabPhotos';
 
 const input = 'w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-textMain';
 const button = 'inline-flex items-center justify-center gap-2 rounded-xl border border-border px-3 py-2 text-sm font-bold hover:border-primary disabled:opacity-40';
@@ -23,27 +24,27 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const [history, setHistory] = useState<string | null>(null);
-  const [lookup, setLookup] = useState<{ busy: boolean; message: string; failed?: boolean }>({ busy: false, message: '' });
-  const [pickerVersion, setPickerVersion] = useState(0); // remounts the picker after a PSA lookup fills the card
-  // Fills the card from PSA's record for the certificate on the slab's label.
-  async function lookUpCertificate() {
-    if (!draft || lookup.busy) return;
-    if (!/^\d{5,12}$/.test(draft.certificate.trim())) { setLookup({ busy: false, message: 'Enter the certificate number printed on the PSA label (digits only).', failed: true }); return; }
-    setLookup({ busy: true, message: '' }); setError('');
-    try {
-      const slab = await fetchPsaCert(draft.certificate);
-      const halfGrade = slab.grade !== null && /\.5\s*$/.test(slab.gradeLabel) ? `PSA label: ${slab.gradeLabel}` : '';
-      setDraft(current => current && {
-        ...current, certificate: slab.certificate, name: slab.name, set: slab.set, number: slab.number, language: slab.language,
-        grade: slab.grade ? `PSA ${slab.grade}` : current.grade,
-        notes: current.notes || [slab.year, slab.variety, halfGrade].filter(Boolean).join(' · '),
-        catalogId: undefined, catalogSetId: undefined, imageUrl: undefined, rarity: undefined, catalogSourceUrl: undefined, pokedexNumber: undefined, englishSpeciesName: undefined,
-      });
-      setPickerVersion(version => version + 1);
-      setLookup({ busy: false, message: `Found ${slab.name} · ${slab.gradeLabel || 'grade not listed'}${slab.population ? ` · PSA population ${slab.population.toLocaleString()}` : ''}. Check the details, then save.` });
-    } catch (e) {
-      setLookup({ busy: false, message: e instanceof Error ? e.message : 'PSA could not be reached.', failed: true });
-    }
+  const [view, setView] = useState<'list' | 'gallery'>('list');
+  const [urls, setUrls] = useState<Record<string, string>>({}); // photo path -> signed link or local preview
+  const requested = useRef(new Set<string>());
+  const uploads = useRef<string[]>([]); // photos uploaded while the open form is unsaved
+
+  // Sign links for photos not shown yet. Signed links last an hour - longer than a typical visit.
+  const missing = [...cards, ...(draft ? [draft] : [])].flatMap(card => (card.photos || []).map(photo => photo.path)).filter(path => !requested.current.has(path));
+  useEffect(() => {
+    if (!missing.length) return;
+    missing.forEach(path => requested.current.add(path));
+    slabPhotoUrls(missing).then(found => setUrls(current => ({ ...found, ...current }))).catch(e => setError(e instanceof Error ? e.message : 'Could not load your card photos.'));
+  }, [missing.join('|')]);
+
+  function openForm(card: PokemonTrackedCard) { uploads.current = []; setDraft({ ...card }); setError(''); }
+  // Cancel discards this form's uploads; Save also deletes the saved photos it replaced or removed.
+  function closeForm(saved?: PokemonTrackedCard) {
+    const previous = cards.find(c => c.id === (saved || draft)?.id)?.photos?.map(photo => photo.path) || [];
+    const keep = new Set(saved ? saved.photos?.map(photo => photo.path) : previous);
+    void removeSlabPhotos([...uploads.current, ...previous].filter(path => !keep.has(path)));
+    uploads.current = [];
+    setDraft(null);
   }
   useEffect(() => {
     let active = true;
@@ -65,42 +66,47 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   return <section className="rounded-3xl border border-border bg-surface p-4 sm:p-6 space-y-5 text-textMain">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-xl font-extrabold">Pokémon card tracker</h2><p className="mt-1 text-sm text-secondary">Your high-value cards and PSA slabs, with market quotes fetched automatically from free sources.</p><p className="mt-1 text-xs text-secondary">Portfolio total stays manually entered. These reference prices do not change your holdings or net worth.</p></div>
-      <div className="flex gap-2"><button className={button} onClick={backup} disabled={!cards.length}><Download size={15} />Backup JSON</button><button className={button} disabled={!store || busy} onClick={() => { setDraft(blankCard()); setLookup({ busy: false, message: '' }); setError(''); }}><Plus size={15} />Add card</button></div>
+      <div className="flex gap-2"><button className={button} onClick={backup} disabled={!cards.length}><Download size={15} />Backup JSON</button><button className={button} disabled={!store || busy} onClick={() => { if (draft) closeForm(); openForm(blankCard()); }}><Plus size={15} />Add card</button></div>
     </div>
     <p className="text-xs text-secondary" role="status">{notice} Market quotes refresh automatically while this section is open.</p>
     {error && !draft && <p role="alert" className="text-sm text-red-500">{error}</p>}
-    <div className="flex flex-wrap gap-3"><input className={`${input} sm:!w-80`} aria-label="Search tracked cards" placeholder="Search name, set, number or PSA certificate" value={query} onChange={e => setQuery(e.target.value)} /><select className={`${input} !w-auto`} aria-label="Filter owned grade" value={filter} onChange={e => setFilter(e.target.value)}><option>All</option><option value="Raw">Owned raw</option><option value="PSA">Owned PSA slabs</option></select><span className="self-center text-xs text-secondary">{cards.length} tracked cards</span></div>
+    <div className="flex flex-wrap gap-3"><input className={`${input} sm:!w-80`} aria-label="Search tracked cards" placeholder="Search name, set, number or PSA certificate" value={query} onChange={e => setQuery(e.target.value)} /><select className={`${input} !w-auto`} aria-label="Filter owned grade" value={filter} onChange={e => setFilter(e.target.value)}><option>All</option><option value="Raw">Owned raw</option><option value="PSA">Owned PSA slabs</option></select><span className="self-center text-xs text-secondary">{cards.length} tracked cards</span>
+      <div className="ml-auto flex gap-1 rounded-xl border border-border bg-background p-1" role="group" aria-label="View">
+        {([['list', 'List', LayoutList], ['gallery', 'Slab gallery', GalleryHorizontal]] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${view === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}><Icon size={14} />{label}</button>)}
+      </div></div>
     {draft && <form className="rounded-2xl border border-border p-4 space-y-4" onSubmit={async e => {
-      e.preventDefault(); const clean = { ...draft, name: draft.name.trim(), set: draft.set.trim(), certificate: draft.grade === 'Raw' ? '' : draft.certificate.trim() };
+      e.preventDefault(); const raw = draft.grade === 'Raw';
+      const clean = { ...draft, name: draft.name.trim(), set: draft.set.trim(), certificate: raw ? '' : draft.certificate.trim(), photos: (draft.photos || []).filter(photo => !raw || photo.slot === 'front' || photo.slot === 'back') };
       if (!clean.name || !clean.set) { setError('Enter a card name and set.'); return; }
-      if (await persist(cards.some(c => c.id === clean.id) ? cards.map(c => c.id === clean.id ? clean : c) : [...cards, clean])) setDraft(null);
+      if (clean.certificate && !/^\d{5,12}$/.test(clean.certificate)) { setError('The PSA certificate number is the 5-12 digits printed on the label.'); return; }
+      if (await persist(cards.some(c => c.id === clean.id) ? cards.map(c => c.id === clean.id ? clean : c) : [...cards, clean])) closeForm(clean);
     }}>
       <h3 className="font-bold">{cards.some(c => c.id === draft.id) ? 'Edit card' : 'Add a tracked card'}</h3>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Your card's grade"><select className={input} value={draft.grade} onChange={e => setDraft({ ...draft, grade: e.target.value as PokemonTrackedCard['grade'] })}>{CARD_GRADES.map(g => <option key={g} value={g}>{g === 'Raw' ? 'Raw / ungraded' : g}</option>)}</select></Field>
-        <div className="sm:col-span-2"><Field label="PSA certificate number - fills in the card for you">
-          <div className="flex gap-2">
-            <input inputMode="numeric" pattern="[0-9]+" className={input} value={draft.certificate} placeholder="e.g. 118141547" onChange={e => setDraft({ ...draft, certificate: e.target.value.replace(/\s/g, '') })}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); lookUpCertificate(); } }} />
-            <button type="button" className={`${button} shrink-0`} disabled={lookup.busy || !draft.certificate.trim()} onClick={lookUpCertificate}>{lookup.busy ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}Look up</button>
-          </div>
-        </Field></div>
+        {draft.grade !== 'Raw' && <div className="sm:col-span-2"><Field label="PSA certificate number - printed on the label">
+          <input inputMode="numeric" className={input} value={draft.certificate} placeholder="e.g. 170066420" onChange={e => setDraft({ ...draft, certificate: e.target.value.replace(/\D/g, '') })} />
+        </Field></div>}
       </div>
-      {lookup.message && <p role={lookup.failed ? 'alert' : 'status'} className={`text-xs ${lookup.failed ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}`}>{lookup.message}</p>}
-      {draft.grade === 'Raw' && !draft.certificate && <p className="text-xs text-secondary">Raw cards do not need a PSA grade or certificate. Choose the card below, or enter its details if the catalog is missing it.</p>}
-      <PokemonCardPicker key={`${draft.id}:${pickerVersion}`} card={draft} onChange={patch => setDraft(current => current ? { ...current, ...patch } : current)} />
+      {draft.grade === 'Raw' ? <p className="text-xs text-secondary">Raw cards do not need a PSA grade or certificate. Choose the card below, or enter its details if the catalog is missing it.</p>
+        : <p className="text-xs text-secondary">Type the details from the slab's label. PSA no longer offers public lookups, so check the certificate on PSA's site after saving.</p>}
+      <PokemonCardPicker key={draft.id} card={draft} onChange={patch => setDraft(current => current ? { ...current, ...patch } : current)} />
+      <SlabPhotoFields card={draft} urls={urls}
+        onUploaded={(photo, preview) => { uploads.current.push(photo.path); requested.current.add(photo.path); setUrls(current => ({ ...current, [photo.path]: preview })); setDraft(current => current && { ...current, photos: [...(current.photos || []).filter(p => p.slot !== photo.slot), photo] }); }}
+        onRemove={slot => setDraft(current => current && { ...current, photos: (current.photos || []).filter(p => p.slot !== slot) })} />
       <Field label="Notes / raw condition / variant"><textarea className={input} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} placeholder="e.g. Near mint, reverse holo, first edition" /></Field>
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
-      <div className="flex gap-2"><button disabled={busy} className={button} type="submit">{busy ? 'Saving…' : 'Save card'}</button><button disabled={busy} className={button} type="button" onClick={() => setDraft(null)}>Cancel</button></div>
+      <div className="flex gap-2"><button disabled={busy} className={button} type="submit">{busy ? 'Saving…' : 'Save card'}</button><button disabled={busy} className={button} type="button" onClick={() => closeForm()}>Cancel</button></div>
     </form>}
-    {!visible.length && <div className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-secondary">{cards.length ? 'No matching cards.' : 'Add a card to automatically fetch available raw and PSA market quotes.'}</div>}
-    {visible.map(card => {
+    {view === 'gallery' && <SlabGallery cards={visible.filter(card => card.grade !== 'Raw' || card.photos?.length)} urls={urls} onEdit={openForm} />}
+    {view === 'list' && !visible.length && <div className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-secondary">{cards.length ? 'No matching cards.' : 'Add a card to automatically fetch available raw and PSA market quotes.'}</div>}
+    {view === 'list' && visible.map(card => {
       const latest = latestPokemonPrices(card.prices);
       const groups = new Map<string, PokemonPrice[]>();
       latest.forEach(p => { const key = `${p.grade} · ${p.currency} · ${p.kind}`; groups.set(key, [...(groups.get(key) || []), p]); });
       return <article key={card.id} className="rounded-2xl border border-border p-4 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-extrabold">{card.name} <span className="text-sm text-primary">{card.grade}</span></h3><p className="text-sm text-secondary">{[card.set, card.number, card.language].filter(Boolean).join(' · ')}</p>{card.certificate && <a className="text-xs text-primary underline" href={`https://www.psacard.com/cert/${encodeURIComponent(card.certificate)}`} target="_blank" rel="noopener noreferrer">PSA certificate {card.certificate}</a>}{card.notes && <p className="mt-1 text-xs text-secondary whitespace-pre-wrap">{card.notes}</p>}</div><div className="flex flex-wrap gap-2"><button disabled={busy} className={button} aria-label={`Edit ${card.name}`} onClick={() => { setDraft({ ...card });  }}><Pencil size={14} /></button><button disabled={busy} className={button} aria-label={`Delete ${card.name}`} onClick={async () => { if (window.confirm(`Delete ${card.name} and its price history?`)) { if (await persist(cards.filter(c => c.id !== card.id))) { if (draft?.id === card.id) setDraft(null);  } } }}><Trash2 size={14} /></button></div></div>
-        {(card.imageUrl || card.englishSpeciesName || card.rarity) && <div className="flex items-center gap-3">{card.imageUrl && <img src={card.imageUrl} alt={card.name} className="h-24 w-16 object-contain" loading="lazy" />}<div className="text-xs text-secondary">{card.englishSpeciesName && <p className="font-bold text-textMain">English Pokémon name: {card.englishSpeciesName}</p>}{card.rarity && <p>Rarity: {card.rarity}</p>}{safeMarketUrl(card.catalogSourceUrl || '') && <a className="text-primary underline" href={safeMarketUrl(card.catalogSourceUrl || '')} target="_blank" rel="noopener noreferrer">Card identity source</a>}</div></div>}
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-extrabold">{card.name} <span className="text-sm text-primary">{card.grade}</span></h3><p className="text-sm text-secondary">{[card.set, card.number, card.language].filter(Boolean).join(' · ')}</p>{card.certificate && <a className="text-xs text-primary underline" href={psaCertUrl(card.certificate)} target="_blank" rel="noopener noreferrer">PSA certificate {card.certificate}</a>}{card.notes && <p className="mt-1 text-xs text-secondary whitespace-pre-wrap">{card.notes}</p>}</div><div className="flex flex-wrap gap-2"><button disabled={busy} className={button} aria-label={`Edit ${card.name}`} onClick={() => { if (draft) closeForm(); openForm(card); }}><Pencil size={14} /></button><button disabled={busy} className={button} aria-label={`Delete ${card.name}`} onClick={async () => { if (window.confirm(`Delete ${card.name} and its price history?`)) { if (await persist(cards.filter(c => c.id !== card.id))) { void removeSlabPhotos([...(card.photos || []).map(photo => photo.path), ...(draft?.id === card.id ? uploads.current : [])]); if (draft?.id === card.id) { uploads.current = []; setDraft(null); } } } }}><Trash2 size={14} /></button></div></div>
+        {(() => { const own = slabPhoto(card, 'front'); const image = (own && urls[own.path]) || card.imageUrl; return (image || card.englishSpeciesName || card.rarity) && <div className="flex items-center gap-3">{image && <img src={image} alt={card.name} className="h-24 w-16 object-contain" loading="lazy" />}<div className="text-xs text-secondary">{card.englishSpeciesName && <p className="font-bold text-textMain">English Pokémon name: {card.englishSpeciesName}</p>}{card.rarity && <p>Rarity: {card.rarity}</p>}{safeMarketUrl(card.catalogSourceUrl || '') && <a className="text-primary underline" href={safeMarketUrl(card.catalogSourceUrl || '')} target="_blank" rel="noopener noreferrer">Card identity source</a>}</div></div>; })()}
         <PokemonMarketPanel key={card.id} card={card} />
         {groups.size ? <div className="grid gap-3 lg:grid-cols-2">{[...groups].map(([key, prices]) => {
           const values = prices.map(p => p.amount);
