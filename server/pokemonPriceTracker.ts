@@ -8,7 +8,7 @@
 // Prices: raw is TCGplayer's near-mint market price; PSA grades are PPT's "smart market" price
 // from eBay/Fanatics sales of that grade, with the sale count. All USD.
 
-import { REFRESH_COST, SEARCH_COST, PPT_SEARCH_LIMIT, budgetMessage, claimCredits, syncRemaining, type BudgetConfig } from './pokemonPriceBudget';
+import { ID_LOOKUP_COST, REFRESH_COST, SEARCH_COST, PPT_SEARCH_LIMIT, budgetMessage, claimCredits, syncRemaining, type BudgetConfig } from './pokemonPriceBudget';
 
 const PPT_API = 'https://www.pokemonpricetracker.com/api/v2';
 export type PptLanguage = 'english' | 'japanese';
@@ -100,9 +100,27 @@ export async function handlePptMatch(request: Request, env: PptEnv): Promise<Res
   if (!env.apiKey) return fail('Live prices are not set up on this server (POKEMON_PRICE_TRACKER_API_KEY).', 503);
   const token = bearer(request);
   if (!token) return fail('Sign in to fetch live prices.', 401);
-  const body = await request.json().catch(() => null) as { language?: string; setCode?: string; set?: string; name?: string; number?: string } | null;
+  const body = await request.json().catch(() => null) as { language?: string; setCode?: string; set?: string; name?: string; number?: string; tcgPlayerId?: string } | null;
   const language = pptLanguage(body?.language || '');
   if (!language) return fail('Live prices cover English and Japanese cards only.', 400);
+
+  // By ID - the number PPT shows beside a card (its TCGplayer product ID). One card, 1 credit,
+  // and it sidesteps search when the catalog files a card under a different set than PPT does.
+  const id = String(body?.tcgPlayerId || '').trim();
+  if (id) {
+    if (!/^\d{3,12}$/.test(id)) return fail('The PokemonPriceTracker ID is the number shown beside the card, e.g. 594625.', 400);
+    try {
+      const claim = await claimCredits(env, token, 'search', null, ID_LOOKUP_COST);
+      if (!claim.granted) return fail(budgetMessage(claim), 429);
+      const found = await ppt(env, token, 'cards', { language, tcgPlayerId: id, limit: 1 });
+      const rows = Array.isArray(found.data) ? found.data as PptCard[] : found.data ? [found.data as PptCard] : [];
+      const candidates = rows.map(toCandidate).filter((c): c is PptCandidate => !!c && c.tcgPlayerId === id);
+      return Response.json({ candidates, setName: null, byId: true, creditsLeft: claim.left ?? null });
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : 'PokemonPriceTracker could not be reached.', 502);
+    }
+  }
+
   const text = searchText(String(body?.name || ''), String(body?.number || ''));
   if (!text) return fail('Enter the card name or number to search.', 400);
   try {

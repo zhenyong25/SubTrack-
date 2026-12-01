@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ExternalLink, Loader2, Search, TrendingDown, TrendingUp } from 'lucide-react';
 import type { PokemonTrackedCard, PptMatch } from '../services/pokemonCardService';
-import { cachedPptPrices, fetchPptPrices, matchPptCard, pptLanguage, type PptCandidate, type PptPoint, type PptPrices } from '../services/pptPriceService';
+import { cachedPptPrices, fetchPptPrices, matchPptCard, matchPptCardById, parsePptId, pptLanguage, type PptCandidate, type PptPoint, type PptPrices } from '../services/pptPriceService';
 
 export interface Fx { currency: string; rate: number; live: boolean } // units of `currency` per USD
 export const formatMoney = (usd: number, fx: Fx) => {
@@ -31,22 +31,49 @@ export default PokemonPptPrices;
 function Matcher({ card, onMatch }: { card: PokemonTrackedCard; onMatch: (match: PptMatch) => Promise<boolean> }) {
   const [name, setName] = useState(card.englishSpeciesName || card.name);
   const [number, setNumber] = useState(card.number);
-  const [state, setState] = useState<{ busy: boolean; error: string; candidates: PptCandidate[] | null; setName: string | null }>({ busy: false, error: '', candidates: null, setName: null });
-  async function search() {
+  const [mode, setMode] = useState<'search' | 'id'>('search');
+  const [idText, setIdText] = useState('');
+  const [state, setState] = useState<{ busy: boolean; error: string; candidates: PptCandidate[] | null; setName: string | null; byId?: string }>({ busy: false, error: '', candidates: null, setName: null });
+  async function run(lookup: () => Promise<{ candidates: PptCandidate[]; setName: string | null }>, byId?: string) {
     setState(current => ({ ...current, busy: true, error: '' }));
-    try { const found = await matchPptCard(card, { name, number }); setState({ busy: false, error: '', candidates: found.candidates, setName: found.setName }); }
+    try { const found = await lookup(); setState({ busy: false, error: '', candidates: found.candidates, setName: found.setName, byId }); }
     catch (e) { setState(current => ({ ...current, busy: false, error: e instanceof Error ? e.message : 'Search failed.' })); }
   }
+  function search() {
+    // Digits alone in the number box with no name is almost certainly a PPT ID - look it up exactly.
+    const typedId = !name.trim() && /^\d{5,12}$/.test(number.trim()) ? number.trim() : null;
+    if (typedId) { setMode('id'); setIdText(typedId); void run(() => matchPptCardById(card, typedId), typedId); return; }
+    void run(() => matchPptCard(card, { name, number }));
+  }
+  function lookUpId() {
+    const id = parsePptId(idText);
+    if (!id) { setState(current => ({ ...current, error: 'Enter the number shown beside the card on PokemonPriceTracker, e.g. 594625.', candidates: null })); return; }
+    void run(() => matchPptCardById(card, id), id);
+  }
+  const tab = (id: 'search' | 'id', label: string) => <button type="button" aria-pressed={mode === id} onClick={() => { setMode(id); setState(current => ({ ...current, error: '', candidates: null })); }}
+    className={`rounded-lg px-3 py-1 text-xs font-semibold ${mode === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{label}</button>;
   return <div className="space-y-3 rounded-2xl border border-primary/30 bg-background p-4">
-    <div><h4 className="font-bold">Connect live prices</h4><p className="text-xs text-secondary">Find this card on PokemonPriceTracker once - prices, PSA sales and the chart follow from then on. Each search uses 5 of the app's 90 free daily lookups.</p></div>
-    <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px_auto]">
-      <input className={input} aria-label="Card name to search" value={name} onChange={e => setName(e.target.value)} placeholder="Card name in English, e.g. Pikachu" />
-      <input className={input} aria-label="Card number to search" value={number} onChange={e => setNumber(e.target.value)} placeholder="e.g. 001" />
-      <button type="button" className={`${button} border-primary bg-primary text-white`} disabled={state.busy || !(name.trim() || number.trim())} onClick={() => void search()}>{state.busy ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}Search</button>
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0"><h4 className="font-bold">Connect live prices</h4><p className="text-xs text-secondary">Find this card on PokemonPriceTracker once - prices, PSA sales and the chart follow from then on.</p></div>
+      <div className="flex gap-1 rounded-xl border border-border bg-surface p-1" role="group" aria-label="How to find the card">{tab('search', 'Search')}{tab('id', 'Enter ID')}</div>
     </div>
+    {mode === 'search' ? <>
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px_auto]">
+        <input className={input} aria-label="Card name to search" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(); }} placeholder="Card name in English, e.g. Pikachu" />
+        <input className={input} aria-label="Card number to search" value={number} onChange={e => setNumber(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(); }} placeholder="e.g. 001" />
+        <button type="button" className={`${button} border-primary bg-primary text-white`} disabled={state.busy || !(name.trim() || number.trim())} onClick={search}>{state.busy ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}Search</button>
+      </div>
+      <p className="text-[11px] text-secondary">Uses 5 of the app's 90 free daily lookups. Can't find it? Use <button type="button" className="font-semibold text-primary" onClick={() => setMode('id')}>Enter ID</button> instead.</p>
+    </> : <>
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <input className={input} inputMode="numeric" aria-label="PokemonPriceTracker card ID" value={idText} onChange={e => setIdText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') lookUpId(); }} placeholder="e.g. 594625, or paste the card's link" />
+        <button type="button" className={`${button} border-primary bg-primary text-white`} disabled={state.busy || !idText.trim()} onClick={lookUpId}>{state.busy ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}Look up</button>
+      </div>
+      <p className="text-[11px] text-secondary">On pokemonpricetracker.com, open the card - the ID is the number at the top right, beside the copy icon. Uses 1 lookup.</p>
+    </>}
     {state.error && <p role="alert" className="text-xs text-red-500">{state.error}</p>}
     {state.candidates && (state.candidates.length ? <>
-      <p className="text-[11px] text-secondary">{state.setName ? `In ${state.setName}. ` : 'Searched all sets. '}Pick the exact printing:</p>
+      <p className="text-[11px] text-secondary">{state.byId ? `PokemonPriceTracker ID ${state.byId}. Check it's your card:` : `${state.setName ? `In ${state.setName}. ` : 'Searched all sets. '}Pick the exact printing:`}</p>
       <ul className="grid gap-2 sm:grid-cols-2">{state.candidates.map(candidate => <li key={candidate.tcgPlayerId}>
         <button type="button" disabled={state.busy} onClick={async () => { setState(current => ({ ...current, busy: true })); if (!(await onMatch({ tcgPlayerId: candidate.tcgPlayerId, language: pptLanguage(card.language)!, name: candidate.name, setName: candidate.setName, cardNumber: candidate.cardNumber, imageUrl: candidate.imageUrl }))) setState(current => ({ ...current, busy: false })); }}
           className="flex w-full items-center gap-3 rounded-xl border border-border bg-surface p-2 text-left hover:border-primary disabled:opacity-50">
@@ -54,7 +81,7 @@ function Matcher({ card, onMatch }: { card: PokemonTrackedCard; onMatch: (match:
           <span className="min-w-0 text-xs"><span className="block font-bold text-textMain">{candidate.name}</span><span className="block text-secondary">#{candidate.cardNumber}{candidate.rarity ? ` · ${candidate.rarity}` : ''}</span><span className="block truncate text-secondary">{candidate.setName}</span>{candidate.rawPrice && <span className="block font-semibold text-textMain">Raw {usd(candidate.rawPrice)}</span>}</span>
         </button>
       </li>)}</ul>
-    </> : <p className="text-xs text-secondary">No match. Try the English name, or the number on its own.</p>)}
+    </> : <p className="text-xs text-secondary">{state.byId ? `No ${card.language} card has PokemonPriceTracker ID ${state.byId}. Check the number, and that the card's language in SubTrack matches.` : <>No match. Try the English name, or <button type="button" className="font-semibold text-primary" onClick={() => setMode('id')}>enter the card's ID</button>.</>}</p>)}
   </div>;
 }
 

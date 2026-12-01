@@ -138,3 +138,26 @@ test('prices: a granted refresh fetches and records; a repeat or over-budget cal
     assert.equal((await clientResponse.json()).sourceKey, 'ppt:japanese:571793');
   } finally { globalThis.fetch = original; }
 });
+
+test('match by PPT ID: one card, 1 credit, no set list or search', async () => {
+  const original = globalThis.fetch;
+  try {
+    const upstream = fakeUpstream(() => ({ granted: true, used: 3, left: 87 }));
+    globalThis.fetch = upstream.fetcher as typeof fetch;
+    const response = await handlePptMatch(post('/match', { language: 'Japanese', tcgPlayerId: '571793' }), env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.byId, true);
+    assert.deepEqual(body.candidates.map((c: { tcgPlayerId: string }) => c.tcgPlayerId), ['571793']);
+    const ppt = upstream.calls.filter(c => c.url.includes('pokemonpricetracker.com'));
+    assert.equal(ppt.length, 1);
+    assert.match(ppt[0].url, /cards\?language=japanese&tcgPlayerId=571793&limit=1/);
+    assert.ok(!ppt[0].url.includes('includeEbay'));
+    assert.deepEqual(upstream.calls.filter(c => c.url.endsWith('/claim_pokemon_price_credits')).map(c => c.body), [{ kind: 'search', source_key: null, credits: 1 }]);
+
+    // PPT answering with a different card (or none) is not a match.
+    const other = await handlePptMatch(post('/match', { language: 'Japanese', tcgPlayerId: '594625' }), env);
+    assert.deepEqual((await other.json()).candidates, []);
+    assert.equal((await handlePptMatch(post('/match', { language: 'Japanese', tcgPlayerId: '59a' }), env)).status, 400);
+  } finally { globalThis.fetch = original; }
+});

@@ -27,6 +27,16 @@ export async function matchPptCard(card: PokemonTrackedCard, query?: { name: str
     name: query?.name ?? (card.englishSpeciesName || card.name), number: query?.number ?? card.number,
   }, signal);
 }
+// The ID PokemonPriceTracker shows beside a card (e.g. 594625) - an exact lookup for 1 credit.
+export async function matchPptCardById(card: PokemonTrackedCard, tcgPlayerId: string, signal?: AbortSignal) {
+  return post<{ candidates: PptCandidate[]; setName: string | null }>('/api/pokemon/ppt/match', { language: card.language, tcgPlayerId: tcgPlayerId.trim() }, signal);
+}
+// "594625" or a pasted PPT/TCGplayer link -> the ID; anything else -> null.
+export function parsePptId(text: string): string | null {
+  const value = text.trim();
+  if (/^\d{3,12}$/.test(value)) return value;
+  return value.match(/(?:tcgplayer\.com\/product\/|[?&](?:id|tcgPlayerId)=)(\d{3,12})/i)?.[1] || null;
+}
 
 // One call per card per day at most: the device cache answers until the date changes.
 const cacheKey = (card: Pick<PokemonTrackedCard, 'ppt'>) => card.ppt ? `subtrack_ppt_prices_v1:${card.ppt.language}:${card.ppt.tcgPlayerId}` : '';

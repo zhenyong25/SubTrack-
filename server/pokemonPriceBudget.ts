@@ -22,6 +22,7 @@ export const creditCost = ({ cards, history, ebay }: CallShape) => Math.max(0, M
 // so the app records its own daily price points instead.
 export const SEARCH_COST = creditCost({ cards: PPT_SEARCH_LIMIT });
 export const REFRESH_COST = creditCost({ cards: 1, ebay: true });
+export const ID_LOOKUP_COST = creditCost({ cards: 1 }); // matching by PPT's card ID: one card, no extras
 
 // How many cards a full day's budget can refresh when there are also `searches` card searches.
 export const dailyCardCapacity = (searches = 0) => Math.max(0, Math.floor((PPT_DAILY_CAP - searches * SEARCH_COST) / REFRESH_COST));
