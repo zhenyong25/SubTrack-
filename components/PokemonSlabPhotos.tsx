@@ -1,10 +1,42 @@
-import React, { useEffect, useState } from 'react';
-import { Award, ChevronLeft, ChevronRight, ExternalLink, ImagePlus, Loader2, RotateCcw, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Award, ExternalLink, ImagePlus, Loader2, RotateCcw, X } from 'lucide-react';
 import { SLAB_PHOTO_SLOTS, slabPhoto, type PokemonTrackedCard, type SlabPhoto, type SlabPhotoSlot } from '../services/pokemonCardService';
 import { PHOTO_TYPES, photoStorageAvailable, uploadSlabPhoto } from '../services/pokemonPhotoService';
 
 export const psaCertUrl = (certificate: string) => `https://www.psacard.com/cert/${encodeURIComponent(certificate)}/psa`;
 const gradeNumber = (grade: string) => grade.replace(/^PSA\s*/, '');
+const photoUrl = (card: PokemonTrackedCard, urls: Record<string, string>, slot: SlabPhotoSlot) => { const photo = slabPhoto(card, slot); return photo ? urls[photo.path] : undefined; };
+export const coverImage = (card: PokemonTrackedCard, urls: Record<string, string>) => photoUrl(card, urls, 'front') || card.imageUrl;
+
+export function GradeBadge({ grade, size = 'sm' }: { grade: PokemonTrackedCard['grade']; size?: 'sm' | 'lg' }) {
+  const gem = grade === 'PSA 10';
+  const tone = grade === 'Raw' ? 'bg-surface/90 text-secondary border border-border' : gem ? 'bg-amber-400 text-amber-950' : 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900';
+  return <span className={`inline-flex items-center gap-1 rounded-full font-extrabold shadow-sm ${tone} ${size === 'lg' ? 'px-4 py-1.5 text-sm' : 'px-2 py-0.5 text-[11px]'}`}>
+    {grade !== 'Raw' && <Award size={size === 'lg' ? 15 : 11} />}{grade === 'Raw' ? 'Raw' : `PSA ${gradeNumber(grade)}`}
+  </span>;
+}
+
+// Shared dialog shell: closes on Escape or backdrop click, keeps focus inside, restores focus after.
+// A form passes dismissible={false} so a stray click or Escape can't throw away what was typed.
+export function Modal({ title, wide, dismissible = true, onClose, children }: { title: string; wide?: boolean; dismissible?: boolean; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose); close.current = dismissible ? onClose : () => {};
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    ref.current?.focus();
+    const keydown = (event: KeyboardEvent) => { if (event.key === 'Escape') close.current(); };
+    document.addEventListener('keydown', keydown);
+    return () => { document.removeEventListener('keydown', keydown); document.body.style.overflow = overflow; if (previous?.isConnected) previous.focus(); };
+  }, []);
+  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-6" onClick={() => close.current()}>
+    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}
+      className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-3xl border border-border bg-surface text-textMain shadow-2xl outline-none focus-visible:outline-none ${wide ? 'max-w-5xl' : 'max-w-2xl'}`}>
+      {children}
+    </div>
+  </div>;
+}
 
 // Photo slots on the add/edit form. Each choice uploads straight away; the form's Save keeps it.
 export function SlabPhotoFields({ card, urls, onUploaded, onRemove }: {
@@ -50,59 +82,60 @@ export function SlabPhotoFields({ card, urls, onUploaded, onRemove }: {
   </div>;
 }
 
-// One slab at a time: before-grading photos on the left, the graded slab large on the right.
-export function SlabGallery({ cards, urls, onEdit }: { cards: PokemonTrackedCard[]; urls: Record<string, string>; onEdit: (card: PokemonTrackedCard) => void }) {
-  const [index, setIndex] = useState(0);
-  const [showBack, setShowBack] = useState(false);
-  useEffect(() => { if (index >= cards.length) setIndex(Math.max(0, cards.length - 1)); }, [cards.length, index]);
-  useEffect(() => setShowBack(false), [index]);
-  if (!cards.length) return <div className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-secondary">No graded cards yet. Add a card with its PSA grade and photos to see it here.</div>;
-  const card = cards[Math.min(index, cards.length - 1)];
-  const src = (slot: SlabPhotoSlot) => { const photo = slabPhoto(card, slot); return photo ? urls[photo.path] : undefined; };
-  const front = src('front'); const back = src('back');
-  const main = showBack && back ? back : front || card.imageUrl;
-  const before = (['beforeFront', 'beforeBack'] as const).map(slot => ({ slot, url: src(slot) })).filter(item => item.url);
-  const go = (step: number) => setIndex(current => (current + step + cards.length) % cards.length);
-  const thumb = 'overflow-hidden rounded-xl border border-border bg-black/90';
-
-  return <div tabIndex={-1} className="rounded-2xl border border-border bg-background p-4 outline-none sm:p-6" aria-roledescription="carousel" aria-label="Graded cards"
-    onKeyDown={e => { if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); }}>
-    <div className="flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Card {index + 1} of {cards.length}</p>
-        <h3 className="mt-1 text-lg font-extrabold uppercase leading-snug text-textMain sm:text-xl">{card.name}</h3>
-        <p className="text-sm text-secondary">{[card.set, card.number, card.language].filter(Boolean).join(' · ')}</p>
-      </div>
-      {cards.length > 1 && <div className="flex shrink-0 gap-1">
-        <button type="button" onClick={() => go(-1)} aria-label="Previous card" className="rounded-lg border border-border p-2 text-secondary hover:text-textMain"><ChevronLeft size={16} /></button>
-        <button type="button" onClick={() => go(1)} aria-label="Next card" className="rounded-lg border border-border p-2 text-secondary hover:text-textMain"><ChevronRight size={16} /></button>
-      </div>}
+// One tile in the collection grid.
+export const CardTile: React.FC<{ card: PokemonTrackedCard; urls: Record<string, string>; price: string | null; onOpen: () => void }> = ({ card, urls, price, onOpen }) => {
+  const image = coverImage(card, urls);
+  const own = slabPhoto(card, 'front');
+  return <button type="button" onClick={onOpen} aria-label={`${card.name}, ${card.grade}`}
+    className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface text-left transition hover:-translate-y-0.5 hover:border-primary hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+    <div className="relative flex aspect-[4/5] items-center justify-center bg-gradient-to-b from-background to-border/40">
+      {image ? <img src={image} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-contain p-3 drop-shadow-md transition group-hover:scale-[1.02]" />
+        : own ? <Loader2 size={18} className="animate-spin text-secondary" />
+        : <span className="flex flex-col items-center gap-1 text-[11px] text-secondary"><ImagePlus size={18} />No photo</span>}
+      <span className="absolute left-2 top-2"><GradeBadge grade={card.grade} /></span>
     </div>
+    <div className="flex flex-1 flex-col gap-1 border-t border-border p-3">
+      <p className="line-clamp-2 text-sm font-bold leading-snug text-textMain">{card.name}</p>
+      <p className="truncate text-[11px] text-secondary">{[card.set, card.number && `#${card.number}`].filter(Boolean).join(' · ')}</p>
+      <div className="mt-auto flex items-end justify-between gap-2 pt-2">
+        <span className={`whitespace-nowrap text-sm font-extrabold tabular-nums ${price ? 'text-textMain' : 'text-secondary font-semibold text-xs'}`}>{price || 'No price yet'}</span>
+        {card.certificate && <span className="truncate text-[10px] text-secondary">#{card.certificate}</span>}
+      </div>
+    </div>
+  </button>;
+};
 
-    <div className={`mt-4 grid items-center gap-4 ${before.length ? 'grid-cols-[minmax(0,1fr)_minmax(0,2.6fr)]' : 'grid-cols-1'}`}>
+// Large viewer for one card: before-grading photos beside the graded slab, with a front/back toggle.
+export function SlabViewer({ card, urls }: { card: PokemonTrackedCard; urls: Record<string, string> }) {
+  const [showBack, setShowBack] = useState(false);
+  useEffect(() => setShowBack(false), [card.id]);
+  const front = photoUrl(card, urls, 'front') || card.imageUrl;
+  const back = photoUrl(card, urls, 'back');
+  const main = showBack && back ? back : front;
+  const before = (['beforeFront', 'beforeBack'] as const).map(slot => ({ slot, url: photoUrl(card, urls, slot) })).filter(item => item.url);
+  const frame = 'overflow-hidden rounded-xl bg-neutral-900';
+  return <div className="space-y-4">
+    <div className={`grid items-center gap-3 ${before.length ? 'grid-cols-[minmax(0,1fr)_minmax(0,2.6fr)]' : 'grid-cols-1'}`}>
       {before.length > 0 && <div className="space-y-2">
-        <p className="text-center text-[11px] font-bold uppercase tracking-wider text-secondary">Before</p>
-        {before.map(item => <div key={item.slot} className={`${thumb} aspect-[3/4]`}><img src={item.url} alt={`${card.name} before grading, ${item.slot === 'beforeFront' ? 'front' : 'back'}`} className="h-full w-full object-contain" /></div>)}
+        <p className="text-center text-[10px] font-bold uppercase tracking-wider text-secondary">Before</p>
+        {before.map(item => <div key={item.slot} className={`${frame} aspect-[3/4]`}><img src={item.url} alt={`Before grading, ${item.slot === 'beforeFront' ? 'front' : 'back'}`} className="h-full w-full object-contain" /></div>)}
       </div>}
       <div className="space-y-2">
-        <p className="text-center text-[11px] font-bold uppercase tracking-wider text-secondary">{card.grade === 'Raw' ? 'Card' : 'Graded'}{showBack && back ? ' · back' : ''}</p>
-        <div className="relative mx-auto aspect-[3/5] max-h-[520px] w-full max-w-[340px]">
-          <div className={`${thumb} h-full w-full shadow-lg`}>
-            {main ? <img src={main} alt={`${card.name} ${card.grade}${showBack && back ? ' back' : ''}`} className="h-full w-full object-contain" />
-              : <button type="button" onClick={() => onEdit(card)} className="flex h-full w-full flex-col items-center justify-center gap-2 text-sm text-white/70 hover:text-white"><ImagePlus size={22} />Add a photo of this slab</button>}
+        {before.length > 0 && <p className="text-center text-[10px] font-bold uppercase tracking-wider text-secondary">{card.grade === 'Raw' ? 'Card' : 'Graded'}</p>}
+        <div className="relative mx-auto aspect-[3/5] max-h-[56dvh] w-full max-w-[320px]">
+          <div className={`${frame} h-full w-full shadow-xl`}>
+            {main ? <img src={main} alt={`${card.name}${showBack && back ? ', back' : ''}`} className="h-full w-full object-contain" />
+              : <span className="flex h-full w-full flex-col items-center justify-center gap-2 text-sm text-white/60"><ImagePlus size={22} />No photo yet</span>}
           </div>
-          {card.grade !== 'Raw' && <span className="absolute -bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-amber-400 px-4 py-1.5 text-sm font-extrabold text-amber-950 shadow"><Award size={15} />PSA {gradeNumber(card.grade)}</span>}
+          {card.grade !== 'Raw' && <span className="absolute -bottom-3 left-1/2 -translate-x-1/2"><GradeBadge grade={card.grade} size="lg" /></span>}
         </div>
       </div>
     </div>
-
-    <div className="mt-6 flex flex-wrap items-center justify-end gap-4 text-sm">
-      {back && front && <button type="button" onClick={() => setShowBack(value => !value)} className="inline-flex items-center gap-2 text-secondary hover:text-textMain">
-        <span className="h-10 w-7 overflow-hidden rounded border border-border bg-black/90"><img src={showBack ? front : back} alt="" className="h-full w-full object-contain" /></span>
-        <RotateCcw size={13} />{showBack ? 'Front' : 'Back'}
+    <div className="flex flex-wrap items-center justify-center gap-4 pt-2 text-sm">
+      {back && front && <button type="button" onClick={() => setShowBack(value => !value)} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-semibold text-secondary hover:text-textMain">
+        <RotateCcw size={13} />Show {showBack ? 'front' : 'back'}
       </button>}
-      {card.certificate && <a href={psaCertUrl(card.certificate)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">Cert #{card.certificate}<ExternalLink size={13} /></a>}
-      <button type="button" onClick={() => onEdit(card)} className="font-semibold text-secondary hover:text-textMain">Edit</button>
+      {card.certificate && <a href={psaCertUrl(card.certificate)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">Cert #{card.certificate}<ExternalLink size={12} /></a>}
     </div>
   </div>;
 }

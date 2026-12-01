@@ -2,14 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw, ExternalLink } from 'lucide-react';
 import type { PokemonTrackedCard } from '../services/pokemonCardService';
 import { safeMarketUrl } from '../services/pokemonCardService';
-import { fetchPokemonMarket, marketIdentityKey, type PokemonMarketResult } from '../services/pokemonMarketService';
+import { fetchPokemonMarket, marketIdentityKey, marketSnapshotKey, type PokemonMarketResult } from '../services/pokemonMarketService';
 import { formatShortDate } from '../services/formatting';
 
 const money = (amount: number, currency: string) => `${amount.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${currency}`;
 const maxAge = 30 * 60 * 1000;
 const PokemonMarketPanel: React.FC<{ card: PokemonTrackedCard }> = ({ card }) => {
   const identity = marketIdentityKey(card);
-  const storageKey = `subtrack_pokemon_market_v1:${identity}`;
+  const storageKey = marketSnapshotKey(card);
   const [snapshots, setSnapshots] = useState<PokemonMarketResult[]>([]);
   const snapshotRef = useRef<PokemonMarketResult[]>([]);
   const [loading, setLoading] = useState(true);

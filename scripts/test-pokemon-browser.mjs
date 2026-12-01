@@ -106,6 +106,9 @@ try {
   assert.equal(saved.catalogId, 'chs-511-21375');
   assert.equal(saved.catalogSetId, 'CBB6C');
   assert.equal(saved.certificate, '');
+  await waitFor(`!document.querySelector('#panel form') && document.querySelectorAll('#panel .grid > button[aria-label]').length === 1`);
+  await evaluate(`document.querySelector('#panel button[aria-label^="变隐龙"]').click()`);
+  await waitFor(`Boolean(document.querySelector('#panel [role="dialog"]'))`);
   await waitFor(`document.querySelector('#panel').innerText.includes('6.48 USD')`);
   assert.ok(await evaluate(`window.marketCalls >= 1`));
   assert.equal(await evaluate(`[...document.querySelectorAll('#panel button')].some(b => b.textContent.includes('Log price'))`), false);
