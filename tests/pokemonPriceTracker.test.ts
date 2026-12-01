@@ -128,5 +128,13 @@ test('prices: a granted refresh fetches and records; a repeat or over-budget cal
       assert.equal(result.message === null, reason === 'already_today');
     }
     assert.equal((await handlePptPrices(post('/prices', { language: 'Japanese', tcgPlayerId: 'abc' }), env)).status, 400);
+
+    // The client sends the saved match's language, which is PPT's lower-case form.
+    const fromClient = fakeUpstream(fn => fn === 'claim_pokemon_price_credits' ? { granted: true, used: 12, left: 78 } : null);
+    globalThis.fetch = fromClient.fetcher as typeof fetch;
+    const saved = { tcgPlayerId: '571793', language: 'japanese' as const, name: 'Pikachu', setName: 'S8a: 25th Anniversary Collection', cardNumber: '001/028' };
+    const clientResponse = await handlePptPrices(post('/prices', { language: saved.language, tcgPlayerId: saved.tcgPlayerId }), env);
+    assert.equal(clientResponse.status, 200);
+    assert.equal((await clientResponse.json()).sourceKey, 'ppt:japanese:571793');
   } finally { globalThis.fetch = original; }
 });

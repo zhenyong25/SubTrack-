@@ -12,7 +12,11 @@ import { REFRESH_COST, SEARCH_COST, PPT_SEARCH_LIMIT, budgetMessage, claimCredit
 
 const PPT_API = 'https://www.pokemonpricetracker.com/api/v2';
 export type PptLanguage = 'english' | 'japanese';
-export const pptLanguage = (language: string): PptLanguage | null => language === 'Japanese' ? 'japanese' : language === 'English' ? 'english' : null;
+// Accepts the app's names ("Japanese") and PPT's own ("japanese"), which a saved match carries.
+export const pptLanguage = (language: string): PptLanguage | null => {
+  const value = language.trim().toLowerCase();
+  return value === 'japanese' || value === 'english' ? value : null;
+};
 export const pptSourceKey = (language: PptLanguage, tcgPlayerId: string) => `ppt:${language}:${tcgPlayerId}`;
 
 export interface PptEnv extends BudgetConfig { apiKey?: string }
@@ -131,7 +135,8 @@ export async function handlePptPrices(request: Request, env: PptEnv): Promise<Re
   const body = await request.json().catch(() => null) as { language?: string; tcgPlayerId?: string } | null;
   const language = pptLanguage(body?.language || '');
   const id = String(body?.tcgPlayerId || '');
-  if (!language || !/^\d{1,12}$/.test(id)) return fail('Match the card to a PokemonPriceTracker listing first.', 400);
+  if (!language) return fail('Live prices cover English and Japanese cards only.', 400);
+  if (!/^\d{1,12}$/.test(id)) return fail('Match the card to a PokemonPriceTracker listing first.', 400);
   const sourceKey = pptSourceKey(language, id);
   const url = `https://www.tcgplayer.com/product/${id}`;
   const claim = await claimCredits(env, token, 'refresh', sourceKey, REFRESH_COST);
