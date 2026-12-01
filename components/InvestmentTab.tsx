@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   BarChart3,
+  Bitcoin,
+  CandlestickChart,
   ChevronDown,
+  Layers,
+  LayoutGrid,
   Coins,
   Eye,
   EyeOff,
@@ -69,6 +73,10 @@ interface InvestmentTabProps {
 // so any existing holding of that kind still displays fine under "All" - just not selectable
 // as a filter tab or an option when adding a new holding).
 const CATEGORIES: InvestmentCategory[] = ['All', 'Crypto', 'Stocks', 'Pokemon Cards', 'Poker'];
+// Generic icons only - a card stack for Pokemon Cards rather than any Pokemon artwork or symbol.
+const CATEGORY_ICONS: Record<InvestmentCategory, React.ComponentType<{ size?: number; className?: string; 'aria-hidden'?: boolean }>> = {
+  All: LayoutGrid, Crypto: Bitcoin, Stocks: CandlestickChart, 'Pokemon Cards': Layers, Poker: Spade,
+} as Record<InvestmentCategory, React.ComponentType<{ size?: number; className?: string; 'aria-hidden'?: boolean }>>;
 // Kinds a Yahoo Finance ticker lookup makes sense for, and where going Long vs Short is a
 // meaningful distinction (Pokemon Cards aren't traded either way): QUOTABLE_KINDS, from useLivePrices.
 const RANGES: RangeMode[] = ['1D', '7D', '1M', '3M', '6M', '1Y', '2Y', '5Y', '10Y', 'MAX'];
@@ -1075,10 +1083,11 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 key={category}
                 onClick={() => setSelectedCategory(category)}
                 aria-pressed={selectedCategory === category}
-                className={`px-3 py-2 rounded-full border text-xs font-bold transition-colors ${selectedCategory === category ? 'bg-primary text-white border-primary shadow-sm' : 'bg-background text-secondary border-border hover:text-textMain hover:border-primary/40'}`}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-bold transition-colors ${selectedCategory === category ? 'bg-primary text-white border-primary shadow-sm' : 'bg-background text-secondary border-border hover:text-textMain hover:border-primary/40'}`}
               >
+                {(() => { const Icon = CATEGORY_ICONS[category]; return Icon ? <Icon size={14} aria-hidden className="shrink-0" /> : null; })()}
                 {category}
-                <span className="ml-1 opacity-70">({count})</span>
+                <span className="opacity-70">({count})</span>
               </button>
             );
           })}
