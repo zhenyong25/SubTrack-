@@ -2,6 +2,34 @@ import React, { useState } from 'react';
 import { signInWithPassword, signUpWithPassword } from '../services/appDataService';
 import { ArrowRight, CheckCircle2, Eye, EyeOff, LineChart as LineChartIcon, Loader2, Lock, Mail } from 'lucide-react';
 
+// Supabase returns terse, developer-facing messages (e.g. "email rate limit exceeded" when its
+// built-in mailer's hourly cap is hit). Translate the common ones into something a user can act on.
+const friendlyAuthError = (err: unknown): string => {
+  const raw = err instanceof Error ? err.message : '';
+  const code = (err as { code?: string } | null)?.code ?? '';
+  const text = `${code} ${raw}`.toLowerCase();
+
+  if (text.includes('over_email_send_rate_limit') || text.includes('email rate limit')) {
+    return "We've sent too many confirmation emails in the last hour. Please wait a while and try again - if you already signed up, check your inbox (and spam) for the confirmation link.";
+  }
+  if (text.includes('over_request_rate_limit') || text.includes('rate limit') || text.includes('too many requests')) {
+    return 'Too many attempts. Please wait a minute and try again.';
+  }
+  if (text.includes('user_already_exists') || text.includes('already registered')) {
+    return 'An account with this email already exists. Try signing in instead.';
+  }
+  if (text.includes('email_not_confirmed') || text.includes('email not confirmed')) {
+    return 'Please confirm your email first - check your inbox (and spam) for the confirmation link.';
+  }
+  if (text.includes('invalid_credentials') || text.includes('invalid login credentials')) {
+    return 'Incorrect email or password.';
+  }
+  if (text.includes('weak_password') || text.includes('password should be')) {
+    return raw || 'Password is too weak.';
+  }
+  return raw || 'Authentication failed';
+};
+
 interface AuthScreenProps {
   onAuthenticated: () => void;
 }
@@ -47,7 +75,7 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
         setMode('signIn');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed');
+      setError(friendlyAuthError(err));
     } finally {
       setLoading(false);
     }
