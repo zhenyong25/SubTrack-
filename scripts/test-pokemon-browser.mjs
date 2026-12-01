@@ -109,6 +109,9 @@ try {
   await waitFor(`!document.querySelector('#panel form') && document.querySelectorAll('#panel .grid > button[aria-label]').length === 1`);
   await evaluate(`document.querySelector('#panel button[aria-label^="变隐龙"]').click()`);
   await waitFor(`Boolean(document.querySelector('#panel [role="dialog"]'))`);
+  // Simplified Chinese isn't covered by PokemonPriceTracker, so the panel says so and the older free sources apply.
+  await waitFor(`document.querySelector('#panel').innerText.includes('Live prices cover English and Japanese cards')`);
+  await evaluate(`document.querySelector('#panel details').open = true`);
   await waitFor(`document.querySelector('#panel').innerText.includes('6.48 USD')`);
   assert.ok(await evaluate(`window.marketCalls >= 1`));
   assert.equal(await evaluate(`[...document.querySelectorAll('#panel button')].some(b => b.textContent.includes('Log price'))`), false);

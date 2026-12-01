@@ -16,10 +16,14 @@ import { handleCreditCardMarket } from './creditCardMarket';
 import { handleCardImage } from './cardImage';
 import { handlePokemonShops } from './pokemonShops';
 import { handlePokemonEvents } from './pokemonEvents';
+import { handlePptMatch, handlePptPrices, type PptEnv } from './pokemonPriceTracker';
 
 export interface Env {
   HF_TOKEN: string;
   SOLANA_RPC_URL?: string; // optional private Solana RPC (e.g. Helius) - set with: wrangler secret put SOLANA_RPC_URL
+  POKEMON_PRICE_TRACKER_API_KEY?: string; // wrangler secret put POKEMON_PRICE_TRACKER_API_KEY
+  SUPABASE_URL?: string; // [vars] in wrangler.toml
+  SUPABASE_PUBLISHABLE_KEY?: string;
   ASSETS: { fetch: (request: Request) => Promise<Response> };
 }
 
@@ -219,6 +223,10 @@ export default {
     if (url.pathname === '/api/card-image') return handleCardImage(request);
     if (url.pathname === '/api/pokemon/shops') return handlePokemonShops(request);
     if (url.pathname === '/api/pokemon/events') return handlePokemonEvents(request);
+    if (url.pathname === '/api/pokemon/ppt/match' || url.pathname === '/api/pokemon/ppt/prices') {
+      const ppt: PptEnv = { apiKey: env.POKEMON_PRICE_TRACKER_API_KEY, supabaseUrl: env.SUPABASE_URL, supabaseKey: env.SUPABASE_PUBLISHABLE_KEY };
+      return url.pathname.endsWith('/match') ? handlePptMatch(request, ppt) : handlePptPrices(request, ppt);
+    }
     if (url.pathname === '/api/insurance/page') return handleInsurancePage(request);
 
     // Crypto: exchange balances via a read-only key sent with each request (never stored),

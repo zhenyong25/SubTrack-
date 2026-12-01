@@ -13,6 +13,7 @@ import { handleCreditCardMarket } from './server/creditCardMarket';
 import { handleCardImage } from './server/cardImage';
 import { handlePokemonShops } from './server/pokemonShops';
 import { handlePokemonEvents } from './server/pokemonEvents';
+import { handlePptMatch, handlePptPrices } from './server/pokemonPriceTracker';
 
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, '.', '');
@@ -28,6 +29,7 @@ export default defineConfig(({ mode }) => {
           // handlers, given a standard Request built from Node's request.
           name: 'crypto-routes',
           configureServer(server) {
+            const ppt = { apiKey: env.POKEMON_PRICE_TRACKER_API_KEY, supabaseUrl: env.VITE_SUPABASE_URL, supabaseKey: env.VITE_SUPABASE_PUBLISHABLE_KEY };
             const routes: Record<string, (request: Request) => Promise<Response>> = {
               '/api/crypto/exchange': handleExchangeBalances,
               '/api/crypto/solana': request => handleSolanaRpc(request, env.SOLANA_RPC_URL),
@@ -39,6 +41,8 @@ export default defineConfig(({ mode }) => {
               '/api/card-image': handleCardImage,
               '/api/pokemon/shops': handlePokemonShops,
               '/api/pokemon/events': handlePokemonEvents,
+              '/api/pokemon/ppt/match': request => handlePptMatch(request, ppt),
+              '/api/pokemon/ppt/prices': request => handlePptPrices(request, ppt),
               '/api/insurance/page': handleInsurancePage,
             };
             Object.entries(routes).forEach(([route, handle]) => {
@@ -47,7 +51,7 @@ export default defineConfig(({ mode }) => {
                 for await (const chunk of req) chunks.push(chunk as Buffer);
                 const response = await handle(new Request(`http://localhost${route}${new URL(req.url || '', 'http://localhost').search}`, {
                   method: req.method,
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: { 'Content-Type': 'application/json', ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}) },
                   body: req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks).toString('utf8'),
                 }));
                 res.statusCode = response.status;

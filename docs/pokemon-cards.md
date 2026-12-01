@@ -38,3 +38,16 @@ PokemonPriceTracker (PPT) is used on its free tier only: 100 credits a day and 6
 - One refresh request fetches at most 10 cards, far below the per-minute limit.
 
 The count is shared by every user, because they all spend the same key. It lives in Supabase: run `supabase_pokemon_price_budget.sql`. The Worker calls `claim_pokemon_price_credits` with the signed-in user's token before every PPT request. That function grants credits atomically, refuses anything past the cap or a second refresh of the same card that day, and needs a signed-in user. After each response the Worker passes PPT's `X-RateLimit-Daily-Remaining` header to `sync_pokemon_price_remaining`, which only ever raises the count, so calls made elsewhere are counted too. If the counter can't be reached, no call is made.
+
+## Live prices (PokemonPriceTracker)
+
+Open a card and use **Connect live prices**. The server finds the card's set first (PPT set names start with the catalog's set code, such as `S8a: 25th Anniversary Collection`), then searches inside it, because PPT's free-text search across all sets is fuzzy. You pick the exact printing, such as plain versus Mirror Holofoil. The match is saved on the card as `ppt` (TCGplayer product ID and language), so later price fetches use that ID and never the card's name text. English and Japanese cards are covered.
+
+- **Raw** is TCGplayer's near-mint market price. **PSA 1-10** use PPT's smart market price from eBay and Fanatics sales of that grade, with sale count, last sale date and confidence. Half grades and other graders aren't shown.
+- Each fetched day's prices go into `pokemon_price_points`, one row per card, day and grade, shared by all users. The chart reads that table, so it starts on the day a card is first matched and gains a point each day it's refreshed.
+- When the collection opens, up to 10 matched cards not yet refreshed today are refreshed one at a time. A card someone else already refreshed today costs nothing and returns the stored history.
+- Prices are USD and shown in the app currency at Yahoo's live USD rate, falling back to the app's fixed table. The header shows the total value of your slabs and of the whole collection, counting only priced cards. Cards without a match say so.
+
+Routes: `POST /api/pokemon/ppt/match` and `POST /api/pokemon/ppt/prices` (server/pokemonPriceTracker.ts). Both need the signed-in user's token. The Worker reads `POKEMON_PRICE_TRACKER_API_KEY` (secret) plus `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (public values in wrangler.toml `[vars]`).
+
+Any signed-in user could call `record_pokemon_price_points` directly for a card refreshed that day and overwrite that day's figures. That's acceptable for a personal app; a multi-tenant deployment should write prices with a service-role key from the Worker instead.

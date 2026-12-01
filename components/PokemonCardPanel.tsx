@@ -4,6 +4,9 @@ import { CARD_GRADES, latestPokemonPrices, safeMarketUrl, type PokemonTrackedCar
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
 import { removeSlabPhotos, slabPhotoUrls } from '../services/pokemonPhotoService';
 import { cachedOwnedQuote } from '../services/pokemonMarketService';
+import { cachedPptPrices, fetchPptPrices, latestOwnedPoint } from '../services/pptPriceService';
+import { fallbackRate, fetchUsdRate } from '../services/fxService';
+import PokemonPptPrices, { formatMoney, type Fx } from './PokemonPptPrices';
 import PokemonCardPicker from './PokemonCardPicker';
 import PokemonMarketPanel from './PokemonMarketPanel';
 import { CardTile, GradeBadge, Modal, SlabPhotoFields, SlabViewer, psaCertUrl } from './PokemonSlabPhotos';
@@ -35,6 +38,20 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   const [urls, setUrls] = useState<Record<string, string>>({}); // photo path -> signed link or local preview
   const requested = useRef(new Set<string>());
   const uploads = useRef<string[]>([]); // photos uploaded while the open form is unsaved
+  const [fx, setFx] = useState<Fx>(() => ({ currency: baseCurrency, ...fallbackRate(baseCurrency) }));
+  useEffect(() => { let active = true; fetchUsdRate(baseCurrency).then(rate => { if (active) setFx({ currency: baseCurrency, ...rate }); }); return () => { active = false; }; }, [baseCurrency]);
+
+  // The daily price pipeline: when the collection opens, refresh matched cards not yet fetched
+  // today, one at a time and at most 10. The server's ledger refuses anything past the free budget
+  // and answers repeats from the stored history at no cost.
+  const refreshed = useRef(false);
+  useEffect(() => {
+    if (!store || refreshed.current) return;
+    refreshed.current = true;
+    const today = new Date().toISOString().slice(0, 10);
+    const due = cards.filter(card => card.ppt && cachedPptPrices(card)?.cachedOn !== today).slice(0, 10);
+    void (async () => { for (const card of due) { try { await fetchPptPrices(card); setPriceTick(n => n + 1); } catch { break; } } })();
+  }, [store]);
 
   // Sign links for photos not shown yet. Signed links last an hour - longer than a typical visit.
   const missing = [...cards, ...(draft ? [draft] : [])].flatMap(card => (card.photos || []).map(photo => photo.path)).filter(path => !requested.current.has(path));
@@ -83,11 +100,19 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     if (sort === 'grade') return [...list].sort((a, b) => gradeValue(b.grade) - gradeValue(a.grade));
     return [...list].reverse(); // cards are appended as they are added
   }, [cards, query, filter, sort]);
+  // Live value per card in USD (PokemonPriceTracker), for tiles and totals.
+  const values = useMemo(() => Object.fromEntries(cards.map(card => [card.id, latestOwnedPoint(card)?.amount ?? null])), [cards, priceTick]);
   const prices = useMemo(() => Object.fromEntries(cards.map(card => {
+    if (values[card.id] !== null) return [card.id, formatMoney(values[card.id]!, fx)];
     const quote = cachedOwnedQuote(card);
     return [card.id, quote ? money(quote.amount, quote.currency) : null];
-  })), [cards, priceTick]);
-  const slabs = cards.filter(card => card.grade !== 'Raw').length;
+  })), [cards, values, fx]);
+  const slabs = cards.filter(card => card.grade !== 'Raw');
+  const total = (list: PokemonTrackedCard[]) => list.reduce((sum, card) => sum + (values[card.id] ?? 0), 0);
+  const slabTotal = total(slabs);
+  const collectionTotal = total(cards);
+  const priced = cards.filter(card => values[card.id] !== null).length;
+  const slabsPriced = slabs.filter(card => values[card.id] !== null).length;
 
   const openIndex = visible.findIndex(card => card.id === openId);
   const open = openIndex >= 0 ? visible[openIndex] : null;
@@ -98,13 +123,26 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h2 className="text-xl font-extrabold">My card collection</h2>
-        <p className="mt-1 text-sm text-secondary">{cards.length} {cards.length === 1 ? 'card' : 'cards'}{slabs ? ` · ${slabs} graded` : ''} · <span role="status">{notice}</span></p>
+        <p className="mt-1 text-sm text-secondary">{cards.length} {cards.length === 1 ? 'card' : 'cards'}{slabs.length ? ` · ${slabs.length} graded` : ''} · <span role="status">{notice}</span></p>
       </div>
       <div className="flex gap-2">
         <button className={button} onClick={backup} disabled={!cards.length} title="Download a JSON backup"><Download size={15} /><span className="hidden sm:inline">Backup</span></button>
         <button className={`${button} border-primary bg-primary text-white hover:opacity-90`} disabled={!store || busy} onClick={() => openForm(blankCard())}><Plus size={15} />Add card</button>
       </div>
     </div>
+
+    {cards.length > 0 && <div className="grid gap-3 sm:grid-cols-3">
+      <div className="rounded-2xl border border-border bg-background p-4 sm:col-span-2">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Slabs value</p>
+        <p className="mt-1 text-3xl font-extrabold tabular-nums">{formatMoney(slabTotal, fx)}</p>
+        <p className="mt-1 text-xs text-secondary">{slabs.length ? `${slabsPriced} of ${slabs.length} slabs priced` : 'No graded cards yet'}{slabsPriced < slabs.length ? ' - open a slab to connect its live price' : ''}{fx.currency !== 'USD' ? ` · US$${slabTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : ''}</p>
+      </div>
+      <div className="rounded-2xl border border-border bg-background p-4">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Whole collection</p>
+        <p className="mt-1 text-xl font-extrabold tabular-nums">{formatMoney(collectionTotal, fx)}</p>
+        <p className="mt-1 text-xs text-secondary">{priced} of {cards.length} priced · {fx.currency}{fx.currency !== 'USD' && !fx.live ? ' (fixed rate)' : ''}</p>
+      </div>
+    </div>}
 
     <div className="flex flex-wrap items-center gap-2">
       <div className="relative min-w-[180px] flex-1">
@@ -162,7 +200,12 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
             {safeMarketUrl(open.catalogSourceUrl || '') && <><dt className="text-secondary">Catalog</dt><dd><a className="text-primary hover:underline" href={safeMarketUrl(open.catalogSourceUrl || '')} target="_blank" rel="noopener noreferrer">Card identity source</a></dd></>}
             {open.notes && <><dt className="text-secondary">Notes</dt><dd className="whitespace-pre-wrap">{open.notes}</dd></>}
           </dl>
-          <PokemonMarketPanel key={open.id} card={open} />
+          <PokemonPptPrices key={open.id} card={open} fx={fx} onPrices={() => setPriceTick(n => n + 1)}
+            onMatch={match => persist(cards.map(c => c.id === open.id ? { ...c, ppt: match || undefined } : c))} />
+          <details className="rounded-2xl border border-border">
+            <summary className="cursor-pointer select-none px-4 py-3 text-xs font-bold text-secondary">Other free sources</summary>
+            <div className="px-2 pb-2"><PokemonMarketPanel key={open.id} card={open} /></div>
+          </details>
           <RecordedPrices card={open} open={showRecorded} onToggle={() => setShowRecorded(value => !value)} busy={busy}
             onDelete={id => { if (window.confirm('Delete this price observation?')) void persist(cards.map(c => c.id === open.id ? { ...c, prices: c.prices.filter(item => item.id !== id) } : c)); }} />
         </div>

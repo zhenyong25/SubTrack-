@@ -31,8 +31,9 @@ export function Modal({ title, wide, dismissible = true, onClose, children }: { 
     return () => { document.removeEventListener('keydown', keydown); document.body.style.overflow = overflow; if (previous?.isConnected) previous.focus(); };
   }, []);
   return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-6" onClick={() => close.current()}>
-    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}
-      className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-3xl border border-border bg-surface text-textMain shadow-2xl outline-none focus-visible:outline-none ${wide ? 'max-w-5xl' : 'max-w-2xl'}`}>
+    {/* Inline outline: the app-wide [tabindex]:focus-visible ring would otherwise frame the dialog it focuses on open. */}
+    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()} style={{ outline: 'none' }}
+      className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-3xl border border-border bg-surface text-textMain shadow-2xl ${wide ? 'max-w-5xl' : 'max-w-2xl'}`}>
       {children}
     </div>
   </div>;

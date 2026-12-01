@@ -27,7 +27,9 @@ export interface PokemonTrackedCard {
   pokedexNumber?: number;
   englishSpeciesName?: string;
   photos?: SlabPhoto[];
+  ppt?: PptMatch; // the PokemonPriceTracker listing this card's live prices come from
 }
+export interface PptMatch { tcgPlayerId: string; language: 'english' | 'japanese'; name: string; setName: string; cardNumber: string; imageUrl?: string | null }
 // Your own photos of the card, in the private Supabase bucket (services/pokemonPhotoService.ts).
 export type SlabPhotoSlot = 'front' | 'back' | 'beforeFront' | 'beforeBack';
 export interface SlabPhoto { slot: SlabPhotoSlot; path: string; type: string; size: number; uploadedAt: string }

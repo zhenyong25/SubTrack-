@@ -9,3 +9,9 @@ compatibility_date = "2024-09-23"
 [assets]
 directory = "./dist"
 binding = "ASSETS"
+
+# Public values - the same ones the browser bundle already carries. The Worker uses them to reach
+# the PokemonPriceTracker usage ledger and price history with the signed-in user's own token.
+[vars]
+SUPABASE_URL = "https://btbtaeofknkgtzpdgkvj.supabase.co"
+SUPABASE_PUBLISHABLE_KEY = "sb_publishable_jT1XhngwD06l0FbMss2ADg_2DsjyDbI"

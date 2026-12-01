@@ -36,7 +36,7 @@ begin
   if auth.uid() is null then
     return jsonb_build_object('granted', false, 'reason', 'signed_out');
   end if;
-  if kind not in ('search', 'refresh') or credits is null or credits < 1 or credits > 10 then
+  if kind not in ('sets', 'search', 'refresh') or credits is null or credits < 1 or credits > 10 then
     raise exception 'invalid claim';
   end if;
   if kind = 'refresh' then
@@ -77,6 +77,49 @@ begin
     on conflict (day) do update set credits = greatest(pokemon_price_api_usage.credits, excluded.credits), updated_at = now();
 end;
 $$;
+
+-- Daily price points per card and grade, shared by everyone: the same card costs the same for all.
+-- This is the chart's history - PPT's free tier keeps only 3 days, so the app records its own.
+create table if not exists public.pokemon_price_points (
+  source_key text not null check (char_length(source_key) between 1 and 200),
+  day date not null,
+  grade text not null check (grade ~ '^(Raw|PSA (10|[1-9]))$'),
+  amount numeric(12, 2) not null check (amount > 0),
+  currency text not null default 'USD' check (currency ~ '^[A-Z]{3}$'),
+  sales integer check (sales >= 0),
+  last_sale date,
+  confidence text,
+  primary key (source_key, day, grade)
+);
+alter table public.pokemon_price_points enable row level security;
+revoke all on public.pokemon_price_points from anon, authenticated;
+grant select on public.pokemon_price_points to authenticated;
+drop policy if exists pokemon_price_points_read on public.pokemon_price_points;
+create policy pokemon_price_points_read on public.pokemon_price_points for select to authenticated using (true);
+
+-- Writes today's points for a card, only after a refresh for that card was granted today.
+create or replace function public.record_pokemon_price_points(source_key text, points jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare today date := (now() at time zone 'utc')::date;
+begin
+  if auth.uid() is null then raise exception 'sign in required'; end if;
+  if jsonb_typeof(points) <> 'array' or jsonb_array_length(points) > 12 then raise exception 'invalid points'; end if;
+  if not exists (select 1 from pokemon_price_api_fetches f where f.day = today and f.source_key = record_pokemon_price_points.source_key) then
+    raise exception 'no refresh was granted for this card today';
+  end if;
+  insert into pokemon_price_points (source_key, day, grade, amount, currency, sales, last_sale, confidence)
+  select record_pokemon_price_points.source_key, today, p.grade, p.amount, coalesce(p.currency, 'USD'), p.sales, p.last_sale, left(p.confidence, 20)
+    from jsonb_to_recordset(points) as p(grade text, amount numeric, currency text, sales integer, last_sale date, confidence text)
+  on conflict on constraint pokemon_price_points_pkey do update set amount = excluded.amount, currency = excluded.currency, sales = excluded.sales, last_sale = excluded.last_sale, confidence = excluded.confidence;
+end;
+$$;
+
+revoke all on function public.record_pokemon_price_points(text, jsonb) from public, anon;
+grant execute on function public.record_pokemon_price_points(text, jsonb) to authenticated;
 
 revoke all on function public.claim_pokemon_price_credits(text, text, integer) from public, anon;
 revoke all on function public.sync_pokemon_price_remaining(integer) from public, anon;

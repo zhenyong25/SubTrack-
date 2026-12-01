@@ -52,7 +52,7 @@ async function rpc(config: BudgetConfig, accessToken: string, fn: string, args: 
 
 // Ask the ledger for credits before calling PPT. `sourceKey` makes a refresh claim once-per-day per
 // card; searches pass null. Any failure to reach the ledger refuses the call - never spend blind.
-export async function claimCredits(config: BudgetConfig, accessToken: string | null, kind: 'search' | 'refresh', sourceKey: string | null, credits: number): Promise<Claim> {
+export async function claimCredits(config: BudgetConfig, accessToken: string | null, kind: 'sets' | 'search' | 'refresh', sourceKey: string | null, credits: number): Promise<Claim> {
   if (!accessToken) return { granted: false, reason: 'signed_out' };
   try {
     const response = await rpc(config, accessToken, 'claim_pokemon_price_credits', { kind, source_key: sourceKey, credits });
