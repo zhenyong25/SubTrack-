@@ -35,8 +35,8 @@ export interface Position { symbol: string; name: string; exchange: string; curr
 export interface InKindTransfer { date: string; symbol: string; quantity: number; value: number; currency: string }
 // A split, spin-off, merger or rename, as the broker lists it.
 export interface CorporateAction { symbol: string; date: string; description: string; quantity: number | null; amount: number | null; currency: string }
-export type Broker = 'moomoo' | 'tiger';
-export const BROKER_NAMES: Record<Broker, string> = { moomoo: 'moomoo', tiger: 'Tiger' };
+export type Broker = 'moomoo' | 'tiger' | 'webull';
+export const BROKER_NAMES: Record<Broker, string> = { moomoo: 'moomoo', tiger: 'Tiger', webull: 'Webull' };
 export interface NavSnapshot { date: string; total: number; byCurrency: Record<string, { amount: number; rate: number | null }> }
 export interface SummaryLine { label: string; byCurrency: Record<string, number> }
 
@@ -506,14 +506,14 @@ export const CASH_KIND_LABELS: Record<CashKind, string> = {
 export function classifyCash(entry: Pick<CashEntry, 'type' | 'comment' | 'amount'>): CashKind {
   const text = `${entry.type} ${entry.comment}`.toUpperCase();
   // moomoo: Buy/Sell Amount and Fee. Tiger: Net Trades, Commissions and the GST on them (already in each trade's fee).
-  if (/^((BUY|SELL) (AMOUNT|FEE)|NET TRADES|COMMISSIONS?$|TRADING GST)/.test(entry.type.toUpperCase())) return 'trade';
+  if (/^((BUY|SELL) (AMOUNT|FEE)|NET TRADES|TRADES \((SOLD|BOUGHT)\)|COMM\/FEE\/TAX|COMMISSIONS?$|TRADING GST)/.test(entry.type.toUpperCase())) return 'trade';
   if (/\bGST\b/.test(text)) return 'gst';
   if (/WITHHOLD|DIVIDEND TAX|\bWHT\b/.test(text)) return 'withholdingTax';
   if (/DIVIDEND.*FEE|FEE.*DIVIDEND/.test(text)) return 'dividendFee';
   if (/DIVIDEND/.test(text)) return entry.amount < 0 ? 'dividendFee' : 'dividend';
   if (/ADR FEE|ADR CUSTODY|DEPOSITARY/.test(text)) return 'adrFee';
   if (/BORROWING INTEREST|LOAN FEE/.test(text)) return 'borrowInterest';
-  if (/COMPANY ACTION|CASH IN LIEU/.test(text)) return 'corporate';
+  if (/COMPANY ACTION|CASH IN LIEU|CORPORATE ACTION\(CASH\)/.test(text)) return 'corporate';
   if (/INTEREST/.test(text)) return 'marginInterest';
   if (/COUPON|REBATE|CASHBACK/.test(text)) return 'coupon';
   if (/CURRENCY EXCHANGE|CONVERSION/.test(text)) return 'fx';
@@ -634,7 +634,7 @@ export function periodCosts(statements: BrokerStatement[], period: Period, conve
   for (const s of [...statements].sort((a, b) => (a.kind !== 'daily' ? 0 : 1) - (b.kind !== 'daily' ? 0 : 1))) {
     const base = (amount: number, currency: string) => convert(amount * (rateTo(s, currency) ?? 0), s.baseCurrency);
     for (const t of s.trades) {
-      if (!t.date || !once(`t|${accountKey(s)}|${t.date}|${t.time}|${t.symbol}|${t.side}|${t.quantity}|${t.price}`)) continue;
+      if (!t.date || !once(`t|${tradeKey(s, t)}`)) continue;
       const m = month(t.date);
       m.tradingFees += base(t.fee ?? 0, t.currency); m.traded += base(t.amount, t.currency); m.orders += 1;
     }
@@ -702,7 +702,8 @@ export function nonOverlapping(statements: BrokerStatement[]): BrokerStatement[]
 // holdings minus the previous statement's (or nothing, when the account started without shares).
 // null when the starting holdings aren't known (no earlier statement uploaded).
 export function positionChangesOf(s: BrokerStatement, all: BrokerStatement[]): BrokerStatement['positionChanges'] | null {
-  if (s.broker !== 'tiger') return s.positionChanges;
+  // moomoo prints each holding's change; Tiger and Webull print holdings only at the end.
+  if (s.broker === 'moomoo') return s.positionChanges;
   const end = new Map<string, SummaryLine & { symbol: string }>();
   const add = (symbol: string, label: string, currency: string, value: number) => {
     const line = end.get(symbol) || { symbol, label, byCurrency: {} };
@@ -890,9 +891,27 @@ export function missingMonths(statements: BrokerStatement[]): string[] {
 // even if it appears in overlapping statements.
 // source: 'broker' when the statement prints the profit (Tiger); 'matched' when it is worked out
 // here by matching each closing trade to the earliest open shares (first in, first out).
-export interface ClosedTrade extends Trade { value: number; account: string; broker: Broker; source: 'broker' | 'matched' }
+export interface ClosedTrade extends Trade { value: number; account: string; broker: Broker; source: 'broker' | 'matched'; key: string }
 
-const tradeKey = (s: BrokerStatement, t: Trade) => `${accountKey(s)}|${t.date}|${t.time}|${t.symbol}|${t.side}|${t.quantity}|${t.price}`;
+// Identical trades in one statement are separate fills (e.g. three free-share grants in the same
+// second), so each gets its occurrence number; the nth copy only matches the nth copy in another
+// statement that repeats it.
+const keyCache = new WeakMap<BrokerStatement, Map<Trade, string>>();
+function tradeKey(s: BrokerStatement, t: Trade): string {
+  let keys = keyCache.get(s);
+  if (!keys) {
+    keys = new Map();
+    const count = new Map<string, number>();
+    for (const x of s.trades) {
+      const base = `${accountKey(s)}|${x.date}|${x.time}|${x.symbol}|${x.side}|${x.quantity}|${x.price}`;
+      const n = (count.get(base) || 0) + 1;
+      count.set(base, n);
+      keys.set(x, `${base}#${n}`);
+    }
+    keyCache.set(s, keys);
+  }
+  return keys.get(t) ?? `${accountKey(s)}|${t.date}|${t.time}|${t.symbol}|${t.side}|${t.quantity}|${t.price}#1`;
+}
 
 // Every trade once, oldest first, with the statement it came from (monthly statements win over
 // the daily statements they repeat).
@@ -931,7 +950,7 @@ export function matchedRealized(statements: BrokerStatement[]): Map<string, numb
         const held = (lots.get(symbol) || []).reduce((q, l) => q + l.qty, 0);
         if (Math.abs(held - startQty) < 1e-6) continue;
         if (Math.abs(startQty) < 1e-9) { lots.delete(symbol); continue; }
-        const change = s.positionChanges.find(l => l.symbol === symbol);
+        const change = (positionChangesOf(s, statements) ?? []).find(l => l.symbol === symbol);
         const startValue = (end?.marketValue ?? 0) - (change ? Object.values(change.byCurrency).reduce((a, b) => a + b, 0) : 0);
         lots.set(symbol, [{ qty: startQty, cost: startValue / startQty }]);
       }
@@ -970,7 +989,7 @@ export function closedTrades(statements: BrokerStatement[], convert: Convert = s
     const fromBroker = t.realizedPnl !== undefined && s.broker === 'tiger';
     const pnl = fromBroker ? (t.effect === 'Close' ? t.realizedPnl! : undefined) : matched.get(tradeKey(s, t));
     if (pnl === undefined) continue;
-    out.push({ ...t, realizedPnl: pnl, value: convert(pnl * (rateTo(s, t.currency) ?? 0), s.baseCurrency), account: accountKey(s), broker: s.broker, source: fromBroker ? 'broker' : 'matched' });
+    out.push({ ...t, realizedPnl: pnl, value: convert(pnl * (rateTo(s, t.currency) ?? 0), s.baseCurrency), account: accountKey(s), broker: s.broker, source: fromBroker ? 'broker' : 'matched', key: tradeKey(s, t) });
   }
   return out;
 }
@@ -979,7 +998,7 @@ export function closedTrades(statements: BrokerStatement[], convert: Convert = s
 export interface SymbolActivity { trades: Array<Trade & { value: number; feeValue: number; realized: number | null; source: 'broker' | 'matched' | null; account: string; broker: Broker }>; periods: Array<{ key: string; pnl: number }> }
 export function symbolActivity(statements: BrokerStatement[], symbols: string[], convert: Convert = same, period: Period = 'month'): SymbolActivity {
   const wanted = new Set(symbols);
-  const closed = new Map(closedTrades(statements, convert).map(c => [`${c.account}|${c.date}|${c.time}|${c.symbol}|${c.side}|${c.quantity}|${c.price}`, c]));
+  const closed = new Map(closedTrades(statements, convert).map(c => [c.key, c]));
   const trades = uniqueTrades(statements).filter(({ t }) => wanted.has(t.symbol)).map(({ s, t }) => {
     const c = closed.get(tradeKey(s, t));
     const rate = rateTo(s, t.currency) ?? 0;

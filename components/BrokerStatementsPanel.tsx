@@ -96,7 +96,7 @@ export default function BrokerStatementsPanel({ baseCurrency = 'SGD' }: { baseCu
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 id="statements-heading" className="text-lg font-extrabold text-textMain">Brokerage statements</h2>
-          <p className="mt-0.5 text-xs text-secondary">Upload moomoo or Tiger Brokers statements (PDF): daily, monthly or a longer period. They are read in your browser; only the figures are saved, not the PDF, your name or address. · <span role="status">{notice}</span></p>
+          <p className="mt-0.5 text-xs text-secondary">Upload moomoo, Tiger Brokers or Webull statements (PDF): daily, monthly or a longer period. They are read in your browser; only the figures are saved, not the PDF, your name or address. · <span role="status">{notice}</span></p>
         </div>
         <label className={`inline-flex w-full shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:opacity-90 sm:w-auto ${!store || busy ? 'pointer-events-none opacity-50' : ''}`}>
           {busy ? <Loader2 size={15} className="animate-spin" /> : <FileUp size={15} />}{busy ? 'Reading…' : 'Upload PDFs'}
@@ -168,7 +168,7 @@ const StatementDashboard: React.FC<{ statement: BrokerStatement; all: BrokerStat
         <div>
           <p className={`${H} flex items-center gap-1.5`}><Logo broker={s.broker} className="h-4 w-4" />{BROKER_NAMES[s.broker] || s.broker} · {kindLabel(s)}{s.kind === 'period' ? '' : ' statement'} · {s.periodLabel} · {s.accountName}</p>
           <p className="mt-1 text-3xl font-extrabold tabular-nums text-textMain">{f.money(s.nav)}</p>
-          <p className="mt-0.5 text-xs text-secondary">Net asset value on {longDate(s.endDate)}{navChange !== null && <> · <span className={`font-bold ${navChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{f.signed(navChange)}{(s.navStart?.total ?? 0) > 0 ? ` (${pct(navChange / s.navStart!.total)})` : ''}</span> since {shortDate(s.startDate)}{(() => { const p = statementPnl(s); return Math.abs(p.deposits) > 0.005 ? <> · profit after {f.money(p.deposits)} of net deposits <span className={`font-bold ${p.pnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{f.signed(p.pnl)}</span></> : null; })()}</>}</p>
+          <p className="mt-0.5 text-xs text-secondary">Net asset value on {longDate(s.endDate)}{navChange !== null && <> · <span className={`font-bold ${navChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{f.signed(navChange)}{(s.navStart?.total ?? 0) > 0 ? ` (${pct(navChange / s.navStart!.total)})` : ''}</span> since {shortDate(s.startDate)}{(() => { const p = statementPnl(s); return Math.abs(p.deposits) > 0.005 ? <> · profit after {f.money(Math.abs(p.deposits))} of net {p.deposits < 0 ? "withdrawals" : "deposits"} <span className={`font-bold ${p.pnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{f.signed(p.pnl)}</span></> : null; })()}</>}</p>
         </div>
         <button type="button" onClick={onRemove} className="inline-flex items-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-bold text-secondary hover:text-red-500"><Trash2 size={13} />Remove</button>
       </div>
@@ -266,7 +266,7 @@ const TradingFees: React.FC<{ statement: BrokerStatement; dark: boolean }> = ({ 
       <div className="mt-4"><RankedBars color={slotColor(0, dark)} format={f.money} rows={t.byFee.map(fee => ({ key: fee.key, label: FEE_LABELS[fee.key], value: fee.amount, note: pct(fee.amount / (t.totalFee || 1), 0) }))} /></div>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[420px] text-left text-xs">
-          <thead className="text-secondary"><tr><th className="py-1.5 pr-2 font-semibold">{s.broker === 'tiger' ? 'From each trade' : 'As printed'}</th>{s.feeLines.map((line, i) => <th key={i} className="py-1.5 pr-2 text-right font-semibold">{line.side} · {line.currency}</th>)}</tr></thead>
+          <thead className="text-secondary"><tr><th className="py-1.5 pr-2 font-semibold">{s.broker !== 'moomoo' ? 'From each trade' : 'As printed'}</th>{s.feeLines.map((line, i) => <th key={i} className="py-1.5 pr-2 text-right font-semibold">{line.side} · {line.currency}</th>)}</tr></thead>
           <tbody className="tabular-nums text-textMain">
             {([['Transactions', l => String(l.transactions)], ['Orders', l => String(l.orders)], ['Amount traded', l => l.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })], ['Net amount', l => l.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })], ['Total fees', l => l.totalFee.toFixed(2)]] as Array<[string, (l: BrokerStatement['feeLines'][number]) => string]>)
               .concat((Object.keys(FEE_LABELS) as Array<keyof typeof FEE_LABELS>).filter(k => s.feeLines.some(l => l.fees[k] !== undefined)).map(k => [FEE_LABELS[k], l => (l.fees[k] ?? 0).toFixed(2)]))

@@ -45,7 +45,7 @@
     "preview": "vite preview",
     "test:search": "node scripts/test-global-search.mjs",
     "test:portfolio": "node scripts/test-portfolio-analytics.mjs",
-    "test:statements": "node scripts/test-broker-statements.mjs && node scripts/test-tiger-statements.mjs && node scripts/test-matched-trades.mjs",
+    "test:statements": "node scripts/test-broker-statements.mjs && node scripts/test-tiger-statements.mjs && node scripts/test-matched-trades.mjs && node scripts/test-webull-statements.mjs",
     "test:investment-price:browser": "node scripts/test-investment-price-browser.mjs",
     "test:pokemon": "node scripts/test-pokemon.mjs",
     "test:loans": "node scripts/test-loans.mjs",
