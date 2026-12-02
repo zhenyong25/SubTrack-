@@ -5,6 +5,7 @@ import { CURRENCIES } from '../types';
 import type { PokerCashSession, PokerMttBankrollEventType, PokerMttBankrollTransaction, PokerMttTournament } from '../types';
 import { fallbackRate, fetchUsdRate, type FxRate } from '../services/fxService';
 import { filterPokerEvents, filterPokerSessions, filterPokerTournaments, pokerBankrollHistory, type PokerFilters } from '../services/pokerDashboardService';
+import { CumulativeProfitChart, ProfitSparkline, SeriesChips, seriesColor, useDarkMode, type SeriesKey } from './PokerProfitChart';
 import {
   RANGE_LABELS,
   amountIn,
@@ -143,6 +144,9 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
   const [showAll, setShowAll] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [chartMode, setChartMode] = useState<'cumulative' | 'period'>('cumulative');
+  const [hiddenSeries, setHiddenSeries] = useState<Set<SeriesKey>>(() => new Set());
+  const dark = useDarkMode();
+  const toggleSeries = (key: SeriesKey) => setHiddenSeries(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const [bankrollChartMode, setBankrollChartMode] = useState<'balance' | 'flows'>('balance');
   const [showPeriodTable, setShowPeriodTable] = useState(false);
   const [tournamentFilters, setTournamentFilters] = useState<PokerFilters>({ search: '', result: 'all', sort: 'newest', format: 'all', buyIn: 'all' });
@@ -333,36 +337,45 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
   const filterSelect = (label: string, value: string, options: { id: string; label: string }[], onChange: (value: string) => void) => <label className="min-w-0 space-y-1 text-[10px] font-semibold text-secondary">{label}<select aria-label={label} value={value} onChange={event => onChange(event.target.value)} className="block w-full min-w-0 rounded-lg border border-border bg-background p-2 text-xs text-textMain">{options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>;
   const searchInput = (label: string, value: string, onChange: (value: string) => void) => <label className="min-w-0 space-y-1 text-[10px] font-semibold text-secondary">{label}<input aria-label={label} type="search" value={value} onChange={event => onChange(event.target.value)} placeholder="Name, notes, date…" className="block w-full min-w-0 rounded-lg border border-border bg-background p-2 text-xs text-textMain" /></label>;
 
+  const chartKeys: SeriesKey[] = view === 'overview' ? ['total', 'tournaments', 'cash'] : view === 'tournaments' ? ['tournaments'] : ['cash'];
+  const latestPoint = series[series.length - 1];
+  const axisColor = dark ? '#94a3b8' : '#64748b';
+  const resultsTitle = `${view === 'tournaments' ? 'Tournament' : view === 'cash' ? 'Cash-game' : 'Poker'} results`;
   const profitChart = (
     <div className={`${BOX} poker-results-card`} data-poker-chart={view}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h4 className="text-sm font-bold text-textMain">{view === 'tournaments' ? 'Tournament' : view === 'cash' ? 'Cash-game' : 'Poker'} results</h4>
-          <p className="mt-0.5 text-xs text-secondary">Profit after buy-ins, {RANGE_LABELS[range].toLowerCase()}{view === 'overview' ? '.' : ' and current filters.'}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h4 className="text-sm font-bold text-textMain">{resultsTitle}</h4>
+          <p className="mt-0.5 text-xs text-secondary">Profit after buy-ins · {RANGE_LABELS[range].toLowerCase()}{view === 'overview' ? '' : ', current filters'}</p>
         </div>
-        <p className={`text-lg font-extrabold tabular-nums ${tone(chartProfit)}`}>{signedUsd(chartProfit)}</p>
+        <div className="text-right">
+          <p className={`text-2xl font-extrabold leading-none tabular-nums ${tone(chartProfit)}`}>{signedUsd(chartProfit)}</p>
+          {series.length > 0 && <p className="mt-1 text-[11px] text-secondary">since {shortDate(series[0].date)}</p>}
+        </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2"><Segmented label="Results chart type" options={[{ id: 'cumulative', label: 'Cumulative' }, { id: 'period', label: 'By period' }]} value={chartMode} onChange={setChartMode} />{chartMode === 'period' && <Segmented label="Results chart grouping" options={PERIODS} value={period} onChange={setPeriod} />}</div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        {chartMode === 'cumulative' && latestPoint && chartKeys.length > 1 ? <SeriesChips keys={chartKeys} latest={latestPoint} hidden={hiddenSeries} onToggle={toggleSeries} dark={dark} /> : <span />}
+        <div className="flex flex-wrap gap-2"><Segmented label="Results chart type" options={[{ id: 'cumulative', label: 'Cumulative' }, { id: 'period', label: 'By period' }]} value={chartMode} onChange={setChartMode} />{chartMode === 'period' && <Segmented label="Results chart grouping" options={PERIODS} value={period} onChange={setPeriod} />}</div>
+      </div>
       {series.length > 0 ? (
-        <div className="mt-3 h-64 min-w-0" role="img" aria-label={`${view === 'tournaments' ? 'Tournament' : view === 'cash' ? 'Cash-game' : 'Poker'} ${chartMode} results: ${signedUsd(chartProfit)} total`}>
-          <ResponsiveContainer width="100%" height="100%">
-            {chartMode === 'cumulative' ? <LineChart data={series} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#334155" strokeOpacity={0.4} vertical={false} />
-              <XAxis dataKey="date" tickFormatter={value => shortDate(String(value))} minTickGap={40} tick={{ fontSize: 10 }} />
-              <YAxis width={55} tickFormatter={compact} tick={{ fontSize: 10 }} domain={['auto', 'auto']} />
-              <ReferenceLine y={0} stroke="#64748b" />
-              <Tooltip labelFormatter={label => shortDate(String(label))} formatter={(value: number) => signedUsd(Number(value))} contentStyle={chartTooltip} />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
-              {view === 'overview' && <Line name="Total" dataKey="total" stroke={COLORS.total} strokeWidth={2} dot={series.length === 1 ? { r: 4 } : false} isAnimationActive={false} />}
-              {view !== 'cash' && <Line name="Tournaments" dataKey="tournaments" stroke={COLORS.tournaments} strokeWidth={2} dot={series.length === 1 ? { r: 4 } : false} isAnimationActive={false} />}
-              {view !== 'tournaments' && <Line name="Cash games" dataKey="cash" stroke={COLORS.cash} strokeWidth={2} dot={series.length === 1 ? { r: 4 } : false} isAnimationActive={false} />}
-            </LineChart> : <BarChart data={resultPeriods} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}><CartesianGrid strokeDasharray="3 3" stroke="#334155" strokeOpacity={0.4} vertical={false} /><XAxis dataKey="label" minTickGap={25} tick={{ fontSize: 10 }} /><YAxis width={55} tickFormatter={compact} tick={{ fontSize: 10 }} /><ReferenceLine y={0} stroke="#64748b" /><Tooltip formatter={(value: number) => signedUsd(Number(value))} contentStyle={chartTooltip} /><Bar dataKey="profit" name="Profit" maxBarSize={36} radius={[3, 3, 0, 0]}>{resultPeriods.map(row => <Cell key={row.key} fill={row.profit >= 0 ? COLORS.win : COLORS.loss} />)}</Bar></BarChart>}
-          </ResponsiveContainer>
+        <div className="mt-3 h-72 min-w-0" role="img" aria-label={`${resultsTitle}, ${chartMode}: ${signedUsd(chartProfit)} total`}>
+          {chartMode === 'cumulative' ? <CumulativeProfitChart data={series} keys={chartKeys} hidden={hiddenSeries} dark={dark} /> : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={resultPeriods} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                <CartesianGrid stroke={dark ? '#334155' : '#cbd5e1'} strokeOpacity={0.6} vertical={false} />
+                <XAxis dataKey="label" minTickGap={25} tick={{ fontSize: 11, fill: axisColor }} tickLine={false} axisLine={false} dy={6} />
+                <YAxis width={60} tickFormatter={value => `${value < 0 ? '−' : ''}$${compact(Math.abs(value))}`} tick={{ fontSize: 11, fill: axisColor }} tickLine={false} axisLine={false} />
+                <ReferenceLine y={0} stroke={dark ? '#64748b' : '#94a3b8'} strokeWidth={1.5} />
+                <Tooltip formatter={(value: number) => [signedUsd(Number(value)), 'Profit']} contentStyle={chartTooltip} cursor={{ fill: dark ? '#334155' : '#e2e8f0', fillOpacity: 0.5 }} />
+                <Bar dataKey="profit" name="Profit" maxBarSize={32} radius={4} isAnimationActive={false}>{resultPeriods.map(row => <Cell key={row.key} fill={row.profit >= 0 ? COLORS.win : COLORS.loss} />)}</Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
         </div>
       ) : (
         <div className="mt-3 flex h-40 items-center justify-center rounded-xl bg-background p-4 text-center text-xs text-secondary">No results match this range and filters.</div>
       )}
-      <p className="mt-2 text-[10px] text-secondary">{chartMode === 'cumulative' ? 'Cumulative profit starts from the selected results; deposits and withdrawals are excluded.' : 'Latest 24 active periods in the selection. Green = profit; red = loss.'}</p>
+      <p className="mt-2 text-[11px] text-secondary">{chartMode === 'cumulative' ? 'Running profit from the first result in range. Deposits and withdrawals are excluded. Click a series to hide it.' : 'Latest 24 active periods. Bars above zero are profit, below are losses.'}</p>
     </div>
   );
 
@@ -416,20 +429,25 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
       {profitChart}
       <div className="poker-result-cards grid auto-rows-fr gap-3 self-stretch md:grid-cols-2 lg:grid-cols-1">
         {([
-          { id: 'tournaments' as View, title: 'Tournaments', Icon: Trophy, color: COLORS.tournaments, profit: mtt.profit, lines: [`${mtt.count} played · ${mtt.itm} ITM (${plainPct(mtt.itmRate)})`, `ROI ${signedPct(mtt.roi)} · ${usd(mtt.buyIns)} in buy-ins`] },
-          { id: 'cash' as View, title: 'Cash games', Icon: Coins, color: COLORS.cash, profit: cash.profit, lines: [`${cash.sessions} sessions · ${plainPct(cash.winRate)} winning`, cash.hourly === undefined ? `${usd(cash.buyIns)} bought in` : `${signedUsd(cash.hourly)}/h over ${cash.hours.toLocaleString(undefined, { maximumFractionDigits: 1 })}h`] },
+          { id: 'tournaments' as View, series: 'tournaments' as SeriesKey, title: 'Tournaments', Icon: Trophy, profit: mtt.profit, stats: [[`${mtt.count}`, 'played'], [plainPct(mtt.itmRate), 'in the money'], [signedPct(mtt.roi), 'ROI']], note: `${usd(mtt.buyIns)} in buy-ins` },
+          { id: 'cash' as View, series: 'cash' as SeriesKey, title: 'Cash games', Icon: Coins, profit: cash.profit, stats: [[`${cash.sessions}`, 'sessions'], [plainPct(cash.winRate), 'winning'], [cash.hourly === undefined ? '-' : `${signedUsd(cash.hourly)}`, 'per hour']], note: cash.hours > 0 ? `${cash.hours.toLocaleString(undefined, { maximumFractionDigits: 1 })} hours logged` : `${usd(cash.buyIns)} bought in` },
         ]).map(card => (
-          <button key={card.id} type="button" onClick={() => switchView(card.id)} className={`${BOX} poker-result-link text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background`} style={{ '--poker-accent': card.color } as React.CSSProperties}>
+          <button key={card.id} type="button" onClick={() => switchView(card.id)} className={`${BOX} poker-result-link group flex flex-col text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background`} style={{ '--poker-accent': seriesColor(card.series, dark) } as React.CSSProperties}>
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-textMain">
-                <span className="poker-result-icon flex h-9 w-9 items-center justify-center rounded-xl"><card.Icon size={18} /></span>
+              <span className="flex items-center gap-2 text-sm font-bold text-textMain">
+                <span className="poker-result-icon flex h-8 w-8 items-center justify-center rounded-lg"><card.Icon size={16} /></span>
                 {card.title}
               </span>
-              <ArrowRight size={18} className="text-secondary" />
+              <ArrowRight size={16} className="text-secondary transition-transform group-hover:translate-x-0.5" />
             </div>
-            <p className={`mt-3 text-xl font-extrabold tabular-nums ${tone(card.profit)}`}>{signedUsd(card.profit)}</p>
-            {card.lines.map(line => <p key={line} className="mt-1 text-[11px] text-secondary">{line}</p>)}
-            <p className="mt-4 text-xs font-bold text-secondary">View {card.title.toLowerCase()} <span aria-hidden="true">→</span></p>
+            <div className="mt-3 flex items-end justify-between gap-3">
+              <p className={`text-2xl font-extrabold leading-none tabular-nums ${tone(card.profit)}`}>{signedUsd(card.profit)}</p>
+              <div className="w-28 shrink-0"><ProfitSparkline data={series} series={card.series} dark={dark} /></div>
+            </div>
+            <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-border pt-3">
+              {card.stats.map(([value, label]) => <div key={label} className="min-w-0"><dt className="truncate text-[10px] uppercase tracking-wide text-secondary">{label}</dt><dd className="truncate text-sm font-bold tabular-nums text-textMain">{value}</dd></div>)}
+            </dl>
+            <p className="mt-auto pt-3 text-[11px] text-secondary">{card.note}</p>
           </button>
         ))}
       </div>

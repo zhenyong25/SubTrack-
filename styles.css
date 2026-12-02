@@ -470,23 +470,17 @@
 }
 .poker-full-width { grid-column: 1 / -1; }
 .poker-analysis, .poker-log { min-width: 0; }
-.poker-results-card {
-  background: var(--color-surface, #1e293b);
-  border: 1px solid color-mix(in srgb, #b87999 50%, var(--color-surface, #1e293b));
-  border-top: 2px solid #b87999;
-}
-.poker-result-link {
-  background: var(--color-surface, #1e293b);
-  border: 1px solid color-mix(in srgb, var(--poker-accent) 45%, var(--color-surface, #1e293b));
-  border-left: 3px solid color-mix(in srgb, var(--poker-accent) 65%, #94a3b8);
-}
+/* Neutral cards; a card's series colour (the same as its line in the results chart) shows only on
+   its icon and, faintly, on hover. */
+.poker-results-card { background: var(--color-surface, #1e293b); }
+.poker-result-link { background: var(--color-surface, #1e293b); }
 .poker-result-link:hover {
-  border-color: color-mix(in srgb, var(--poker-accent) 65%, #94a3b8);
+  border-color: color-mix(in srgb, var(--poker-accent) 55%, var(--color-border, #334155));
   background: color-mix(in srgb, var(--poker-accent) 4%, var(--color-surface, #1e293b));
 }
 .poker-result-icon {
-  color: color-mix(in srgb, var(--poker-accent) 60%, #94a3b8);
-  background: color-mix(in srgb, var(--poker-accent) 12%, var(--color-surface, #1e293b));
+  color: var(--poker-accent);
+  background: color-mix(in srgb, var(--poker-accent) 14%, var(--color-surface, #1e293b));
 }
 .poker-results-card .text-red-500,
 .poker-result-link .text-red-500 { color: #d98080; }
