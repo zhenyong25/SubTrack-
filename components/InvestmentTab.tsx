@@ -1159,7 +1159,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
           ))}
         </div>
       )}
-      {showStatements && <BrokerStatementsPanel />}
+      {showStatements && <BrokerStatementsPanel baseCurrency={baseCurrency} />}
 
       {isPoker && <PokerPanel {...poker} baseCurrency={baseCurrency} />}
       {isCrypto && (

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dividendTransactions, statementDividends, tickerKey } from '../services/statementDividends';
+import { missingMonths, nonOverlapping, performance, profitBridge, statementPnl, symbolPerformance } from '../services/brokerStatementParser';
 import { analyseStatement, classifyCash, itemsToCells, monthlyCosts, navHistory, num, parseBrokerStatement, periodCosts, rateSpikes, type Cell } from '../services/brokerStatementParser';
 
 // A made-up statement laid out the way moomoo's PDFs are (positions in PDF points, y grows upward).
@@ -251,4 +252,40 @@ test('older PDFs draw bold text twice: one copy is kept', () => {
 test('a statement without an account number or dates is refused, not saved under an empty id', () => {
   const broken = cells.filter(c => !/Account Number|9999000011111234|Net Asset Value \d{8}/.test(c.s));
   assert.throws(() => parseBrokerStatement(broken), /account number, dates or base currency/);
+});
+
+test('performance: profit after deposits, dailies inside a monthly ignored, years chained', () => {
+  const deposit = { date: '2026-11-19 20:18:17', type: 'Cash In Out', amount: 1000, comment: 'DEPOSIT' };
+  const nov = { ...statement, cash: statement.cash.map(b => b.currency !== 'USD' ? b : { ...b, entries: [...b.entries, deposit] }) };
+  const p = statementPnl(nov);
+  assert.equal(p.deposits, 1300); // USD 1,000 at 1.30
+  assert.equal(p.pnl.toFixed(2), (10000 - 9960 - 1300).toFixed(2));
+  const daily = { ...statement, id: 'd', kind: 'daily' as const, startDate: '2026-11-01', endDate: '2026-11-02' };
+  const dec = { ...statement, id: 'dec', startDate: '2026-11-30', endDate: '2026-12-31', navStart: { ...statement.navStart!, total: 10000 }, nav: 11000 };
+  assert.deepEqual(nonOverlapping([daily, nov, dec]).map(s => s.id), [nov.id, 'dec']);
+  const months = performance([daily, nov, dec], 'month');
+  assert.deepEqual(months.map(m => [m.key, Math.round(m.pnl)]), [['2026-11', -1260], ['2026-12', 1000]]);
+  const [year] = performance([nov, dec], 'year');
+  assert.equal(year.key, '2026');
+  assert.equal(year.pnl.toFixed(2), (-1260 + 1000).toFixed(2));
+  assert.equal(year.returnPct.toFixed(4), ((1 + months[0].returnPct) * (1 + months[1].returnPct) - 1).toFixed(4));
+  // Converted for "All accounts".
+  assert.equal(performance([dec], 'month', amount => amount * 2)[0].pnl, 2000);
+});
+
+test('per-stock profit and where the result came from', () => {
+  const stocks = symbolPerformance([statement]);
+  const by = Object.fromEntries(stocks.map(s => [s.symbol, s]));
+  assert.equal(by.SOXL.pnl.toFixed(2), ((80 - 1000 - 2) * 1.3).toFixed(2));
+  assert.equal(by.TSLA.pnl.toFixed(2), ((-30 - 0.84) * 1.3).toFixed(2));
+  assert.equal(by.RIOT.pnl.toFixed(2), (-130.17 * 1.3).toFixed(2));
+  assert.deepEqual([by.SOXL.trades, by.SOXL.losses, by.SOXL.wins], [2, 1, 0]);
+  const b = profitBridge([statement]);
+  assert.equal(b.stocks.toFixed(2), ((80 - 30 - 1000) * 1.3).toFixed(2));
+  assert.equal(b.tradingFees.toFixed(2), (-2 * 1.3).toFixed(2));
+  assert.equal(b.borrowingPaid, -65);
+  assert.equal(b.total.toFixed(2), '40.00');
+  const parts = b.stocks + b.tradingFees + b.borrowingPaid + b.marginInterest + b.dividends + b.coupons + b.otherFees + b.currency;
+  assert.equal(parts.toFixed(2), b.total.toFixed(2), 'the parts add up to the profit');
+  assert.deepEqual(missingMonths([{ ...statement, endDate: '2025-06-30' }, { ...statement, id: 'x', endDate: '2025-08-29' }]), ['2025-07']);
 });

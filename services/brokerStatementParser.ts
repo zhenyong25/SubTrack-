@@ -591,7 +591,7 @@ export const monthlyCosts = (statements: BrokerStatement[]) => periodCosts(state
 
 // Costs per day, month or year. `month` holds the period key (2026-11-30, 2026-11 or 2026).
 // A month is complete when its monthly statement is in; a year when all its months are.
-export function periodCosts(statements: BrokerStatement[], period: Period): MonthCosts[] {
+export function periodCosts(statements: BrokerStatement[], period: Period, convert: (amount: number, from: string) => number = amount => amount): MonthCosts[] {
   const monthly = new Set(statements.filter(s => s.kind === 'monthly').map(s => s.endDate.slice(0, 7)));
   const months = new Map<string, MonthCosts & { seenMonths?: Set<string> }>();
   const month = (date: string) => {
@@ -605,7 +605,7 @@ export function periodCosts(statements: BrokerStatement[], period: Period): Mont
   const once = (key: string) => { if (seen.has(key)) return false; seen.add(key); return true; };
   // Monthly statements first: their figures are final.
   for (const s of [...statements].sort((a, b) => (a.kind === 'monthly' ? 0 : 1) - (b.kind === 'monthly' ? 0 : 1))) {
-    const base = (amount: number, currency: string) => amount * (rateTo(s, currency) ?? 0);
+    const base = (amount: number, currency: string) => convert(amount * (rateTo(s, currency) ?? 0), s.baseCurrency);
     for (const t of s.trades) {
       if (!t.date || !once(`t|${accountKey(s)}|${t.date}|${t.time}|${t.symbol}|${t.side}|${t.quantity}|${t.price}`)) continue;
       const m = month(t.date);
@@ -645,4 +645,134 @@ export function navHistory(statements: BrokerStatement[]) {
   const byDay = new Map<string, { date: string; nav: number; portfolio: number; cash: number }>();
   for (const s of statements) if (s.endDate) byDay.set(s.endDate, { date: s.endDate, nav: s.nav, portfolio: s.portfolioValue, cash: s.cashBalance });
   return [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// --- Performance -------------------------------------------------------------------------------
+// Profit is what the account gained beyond the money you put in: end value - start value - net
+// deposits, statement by statement. Monthly statements are used where they exist; a daily
+// statement counts only for days no monthly statement covers, so nothing is counted twice.
+// `convert` turns an amount in a statement's base currency into the currency being shown.
+
+export type Convert = (amount: number, from: string) => number;
+const same: Convert = amount => amount;
+
+export function nonOverlapping(statements: BrokerStatement[]): BrokerStatement[] {
+  const monthly = statements.filter(s => s.kind === 'monthly');
+  const covered = (d: BrokerStatement) => monthly.some(m => accountKey(m) === accountKey(d) && m.startDate < d.endDate && d.endDate <= m.endDate);
+  const unique = new Map<string, BrokerStatement>();
+  [...monthly, ...statements.filter(s => s.kind === 'daily' && !covered(s))].forEach(s => unique.set(s.id, s));
+  return [...unique.values()].sort((a, b) => a.endDate.localeCompare(b.endDate));
+}
+
+export interface StatementPnl { statement: BrokerStatement; startNav: number; endNav: number; deposits: number; pnl: number }
+export function statementPnl(s: BrokerStatement, convert: Convert = same): StatementPnl {
+  const deposits = s.cash.flatMap(block => block.entries.filter(e => classifyCash(e) === 'deposit').map(e => e.amount * (rateTo(s, block.currency) ?? 0))).reduce((a, b) => a + b, 0);
+  const startNav = s.navStart?.total ?? s.nav, endNav = s.nav;
+  return { statement: s, startNav: convert(startNav, s.baseCurrency), endNav: convert(endNav, s.baseCurrency), deposits: convert(deposits, s.baseCurrency), pnl: convert(endNav - startNav - deposits, s.baseCurrency) };
+}
+
+export interface PeriodPerformance { key: string; startNav: number; endNav: number; deposits: number; pnl: number; returnPct: number; statements: number; complete: boolean }
+export function performance(statements: BrokerStatement[], period: Period, convert: Convert = same): PeriodPerformance[] {
+  const picked = nonOverlapping(statements);
+  const monthlyMonths = new Set(statements.filter(s => s.kind === 'monthly').map(s => `${accountKey(s)}|${s.endDate.slice(0, 7)}`));
+  // Months first (accounts added together), then months chained into years.
+  const months = new Map<string, { start: Map<string, number>; end: Map<string, number>; deposits: number; pnl: number; weight: number; statements: number; complete: boolean }>();
+  for (const s of picked) {
+    const p = statementPnl(s, convert);
+    const key = s.endDate.slice(0, period === 'day' ? 10 : 7);
+    const m = months.get(key) || { start: new Map(), end: new Map(), deposits: 0, pnl: 0, weight: 0, statements: 0, complete: true };
+    const account = accountKey(s);
+    if (!m.start.has(account)) m.start.set(account, p.startNav);
+    m.end.set(account, p.endNav);
+    m.deposits += p.deposits; m.pnl += p.pnl; m.weight += p.startNav + p.deposits / 2; m.statements += 1;
+    if (period !== 'day' && !monthlyMonths.has(`${account}|${s.endDate.slice(0, 7)}`)) m.complete = false;
+    months.set(key, m);
+  }
+  const sum = (map: Map<string, number>) => [...map.values()].reduce((a, b) => a + b, 0);
+  const rows = [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([key, m]) => ({ key, startNav: sum(m.start), endNav: sum(m.end), deposits: m.deposits, pnl: m.pnl, returnPct: m.weight > 0 ? m.pnl / m.weight : 0, statements: m.statements, complete: m.complete }));
+  if (period !== 'year') return rows;
+  const years = new Map<string, PeriodPerformance & { growth: number }>();
+  for (const r of rows) {
+    const key = r.key.slice(0, 4);
+    const y = years.get(key);
+    if (!y) { years.set(key, { ...r, key, growth: 1 + r.returnPct }); continue; }
+    y.endNav = r.endNav; y.deposits += r.deposits; y.pnl += r.pnl; y.statements += r.statements; y.complete = y.complete && r.complete; y.growth *= 1 + r.returnPct;
+  }
+  return [...years.values()].map(({ growth, ...y }) => ({ ...y, returnPct: growth - 1 }));
+}
+
+// Profit per stock: change in its position value + what selling brought in - what buying cost
+// - its trading fees - its borrowing fees + its dividends, per statement, then added up.
+export interface SymbolPnl { symbol: string; name: string; pnl: number; trading: number; fees: number; borrow: number; dividends: number; periods: number; wins: number; losses: number; trades: number }
+export function symbolPerformance(statements: BrokerStatement[], convert: Convert = same, period: Period = 'month'): SymbolPnl[] {
+  const bySymbol = new Map<string, SymbolPnl & { byPeriod: Map<string, number> }>();
+  const get = (symbol: string, name = symbol) => {
+    if (!bySymbol.has(symbol)) bySymbol.set(symbol, { symbol, name, pnl: 0, trading: 0, fees: 0, borrow: 0, dividends: 0, periods: 0, wins: 0, losses: 0, trades: 0, byPeriod: new Map() });
+    const e = bySymbol.get(symbol)!; if (e.name === symbol && name !== symbol) e.name = name; return e;
+  };
+  for (const s of nonOverlapping(statements)) {
+    const key = s.endDate.slice(0, period === 'year' ? 4 : period === 'day' ? 10 : 7);
+    const base = (amount: number, currency: string) => convert(amount * (rateTo(s, currency) ?? 0), s.baseCurrency);
+    const add = (symbol: string, value: number, field: 'trading' | 'fees' | 'borrow' | 'dividends', name?: string) => {
+      if (!symbol || !value) return;
+      const e = get(symbol, name);
+      e[field] += field === 'fees' || field === 'borrow' ? -value : value;
+      e.pnl += field === 'fees' || field === 'borrow' ? -value : value;
+      e.byPeriod.set(key, (e.byPeriod.get(key) || 0) + (field === 'fees' || field === 'borrow' ? -value : value));
+    };
+    for (const line of s.positionChanges) for (const [ccy, v] of Object.entries(line.byCurrency)) add(line.symbol, base(v, ccy), 'trading', line.label);
+    for (const t of s.trades) {
+      add(t.symbol, base(t.side === 'Sell' ? t.amount : -t.amount, t.currency), 'trading', t.name);
+      add(t.symbol, base(t.fee ?? 0, t.currency), 'fees');
+      get(t.symbol, t.name).trades += 1;
+    }
+    for (const d of s.borrowing) add(d.symbol, base(d.fee, d.currency), 'borrow', d.name);
+    for (const block of s.cash) for (const e of block.entries) {
+      if (!e.date || classifyCash(e) !== 'dividend') continue;
+      add(e.comment.trim().split(/\s+/)[0]?.toUpperCase() || '', base(e.amount, block.currency), 'dividends');
+    }
+  }
+  return [...bySymbol.values()].map(({ byPeriod, ...e }) => {
+    const values = [...byPeriod.values()].filter(v => Math.abs(v) > 0.005);
+    return { ...e, periods: values.length, wins: values.filter(v => v > 0).length, losses: values.filter(v => v < 0).length };
+  }).filter(e => Math.abs(e.pnl) > 0.005 || e.trades).sort((a, b) => b.pnl - a.pnl);
+}
+
+// Where the profit came from. Each part is what reached the account's value; whatever is left
+// (mostly exchange-rate moves on cash held in other currencies) is "Currency & other".
+export interface ProfitBridge { stocks: number; tradingFees: number; borrowingPaid: number; marginInterest: number; dividends: number; coupons: number; otherFees: number; currency: number; total: number }
+export function profitBridge(statements: BrokerStatement[], convert: Convert = same): ProfitBridge {
+  const b: ProfitBridge = { stocks: 0, tradingFees: 0, borrowingPaid: 0, marginInterest: 0, dividends: 0, coupons: 0, otherFees: 0, currency: 0, total: 0 };
+  for (const s of nonOverlapping(statements)) {
+    const base = (amount: number, currency: string) => convert(amount * (rateTo(s, currency) ?? 0), s.baseCurrency);
+    for (const line of s.positionChanges) for (const [ccy, v] of Object.entries(line.byCurrency)) b.stocks += base(v, ccy);
+    for (const t of s.trades) { b.stocks += base(t.side === 'Sell' ? t.amount : -t.amount, t.currency); b.tradingFees -= base(t.fee ?? 0, t.currency); }
+    for (const block of s.cash) for (const e of block.entries) {
+      const v = base(e.amount, block.currency), kind = classifyCash(e);
+      if (kind === 'borrowInterest') b.borrowingPaid += v;
+      else if (kind === 'marginInterest') b.marginInterest += v;
+      else if (kind === 'dividend') b.dividends += v;
+      else if (kind === 'coupon') b.coupons += v;
+      else if (OTHER_FEE_KINDS.includes(kind)) b.otherFees += v;
+    }
+    b.total += statementPnl(s, convert).pnl;
+  }
+  b.currency = b.total - (b.stocks + b.tradingFees + b.borrowingPaid + b.marginInterest + b.dividends + b.coupons + b.otherFees);
+  return b;
+}
+
+// Months with no statement between the first and last one, per account.
+export function missingMonths(statements: BrokerStatement[]): string[] {
+  const missing: string[] = [];
+  const byAccount = new Map<string, Set<string>>();
+  statements.forEach(s => { const set = byAccount.get(accountKey(s)) || new Set(); set.add(s.endDate.slice(0, 7)); byAccount.set(accountKey(s), set); });
+  byAccount.forEach(months => {
+    const sorted = [...months].sort();
+    if (sorted.length < 2) return;
+    for (let d = new Date(`${sorted[0]}-01T00:00:00Z`); d.toISOString().slice(0, 7) < sorted.at(-1)!; d.setUTCMonth(d.getUTCMonth() + 1)) {
+      const key = d.toISOString().slice(0, 7);
+      if (!months.has(key)) missing.push(key);
+    }
+  });
+  return [...new Set(missing)].sort();
 }

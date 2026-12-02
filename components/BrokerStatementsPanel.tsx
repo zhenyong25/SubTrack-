@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, FileUp, Info, Loader2, Receipt, Trash2, TrendingDown } from 'lucide-react';
-import { CASH_KIND_LABELS, FEE_LABELS, accountKey, analyseStatement, periodCosts, type Period, navHistory, rateSpikes, rateTo, type BrokerStatement } from '../services/brokerStatementParser';
+import { CASH_KIND_LABELS, FEE_LABELS, accountKey, analyseStatement, performance, periodCosts, type Convert, type Period, navHistory, rateSpikes, rateTo, type BrokerStatement } from '../services/brokerStatementParser';
 import { openBrokerStatementStore } from '../services/brokerStatementStore';
 import { StatementDetails } from './BrokerStatementDetails';
+import { BrokerPerformance } from './BrokerPerformance';
+import { convertCurrency } from '../services/storageService';
+
+const ALL = '__all__';
 import { RankedBars, SegmentedBar, SeriesChart, SeriesChips, Swatch, chartChrome, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartSeries } from './SeriesChart';
 
 // Investments > Stocks > Statements: upload moomoo daily or monthly statements (read in the
@@ -19,7 +23,7 @@ const pct = (value: number, digits = 1) => `${(value * 100).toFixed(digits)}%`;
 
 type Store = Awaited<ReturnType<typeof openBrokerStatementStore>>;
 
-export default function BrokerStatementsPanel() {
+export default function BrokerStatementsPanel({ baseCurrency = 'SGD' }: { baseCurrency?: string }) {
   const [store, setStore] = useState<Store | null>(null);
   const [statements, setStatements] = useState<BrokerStatement[]>([]);
   const [notice, setNotice] = useState('Opening your statements…');
@@ -44,9 +48,10 @@ export default function BrokerStatementsPanel() {
     statements.forEach(s => { const key = accountKey(s); const entry = map.get(key) || { key, label: s.accountName, base: s.baseCurrency, count: 0 }; entry.count += 1; map.set(key, entry); });
     return [...map.values()];
   }, [statements]);
-  const currentAccount = accounts.some(a => a.key === account) ? account : accounts[0]?.key || '';
-  const forAccount = useMemo(() => statements.filter(s => accountKey(s) === currentAccount), [statements, currentAccount]);
-  const selected = forAccount.find(s => s.id === selectedId) || forAccount[0] || null;
+  const currentAccount = account === ALL && accounts.length > 1 ? ALL : accounts.some(a => a.key === account) ? account : accounts[0]?.key || '';
+  const convert = useMemo<Convert>(() => (amount, from) => convertCurrency(amount, from, baseCurrency), [baseCurrency]);
+  const forAccount = useMemo(() => currentAccount === ALL ? statements : statements.filter(s => accountKey(s) === currentAccount), [statements, currentAccount]);
+  const selected = currentAccount === ALL ? null : forAccount.find(s => s.id === selectedId) || forAccount[0] || null;
 
   async function upload(files: FileList | null) {
     if (!files?.length || !store) return;
@@ -84,12 +89,12 @@ export default function BrokerStatementsPanel() {
 
   return <section className="space-y-4" aria-labelledby="statements-heading">
     <div className={BOX}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 id="statements-heading" className="text-lg font-extrabold text-textMain">Brokerage statements</h2>
           <p className="mt-0.5 text-xs text-secondary">Upload moomoo daily or monthly statements (PDF). They are read in your browser; only the figures are saved, not the PDF, your name or address. · <span role="status">{notice}</span></p>
         </div>
-        <label className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-white hover:opacity-90 ${!store || busy ? 'pointer-events-none opacity-50' : ''}`}>
+        <label className={`inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:opacity-90 sm:w-auto ${!store || busy ? 'pointer-events-none opacity-50' : ''}`}>
           {busy ? <Loader2 size={15} className="animate-spin" /> : <FileUp size={15} />}{busy ? 'Reading…' : 'Upload PDFs'}
           <input ref={input} type="file" accept="application/pdf,.pdf" multiple className="sr-only" onChange={e => void upload(e.target.files)} disabled={!store || busy} />
         </label>
@@ -99,12 +104,16 @@ export default function BrokerStatementsPanel() {
         <span>{unreadable} statement{unreadable === 1 ? ' was' : 's were'} saved before older PDFs could be read properly (no account number or dates), so {unreadable === 1 ? 'it is' : 'they are'} hidden. Remove {unreadable === 1 ? 'it' : 'them'}, then upload those PDFs again.</span>
         <button type="button" disabled={busy} onClick={() => void remove([], { unreadable: true, label: `${unreadable} unreadable statement${unreadable === 1 ? '' : 's'}` })} className="rounded-lg bg-amber-600 px-3 py-1.5 font-bold text-white hover:opacity-90 disabled:opacity-50">Remove unreadable</button>
       </div>}
-      {accounts.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-2">
-        {accounts.map(a => <button key={a.key} type="button" aria-pressed={a.key === currentAccount} onClick={() => { setAccount(a.key); setSelectedId(''); }}
-          className={`rounded-full border px-3 py-1.5 text-xs font-bold ${a.key === currentAccount ? 'border-primary bg-primary text-white' : 'border-border bg-background text-secondary hover:text-textMain'}`}>{a.label} · {a.base} <span className="opacity-70">({a.count})</span></button>)}
-        <select aria-label="Statement" className="ml-auto rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-textMain" value={selected?.id || ''} onChange={e => setSelectedId(e.target.value)}>
+      {accounts.length > 0 && <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="-mx-1 flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Account">
+          {[...(accounts.length > 1 ? [{ key: ALL, label: 'All accounts', base: baseCurrency, count: statements.length }] : []), ...accounts].map(a => <button key={a.key} type="button" aria-pressed={a.key === currentAccount} title={`${a.label} · ${a.base}`} onClick={() => { setAccount(a.key); setSelectedId(''); }}
+            className={`inline-flex max-w-[15rem] shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold ${a.key === currentAccount ? 'border-primary bg-primary text-white' : 'border-border bg-background text-secondary hover:text-textMain'}`}>
+            <span className="truncate">{a.label}</span><span className="shrink-0 opacity-80">· {a.base}</span><span className="shrink-0 opacity-60">({a.count})</span>
+          </button>)}
+        </div>
+        {currentAccount !== ALL && <select aria-label="Statement" className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-textMain sm:w-auto" value={selected?.id || ''} onChange={e => setSelectedId(e.target.value)}>
           {forAccount.map(s => <option key={s.id} value={s.id}>{s.kind === 'monthly' ? 'Monthly' : 'Daily'} · {s.periodLabel}</option>)}
-        </select>
+        </select>}
       </div>}
     </div>
 
@@ -115,9 +124,13 @@ export default function BrokerStatementsPanel() {
       <p className="mx-auto mt-1 max-w-md text-xs text-secondary">Upload a monthly or daily statement to see your asset mix, every trading fee, stock-borrowing interest by day and how your cash moved. Upload several to compare months.</p>
     </div>}
 
+    {currentAccount === ALL && <>
+      <BrokerPerformance statements={statements} currency={baseCurrency} convert={convert} dark={dark} title={`All accounts · in ${baseCurrency}`} />
+      <AcrossStatements statements={statements} base={baseCurrency} convert={convert} dark={dark} />
+    </>}
     {selected && <StatementDashboard statement={selected} all={forAccount} dark={dark} onRemove={() => void remove([selected.id], { label: `the ${selected.periodLabel} ${selected.kind} statement` })} />}
 
-    {forAccount.length > 0 && <details className={BOX}>
+    {currentAccount !== ALL && forAccount.length > 0 && <details className={BOX}>
       <summary className="cursor-pointer select-none text-sm font-bold text-textMain">Manage statements ({forAccount.length})</summary>
       <p className="mt-1 text-xs text-secondary">Tick the ones you uploaded by mistake and remove them. Uploading the same statement again replaces it, so there are no duplicates.</p>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -176,6 +189,7 @@ const StatementDashboard: React.FC<{ statement: BrokerStatement; all: BrokerStat
 
     <CashChanges statement={s} dark={dark} />
 
+    {all.length > 0 && <BrokerPerformance statements={all} currency={s.baseCurrency} dark={dark} title={`Performance · ${s.accountName}`} />}
     {all.length > 0 && <AcrossStatements statements={all} base={s.baseCurrency} dark={dark} />}
 
     <StatementDetails statement={s} dark={dark} />
@@ -326,7 +340,8 @@ const Pill: React.FC<{ active: boolean; onClick: () => void; children: React.Rea
 
 // History across every uploaded statement: costs and income per day, month or year, and the
 // net asset value, for all years or one.
-const AcrossStatements: React.FC<{ statements: BrokerStatement[]; base: string; dark: boolean }> = ({ statements, base, dark }) => {
+const AcrossStatements: React.FC<{ statements: BrokerStatement[]; base: string; dark: boolean; convert?: Convert }> = ({ statements, base, dark, convert }) => {
+  const combined = new Set(statements.map(accountKey)).size > 1;
   const f = moneyFormatters(base);
   const [period, setPeriod] = useState<Period>('month');
   const [year, setYear] = useState('all');
@@ -334,9 +349,12 @@ const AcrossStatements: React.FC<{ statements: BrokerStatement[]; base: string; 
   const chrome = chartChrome(dark);
   const years = useMemo(() => [...new Set(statements.map(s => s.endDate.slice(0, 4)).filter(Boolean))].sort(), [statements]);
   const inYear = (key: string) => year === 'all' || key.startsWith(year);
-  const rows = useMemo(() => periodCosts(statements, period).filter(r => inYear(r.month)), [statements, period, year]);
+  const rows = useMemo(() => periodCosts(statements, period, convert).filter(r => inYear(r.month)), [statements, period, year, convert]);
   const nav = useMemo(() => {
-    const points = navHistory(statements).filter(p => inYear(p.date));
+    // Accounts' statements end on different days, so combined value is taken per month.
+    const points = combined
+      ? performance(statements, period === 'day' ? 'day' : 'month', convert).map(r => ({ date: r.key.length === 7 ? `${r.key}-28` : r.key, nav: r.endNav, portfolio: 0, cash: 0 })).filter(p => inYear(p.date))
+      : navHistory(statements).filter(p => inYear(p.date));
     if (period === 'day') return points;
     const last = new Map<string, typeof points[number]>();
     points.forEach(p => last.set(p.date.slice(0, period === 'month' ? 7 : 4), p)); // the last point in each period
@@ -344,7 +362,7 @@ const AcrossStatements: React.FC<{ statements: BrokerStatement[]; base: string; 
   }, [statements, period, year]);
   const parts = [{ key: 'tradingFees', label: 'Trading fees' }, { key: 'borrowFees', label: 'Stock borrowing' }, { key: 'otherFees', label: 'Other fees' }, { key: 'marginInterest', label: 'Margin interest' }]
     .filter(p => rows.some(m => (m as unknown as Record<string, number>)[p.key] > 0)).map((p, i) => ({ ...p, color: slotColor(i, dark) }));
-  const navSeries: ChartSeries[] = [{ key: 'nav', label: 'Net asset value', color: slotColor(0, dark) }, { key: 'portfolio', label: 'Portfolio', color: slotColor(1, dark) }, { key: 'cash', label: 'Cash', color: slotColor(2, dark) }];
+  const navSeries: ChartSeries[] = combined ? [{ key: 'nav', label: 'Net asset value', color: slotColor(0, dark) }] : [{ key: 'nav', label: 'Net asset value', color: slotColor(0, dark) }, { key: 'portfolio', label: 'Portfolio', color: slotColor(1, dark) }, { key: 'cash', label: 'Cash', color: slotColor(2, dark) }];
   const totals = rows.reduce((t, r) => ({ cost: t.cost + r.total, income: t.income + r.dividends + r.coupons, trading: t.trading + r.tradingFees, borrowing: t.borrowing + r.borrowFees }), { cost: 0, income: 0, trading: 0, borrowing: 0 });
   const tooltip = ({ active, payload, label }: { active?: boolean; payload?: Array<{ dataKey?: string | number; name?: string; value?: number; color?: string }>; label?: string }) => active && payload?.length ? <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs shadow-lg">
     <p className="mb-1 font-semibold text-secondary">{periodName(String(label), period)}</p>
@@ -390,7 +408,7 @@ const AcrossStatements: React.FC<{ statements: BrokerStatement[]; base: string; 
         {nav.length > 1 ? <>
           <div className="mt-2"><SeriesChips series={navSeries} latest={nav.at(-1) as unknown as Record<string, number>} hidden={hidden} onToggle={toggle} format={f.money} /></div>
           <div className="mt-2 h-56"><SeriesChart id="nav" data={nav} xKey="date" series={navSeries} hidden={hidden} dark={dark} format={f.money} axisFormat={f.axis}
-            tickFormat={value => period === 'year' ? String(value).slice(0, 4) : period === 'month' ? monthName(String(value).slice(0, 7)) : shortDate(value)} labelFormat={longDate} zeroLine={nav.some(p => p.cash < 0 || p.portfolio < 0)} /></div>
+            tickFormat={value => period === 'year' ? String(value).slice(0, 4) : period === 'month' ? monthName(String(value).slice(0, 7)) : shortDate(value)} labelFormat={combined && period !== 'day' ? (v => monthName(String(v).slice(0, 7))) : longDate} zeroLine={nav.some(p => p.cash < 0 || p.portfolio < 0)} /></div>
           <p className="mt-1 text-[11px] text-secondary">{period === 'day' ? 'One point per statement' : `The last statement in each ${period}`} · {nav.length} points</p>
         </> : <p className="mt-2 text-xs text-secondary">Upload another statement{year === 'all' ? '' : ` from ${year}`} to see the trend.</p>}
       </div>
