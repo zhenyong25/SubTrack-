@@ -240,3 +240,15 @@ test('statement dividends become Dividend transactions on the matching holding, 
   assert.equal(tickerKey('09992'), '9992.HK');
   assert.equal(tickerKey('9992.hk'), '9992.HK');
 });
+
+test('older PDFs draw bold text twice: one copy is kept', () => {
+  const doubled = itemsToCells(1, [{ str: 'Net Asset Value:', x: 50, y: 475, width: 60 }, { str: 'Net Asset Value:', x: 50.3, y: 475.2, width: 60 }, { str: '27,242.42', x: 111, y: 475, width: 30 }, { str: '27,242.42', x: 111.3, y: 475.2, width: 30 }]);
+  assert.deepEqual(doubled.map(c => c.s), ['Net Asset Value:27,242.42']);
+  // Two real cells with the same text further apart both stay.
+  assert.equal(itemsToCells(1, [{ str: '0.00', x: 300, y: 10, width: 15 }, { str: '0.00', x: 400, y: 10, width: 15 }]).length, 2);
+});
+
+test('a statement without an account number or dates is refused, not saved under an empty id', () => {
+  const broken = cells.filter(c => !/Account Number|9999000011111234|Net Asset Value \d{8}/.test(c.s));
+  assert.throws(() => parseBrokerStatement(broken), /account number, dates or base currency/);
+});

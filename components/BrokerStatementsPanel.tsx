@@ -27,12 +27,14 @@ export default function BrokerStatementsPanel() {
   const [busy, setBusy] = useState(false);
   const [account, setAccount] = useState('');
   const [selectedId, setSelectedId] = useState('');
+  const [unreadable, setUnreadable] = useState(0);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
   const dark = useDarkMode();
 
   useEffect(() => {
     let active = true;
-    openBrokerStatementStore().then(result => { if (!active) return; setStore(result); setStatements(result.statements); setNotice(result.notice); })
+    openBrokerStatementStore().then(result => { if (!active) return; setStore(result); setStatements(result.statements); setUnreadable(result.unreadable); setNotice(result.notice); })
       .catch(e => { if (active) setErrors([e instanceof Error ? e.message : 'Your statements could not be opened.']); });
     return () => { active = false; };
   }, []);
@@ -66,11 +68,19 @@ export default function BrokerStatementsPanel() {
     setErrors(failed); setBusy(false);
     if (input.current) input.current.value = '';
   }
-  async function remove(statement: BrokerStatement) {
-    if (!store || !window.confirm(`Remove the ${statement.periodLabel} ${statement.kind} statement?`)) return;
-    const result = await store.remove(statement.id);
-    setStatements(result.statements); setNotice(result.notice);
+  async function remove(ids: string[], options: { unreadable?: boolean; label?: string } = {}) {
+    if (!store || busy) return;
+    const what = options.label || `${ids.length} statement${ids.length === 1 ? '' : 's'}`;
+    if (!window.confirm(`Remove ${what}? You can upload ${ids.length === 1 && !options.unreadable ? 'it' : 'them'} again later.`)) return;
+    setBusy(true);
+    try {
+      const result = await store.remove(ids, { unreadable: options.unreadable });
+      setStatements(result.statements); setNotice(result.notice); setPicked(new Set());
+      if (options.unreadable) setUnreadable(0);
+    } catch (e) { setErrors([e instanceof Error ? e.message : 'The statements could not be removed.']); }
+    setBusy(false);
   }
+  const togglePick = (id: string) => setPicked(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   return <section className="space-y-4" aria-labelledby="statements-heading">
     <div className={BOX}>
@@ -85,6 +95,10 @@ export default function BrokerStatementsPanel() {
         </label>
       </div>
       {errors.length > 0 && <ul role="alert" className="mt-3 space-y-1 text-xs text-red-500">{errors.map(e => <li key={e}>{e}</li>)}</ul>}
+      {unreadable > 0 && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+        <span>{unreadable} statement{unreadable === 1 ? ' was' : 's were'} saved before older PDFs could be read properly (no account number or dates), so {unreadable === 1 ? 'it is' : 'they are'} hidden. Remove {unreadable === 1 ? 'it' : 'them'}, then upload those PDFs again.</span>
+        <button type="button" disabled={busy} onClick={() => void remove([], { unreadable: true, label: `${unreadable} unreadable statement${unreadable === 1 ? '' : 's'}` })} className="rounded-lg bg-amber-600 px-3 py-1.5 font-bold text-white hover:opacity-90 disabled:opacity-50">Remove unreadable</button>
+      </div>}
       {accounts.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-2">
         {accounts.map(a => <button key={a.key} type="button" aria-pressed={a.key === currentAccount} onClick={() => { setAccount(a.key); setSelectedId(''); }}
           className={`rounded-full border px-3 py-1.5 text-xs font-bold ${a.key === currentAccount ? 'border-primary bg-primary text-white' : 'border-border bg-background text-secondary hover:text-textMain'}`}>{a.label} · {a.base} <span className="opacity-70">({a.count})</span></button>)}
@@ -101,7 +115,26 @@ export default function BrokerStatementsPanel() {
       <p className="mx-auto mt-1 max-w-md text-xs text-secondary">Upload a monthly or daily statement to see your asset mix, every trading fee, stock-borrowing interest by day and how your cash moved. Upload several to compare months.</p>
     </div>}
 
-    {selected && <StatementDashboard statement={selected} all={forAccount} dark={dark} onRemove={() => void remove(selected)} />}
+    {selected && <StatementDashboard statement={selected} all={forAccount} dark={dark} onRemove={() => void remove([selected.id], { label: `the ${selected.periodLabel} ${selected.kind} statement` })} />}
+
+    {forAccount.length > 0 && <details className={BOX}>
+      <summary className="cursor-pointer select-none text-sm font-bold text-textMain">Manage statements ({forAccount.length})</summary>
+      <p className="mt-1 text-xs text-secondary">Tick the ones you uploaded by mistake and remove them. Uploading the same statement again replaces it, so there are no duplicates.</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" className="font-bold text-primary" onClick={() => setPicked(picked.size === forAccount.length ? new Set() : new Set(forAccount.map(x => x.id)))}>{picked.size === forAccount.length ? 'Clear selection' : 'Select all'}</button>
+        <button type="button" disabled={!picked.size || busy} onClick={() => void remove([...picked])} className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 px-3 py-1.5 font-bold text-red-600 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"><Trash2 size={13} />Remove {picked.size || ''} selected</button>
+      </div>
+      <ul className="mt-2 divide-y divide-border rounded-xl border border-border">
+        {forAccount.map(x => <li key={x.id} className="flex items-center gap-3 px-3 py-2 text-xs">
+          <input type="checkbox" aria-label={`Select ${x.periodLabel} ${x.kind}`} checked={picked.has(x.id)} onChange={() => togglePick(x.id)} className="h-4 w-4 accent-[var(--color-primary,#2563eb)]" />
+          <button type="button" onClick={() => setSelectedId(x.id)} className="min-w-0 flex-1 text-left">
+            <span className="font-semibold text-textMain">{x.periodLabel}</span> <span className="text-secondary">· {x.kind === 'monthly' ? 'Monthly' : 'Daily'} · {x.startDate} to {x.endDate}</span>
+          </button>
+          <span className="hidden tabular-nums text-secondary sm:inline">{x.baseCurrency} {x.nav.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+          <button type="button" disabled={busy} aria-label={`Remove ${x.periodLabel} ${x.kind}`} onClick={() => void remove([x.id], { label: `the ${x.periodLabel} ${x.kind} statement` })} className="rounded-lg p-1.5 text-secondary hover:bg-red-500/10 hover:text-red-500 disabled:opacity-40"><Trash2 size={14} /></button>
+        </li>)}
+      </ul>
+    </details>}
   </section>;
 }
 

@@ -80,6 +80,8 @@ export function itemsToCells(page: number, items: Array<{ str: string; x: number
   for (const item of items) {
     if (!item.str.trim()) continue;
     const line = lines.find(l => Math.abs(l.y - item.y) <= 2.5);
+    // Older statements draw bold text twice, a fraction of a point apart: keep one copy.
+    if (line?.items.some(other => other.str === item.str && Math.abs(other.x - item.x) < 2 && Math.abs(other.y - item.y) < 2)) continue;
     if (line) line.items.push(item); else lines.push({ y: item.y, items: [item] });
   }
   const cells: Cell[] = [];
@@ -454,6 +456,8 @@ export function parseBrokerStatement(cells: Cell[], fileName = ''): BrokerStatem
   const startDate = navStart?.date || navEnd?.date || '';
   const endDate = navEnd?.date || startDate;
   const accountLast4 = accountNumber.slice(-4);
+  // Without these the statement can't be told apart from others, so it isn't saved at all.
+  if (!accountLast4 || !endDate || !baseCurrency) throw new Error('The account number, dates or base currency could not be read from this statement.');
   return {
     id: `moomoo:${accountLast4}:${kind}:${startDate}:${endDate}`,
     broker: 'moomoo', kind, accountName: titleMatch[2], accountLast4, accountType: accountType.replace(/\(.*$/, '').trim(), baseCurrency,
