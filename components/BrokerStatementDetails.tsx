@@ -49,6 +49,8 @@ export const StatementDetails: React.FC<{ statement: BrokerStatement; dark: bool
   const scale = Math.max(1, ...s.positions.map(p => Math.abs(p.baseValue)));
   const borrowing = [...s.borrowing].filter(d => match(d.symbol)).sort((a, b) => b.date.localeCompare(a.date) || b.fee - a.fee);
   const longTotal = longs.reduce((sum, p) => sum + p.baseValue, 0), shortTotal = shorts.reduce((sum, p) => sum + p.baseValue, 0);
+  const hasCost = positions.some(p => p.unrealizedPnl !== undefined);
+  const unrealized = positions.reduce((sum, p) => sum + (p.unrealizedPnl ?? 0) * p.fxRate, 0);
   const tradeFees = trades.reduce((sum, t) => sum + (t.fee ?? 0), 0);
   const borrowFees = borrowing.reduce((sum, d) => sum + d.fee, 0);
   const nameOf = (sym: string) => symbols.find(x => x.symbol === sym)?.name || sym;
@@ -75,13 +77,14 @@ export const StatementDetails: React.FC<{ statement: BrokerStatement; dark: bool
           <div><p className="text-secondary">Short</p><p className="font-bold tabular-nums text-textMain">{f.money(Math.abs(shortTotal))}</p></div>
           <div><p className="text-secondary">Net</p><p className="font-bold tabular-nums text-textMain">{f.money(longTotal + shortTotal)}</p></div>
         </div>
+        {hasCost && <p className="mt-2 text-xs text-secondary">Unrealized profit on these holdings <b className={unrealized >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}>{f.signed(unrealized)}</b> (value minus what they cost, as the broker reports).</p>}
         {[['Long', longs, slotColor(0, dark), ArrowUpRight], ['Short', shorts, slotColor(1, dark), ArrowDownRight]].map(([label, list, color, Icon]) => (list as typeof positions).length > 0 && <div key={label as string} className="mt-4">
           <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-textMain"><Icon size={14} style={{ color: color as string }} />{label as string} · {(list as typeof positions).length}</p>
           <ul className="space-y-2.5">{(list as typeof positions).map(p => <li key={p.symbol + p.exchange} className="flex items-center gap-2.5">
             <Logo symbol={p.symbol} name={p.name} exchange={p.exchange} />
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline justify-between gap-2 text-xs">
-                <span className="min-w-0 truncate"><b className="text-textMain">{p.symbol}</b> <span className="text-secondary">{qty(p.quantity)} @ {price(p.close)}</span></span>
+                <span className="min-w-0 truncate"><b className="text-textMain">{p.symbol}</b> <span className="text-secondary">{qty(p.quantity)} @ {price(p.close)}{p.costPrice !== undefined ? ` · cost ${price(p.costPrice)}` : ''}</span>{p.unrealizedPnl !== undefined && <span className={`ml-1 font-semibold ${p.unrealizedPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{p.unrealizedPnl >= 0 ? '+' : ''}{p.unrealizedPnl.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>}</span>
                 <span className="shrink-0 font-bold tabular-nums text-textMain">{f.money(Math.abs(p.baseValue))}</span>
               </div>
               <div className="mt-1 h-1.5 rounded-full bg-border/50"><div className="h-1.5 rounded-full" style={{ width: `${Math.abs(p.baseValue) / scale * 100}%`, background: color as string }} /></div>

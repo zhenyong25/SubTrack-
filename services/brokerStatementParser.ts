@@ -25,18 +25,26 @@ export interface FeeLine {
   netAmount: number;
   fees: Partial<Record<FeeKey, number>>;
 }
-export interface Trade { side: 'Buy' | 'Sell'; effect: 'Open' | 'Close' | null; symbol: string; name: string; exchange: string; currency: string; date: string; time: string; price: number; quantity: number; amount: number; fee: number | null }
+// realizedPnl: the broker's own figure for a closing trade (Tiger prints it, FIFO, after fees).
+export interface Trade { side: 'Buy' | 'Sell'; effect: 'Open' | 'Close' | null; symbol: string; name: string; exchange: string; currency: string; date: string; time: string; price: number; quantity: number; amount: number; fee: number | null; realizedPnl?: number }
 export interface CashEntry { date: string | null; type: string; amount: number; comment: string }
 export interface CashBlock { currency: string; starting: number; ending: number; settled: number | null; unsettled: number | null; entries: CashEntry[]; total: number | null }
 export interface BorrowDay { date: string; symbol: string; name: string; currency: string; quantity: number; price: number; amount: number; rate: number; fee: number; monthToDate: number }
-export interface Position { symbol: string; name: string; exchange: string; currency: string; quantity: number; close: number; marketValue: number; fxRate: number; baseValue: number }
+export interface Position { symbol: string; name: string; exchange: string; currency: string; quantity: number; close: number; marketValue: number; fxRate: number; baseValue: number; costPrice?: number; unrealizedPnl?: number }
+// Shares moved in or out of the account (not bought or sold): their value counts like a deposit.
+export interface InKindTransfer { date: string; symbol: string; quantity: number; value: number; currency: string }
+// A split, spin-off, merger or rename, as the broker lists it.
+export interface CorporateAction { symbol: string; date: string; description: string; quantity: number | null; amount: number | null; currency: string }
+export type Broker = 'moomoo' | 'tiger';
+export const BROKER_NAMES: Record<Broker, string> = { moomoo: 'moomoo', tiger: 'Tiger' };
 export interface NavSnapshot { date: string; total: number; byCurrency: Record<string, { amount: number; rate: number | null }> }
 export interface SummaryLine { label: string; byCurrency: Record<string, number> }
 
 export interface BrokerStatement {
   id: string;
-  broker: 'moomoo';
-  kind: 'daily' | 'monthly';
+  broker: Broker;
+  // 'period': a custom range, e.g. a yearly Tiger statement.
+  kind: 'daily' | 'monthly' | 'period';
   accountName: string; // e.g. "Margin Account (6681)"
   accountLast4: string;
   accountType: string;
@@ -57,6 +65,13 @@ export interface BrokerStatement {
   cash: CashBlock[];
   borrowing: BorrowDay[];
   positions: Position[];
+  inKind?: InKindTransfer[];
+  corporateActions?: CorporateAction[];
+  // Every name the broker gives each symbol (a renamed or merged company can have several).
+  instruments?: Record<string, string[]>;
+  // Tiger prints holdings only at the end; when the account started with shares, their values
+  // come from the previous statement (see positionChangesOf).
+  startStockValue?: number;
   fileName: string;
   importedAt: string;
 }
@@ -483,20 +498,22 @@ const toBase = (statement: BrokerStatement, amount: number, currency: string) =>
 
 // What a dated cash entry is. moomoo files dividends, dividend fees and ADR custody fees under
 // "Corporate Action" and their GST under "Asset Adjustment", so the description decides.
-export type CashKind = 'dividend' | 'withholdingTax' | 'dividendFee' | 'adrFee' | 'gst' | 'borrowInterest' | 'marginInterest' | 'coupon' | 'deposit' | 'fx' | 'trade' | 'other';
+export type CashKind = 'dividend' | 'withholdingTax' | 'dividendFee' | 'adrFee' | 'gst' | 'borrowInterest' | 'marginInterest' | 'coupon' | 'deposit' | 'fx' | 'trade' | 'corporate' | 'other';
 export const CASH_KIND_LABELS: Record<CashKind, string> = {
   dividend: 'Dividends', withholdingTax: 'Dividend withholding tax', dividendFee: 'Dividend fees', adrFee: 'ADR custody fees', gst: 'GST on fees',
-  borrowInterest: 'Borrowing interest paid', marginInterest: 'Margin interest', coupon: 'Trading coupons', deposit: 'Deposits & withdrawals', fx: 'Currency exchange', trade: 'Buys & sells', other: 'Other',
+  borrowInterest: 'Borrowing interest paid', marginInterest: 'Margin interest', coupon: 'Trading coupons & rebates', corporate: 'Corporate actions (cash)', deposit: 'Deposits & withdrawals', fx: 'Currency exchange', trade: 'Buys & sells', other: 'Other',
 };
 export function classifyCash(entry: Pick<CashEntry, 'type' | 'comment' | 'amount'>): CashKind {
   const text = `${entry.type} ${entry.comment}`.toUpperCase();
-  if (/^(BUY|SELL) (AMOUNT|FEE)/.test(entry.type.toUpperCase())) return 'trade';
+  // moomoo: Buy/Sell Amount and Fee. Tiger: Net Trades, Commissions and the GST on them (already in each trade's fee).
+  if (/^((BUY|SELL) (AMOUNT|FEE)|NET TRADES|COMMISSIONS?$|TRADING GST)/.test(entry.type.toUpperCase())) return 'trade';
   if (/\bGST\b/.test(text)) return 'gst';
   if (/WITHHOLD|DIVIDEND TAX|\bWHT\b/.test(text)) return 'withholdingTax';
   if (/DIVIDEND.*FEE|FEE.*DIVIDEND/.test(text)) return 'dividendFee';
   if (/DIVIDEND/.test(text)) return entry.amount < 0 ? 'dividendFee' : 'dividend';
   if (/ADR FEE|ADR CUSTODY|DEPOSITARY/.test(text)) return 'adrFee';
   if (/BORROWING INTEREST|LOAN FEE/.test(text)) return 'borrowInterest';
+  if (/COMPANY ACTION|CASH IN LIEU/.test(text)) return 'corporate';
   if (/INTEREST/.test(text)) return 'marginInterest';
   if (/COUPON|REBATE|CASHBACK/.test(text)) return 'coupon';
   if (/CURRENCY EXCHANGE|CONVERSION/.test(text)) return 'fx';
@@ -586,13 +603,23 @@ export interface MonthCosts { month: string; complete: boolean; // false: only d
   dividends: number; coupons: number }
 
 export type Period = 'day' | 'month' | 'year';
+// Every YYYY-MM from start to end (a monthly statement starting on the last day of the previous
+// month covers only the month it ends in).
+export function monthsBetween(start: string, end: string): string[] {
+  if (!end) return [];
+  const out: string[] = [];
+  const from = new Date(`${(start || end).slice(0, 10)}T00:00:00Z`);
+  if (from.getUTCDate() >= 28 && start.slice(0, 7) !== end.slice(0, 7)) from.setUTCDate(from.getUTCDate() + 4);
+  for (let d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1)); d.toISOString().slice(0, 7) <= end.slice(0, 7); d.setUTCMonth(d.getUTCMonth() + 1)) out.push(d.toISOString().slice(0, 7));
+  return out;
+}
 const PERIOD_LENGTH: Record<Period, number> = { day: 10, month: 7, year: 4 };
 export const monthlyCosts = (statements: BrokerStatement[]) => periodCosts(statements, 'month');
 
 // Costs per day, month or year. `month` holds the period key (2026-11-30, 2026-11 or 2026).
 // A month is complete when its monthly statement is in; a year when all its months are.
 export function periodCosts(statements: BrokerStatement[], period: Period, convert: (amount: number, from: string) => number = amount => amount): MonthCosts[] {
-  const monthly = new Set(statements.filter(s => s.kind === 'monthly').map(s => s.endDate.slice(0, 7)));
+  const monthly = new Set(statements.filter(s => s.kind !== 'daily').flatMap(s => monthsBetween(s.startDate, s.endDate)));
   const months = new Map<string, MonthCosts & { seenMonths?: Set<string> }>();
   const month = (date: string) => {
     const key = date.slice(0, PERIOD_LENGTH[period]);
@@ -604,7 +631,7 @@ export function periodCosts(statements: BrokerStatement[], period: Period, conve
   const seen = new Set<string>();
   const once = (key: string) => { if (seen.has(key)) return false; seen.add(key); return true; };
   // Monthly statements first: their figures are final.
-  for (const s of [...statements].sort((a, b) => (a.kind === 'monthly' ? 0 : 1) - (b.kind === 'monthly' ? 0 : 1))) {
+  for (const s of [...statements].sort((a, b) => (a.kind !== 'daily' ? 0 : 1) - (b.kind !== 'daily' ? 0 : 1))) {
     const base = (amount: number, currency: string) => convert(amount * (rateTo(s, currency) ?? 0), s.baseCurrency);
     for (const t of s.trades) {
       if (!t.date || !once(`t|${accountKey(s)}|${t.date}|${t.time}|${t.symbol}|${t.side}|${t.quantity}|${t.price}`)) continue;
@@ -616,8 +643,15 @@ export function periodCosts(statements: BrokerStatement[], period: Period, conve
       const m = month(d.date);
       m.borrowFees += base(d.fee, d.currency); m.borrowDays += 1;
     }
+    // Identical entries in one statement are separate payments (e.g. several $0.99 rebates on one
+    // day); the nth copy only matches the nth copy in another statement.
+    const occurrence = new Map<string, number>();
     for (const block of s.cash) for (const e of block.entries) {
-      if (!e.date || !once(`c|${accountKey(s)}|${block.currency}|${e.date}|${e.type}|${e.amount}`)) continue;
+      if (!e.date) continue;
+      const entryKey = `c|${accountKey(s)}|${block.currency}|${e.date}|${e.type}|${e.amount}|${e.comment}`;
+      const n = (occurrence.get(entryKey) || 0) + 1;
+      occurrence.set(entryKey, n);
+      if (!once(`${entryKey}#${n}`)) continue;
       const m = month(e.date);
       const kind = classifyCash(e), v = base(e.amount, block.currency);
       if (kind === 'borrowInterest') m.borrowPaid -= v;
@@ -657,70 +691,139 @@ export type Convert = (amount: number, from: string) => number;
 const same: Convert = amount => amount;
 
 export function nonOverlapping(statements: BrokerStatement[]): BrokerStatement[] {
-  const monthly = statements.filter(s => s.kind === 'monthly');
+  const monthly = statements.filter(s => s.kind !== 'daily');
   const covered = (d: BrokerStatement) => monthly.some(m => accountKey(m) === accountKey(d) && m.startDate < d.endDate && d.endDate <= m.endDate);
   const unique = new Map<string, BrokerStatement>();
   [...monthly, ...statements.filter(s => s.kind === 'daily' && !covered(s))].forEach(s => unique.set(s.id, s));
   return [...unique.values()].sort((a, b) => a.endDate.localeCompare(b.endDate));
 }
 
-export interface StatementPnl { statement: BrokerStatement; startNav: number; endNav: number; deposits: number; pnl: number }
-export function statementPnl(s: BrokerStatement, convert: Convert = same): StatementPnl {
-  const deposits = s.cash.flatMap(block => block.entries.filter(e => classifyCash(e) === 'deposit').map(e => e.amount * (rateTo(s, block.currency) ?? 0))).reduce((a, b) => a + b, 0);
-  const startNav = s.navStart?.total ?? s.nav, endNav = s.nav;
-  return { statement: s, startNav: convert(startNav, s.baseCurrency), endNav: convert(endNav, s.baseCurrency), deposits: convert(deposits, s.baseCurrency), pnl: convert(endNav - startNav - deposits, s.baseCurrency) };
+// Change in each holding's value over a statement. moomoo prints it; for Tiger it is the end
+// holdings minus the previous statement's (or nothing, when the account started without shares).
+// null when the starting holdings aren't known (no earlier statement uploaded).
+export function positionChangesOf(s: BrokerStatement, all: BrokerStatement[]): BrokerStatement['positionChanges'] | null {
+  if (s.broker !== 'tiger') return s.positionChanges;
+  const end = new Map<string, SummaryLine & { symbol: string }>();
+  const add = (symbol: string, label: string, currency: string, value: number) => {
+    const line = end.get(symbol) || { symbol, label, byCurrency: {} };
+    line.byCurrency[currency] = (line.byCurrency[currency] || 0) + value;
+    end.set(symbol, line);
+  };
+  s.positions.forEach(p => add(p.symbol, p.name, p.currency, p.marketValue));
+  if ((s.startStockValue ?? 0) !== 0) {
+    const previous = all.filter(o => o !== s && accountKey(o) === accountKey(s) && o.endDate <= s.startDate).sort((a, b) => b.endDate.localeCompare(a.endDate))[0];
+    if (!previous) return null;
+    previous.positions.forEach(p => add(p.symbol, p.name, p.currency, -p.marketValue));
+  }
+  return [...end.values()];
 }
 
-export interface PeriodPerformance { key: string; startNav: number; endNav: number; deposits: number; pnl: number; returnPct: number; statements: number; complete: boolean }
+// weight: the money that was at work over the statement (Modified Dietz): the start value plus
+// each deposit for the share of the period it was in the account (half, when undated).
+export interface StatementPnl { statement: BrokerStatement; startNav: number; endNav: number; deposits: number; pnl: number; weight: number }
+export function statementPnl(s: BrokerStatement, convert: Convert = same): StatementPnl {
+  const start = Date.parse(s.startDate), end = Date.parse(s.endDate), span = end - start;
+  const share = (date: string | null) => { const t = date ? Date.parse(date.slice(0, 10)) : NaN; return span > 0 && Number.isFinite(t) ? Math.min(1, Math.max(0, (end - t) / span)) : 0.5; };
+  const flows = [
+    ...s.cash.flatMap(block => block.entries.filter(e => classifyCash(e) === 'deposit').map(e => ({ amount: e.amount * (rateTo(s, block.currency) ?? 0), date: e.date }))),
+    ...(s.inKind || []).map(t => ({ amount: t.value * (rateTo(s, t.currency) ?? 0), date: t.date })),
+  ];
+  const deposits = flows.reduce((a, f) => a + f.amount, 0);
+  const startNav = s.navStart?.total ?? s.nav, endNav = s.nav;
+  const weight = startNav + flows.reduce((a, f) => a + f.amount * share(f.date), 0);
+  return { statement: s, startNav: convert(startNav, s.baseCurrency), endNav: convert(endNav, s.baseCurrency), deposits: convert(deposits, s.baseCurrency), pnl: convert(endNav - startNav - deposits, s.baseCurrency), weight: convert(weight, s.baseCurrency) };
+}
+
+// spans: statements in this row that cover more than a month (e.g. a yearly Tiger statement);
+// their whole result sits in the month or year they end in.
+export interface PeriodPerformance { key: string; startNav: number; endNav: number; deposits: number; pnl: number; returnPct: number; statements: number; complete: boolean; spans: string[] }
 export function performance(statements: BrokerStatement[], period: Period, convert: Convert = same): PeriodPerformance[] {
   const picked = nonOverlapping(statements);
-  const monthlyMonths = new Set(statements.filter(s => s.kind === 'monthly').map(s => `${accountKey(s)}|${s.endDate.slice(0, 7)}`));
+  const monthlyMonths = new Set(statements.filter(s => s.kind !== 'daily').flatMap(s => monthsBetween(s.startDate, s.endDate).map(m => `${accountKey(s)}|${m}`)));
   // Months first (accounts added together), then months chained into years.
-  const months = new Map<string, { start: Map<string, number>; end: Map<string, number>; deposits: number; pnl: number; weight: number; statements: number; complete: boolean }>();
+  const months = new Map<string, { start: Map<string, number>; end: Map<string, number>; deposits: number; pnl: number; weight: number; statements: number; complete: boolean; spans: string[] }>();
   for (const s of picked) {
     const p = statementPnl(s, convert);
     const key = s.endDate.slice(0, period === 'day' ? 10 : 7);
-    const m = months.get(key) || { start: new Map(), end: new Map(), deposits: 0, pnl: 0, weight: 0, statements: 0, complete: true };
+    const m = months.get(key) || { start: new Map(), end: new Map(), deposits: 0, pnl: 0, weight: 0, statements: 0, complete: true, spans: [] as string[] };
+    if (s.kind === 'period') m.spans.push(`${BROKER_NAMES[s.broker]} ${s.periodLabel}`);
     const account = accountKey(s);
     if (!m.start.has(account)) m.start.set(account, p.startNav);
     m.end.set(account, p.endNav);
-    m.deposits += p.deposits; m.pnl += p.pnl; m.weight += p.startNav + p.deposits / 2; m.statements += 1;
+    m.deposits += p.deposits; m.pnl += p.pnl; m.weight += p.weight; m.statements += 1;
     if (period !== 'day' && !monthlyMonths.has(`${account}|${s.endDate.slice(0, 7)}`)) m.complete = false;
     months.set(key, m);
   }
   const sum = (map: Map<string, number>) => [...map.values()].reduce((a, b) => a + b, 0);
-  const rows = [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([key, m]) => ({ key, startNav: sum(m.start), endNav: sum(m.end), deposits: m.deposits, pnl: m.pnl, returnPct: m.weight > 0 ? m.pnl / m.weight : 0, statements: m.statements, complete: m.complete }));
+  const rows = [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([key, m]) => ({ key, startNav: sum(m.start), endNav: sum(m.end), deposits: m.deposits, pnl: m.pnl, returnPct: m.weight > 0 ? m.pnl / m.weight : 0, statements: m.statements, complete: m.complete, spans: m.spans }));
   if (period !== 'year') return rows;
   const years = new Map<string, PeriodPerformance & { growth: number }>();
   for (const r of rows) {
     const key = r.key.slice(0, 4);
     const y = years.get(key);
     if (!y) { years.set(key, { ...r, key, growth: 1 + r.returnPct }); continue; }
-    y.endNav = r.endNav; y.deposits += r.deposits; y.pnl += r.pnl; y.statements += r.statements; y.complete = y.complete && r.complete; y.growth *= 1 + r.returnPct;
+    y.endNav = r.endNav; y.deposits += r.deposits; y.pnl += r.pnl; y.statements += r.statements; y.complete = y.complete && r.complete; y.growth *= 1 + r.returnPct; y.spans = [...y.spans, ...r.spans];
   }
   return [...years.values()].map(({ growth, ...y }) => ({ ...y, returnPct: growth - 1 }));
 }
 
+// Symbols tied together by a corporate action (merger, spin-off, rename). A symbol in the
+// corporate-action list is linked to every symbol whose company name it shares, transitively:
+// TRCH (Torchlight) -> MMTLP (Torchlight / Meta Materials) -> MMAT (Meta Materials).
+const companyKey = (name: string) => name.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/)
+  .filter(w => w && !/^(INC|CORP|CORPORATION|LTD|LIMITED|CO|PLC|GROUP|HOLDINGS?|PFD|SER|SERIES|A|B|CLASS|RIGHTS?|THE|SPONSORED|ADS|ADR)$/.test(w)).slice(0, 2).join(' ');
+export function corporateActionGroups(statements: BrokerStatement[]): Map<string, string[]> {
+  const names = new Map<string, Set<string>>(); // symbol -> company keys
+  const seeds = new Set<string>();
+  for (const s of statements) {
+    Object.entries(s.instruments || {}).forEach(([symbol, list]) => { const set = names.get(symbol) || new Set(); list.forEach(n => { const k = companyKey(n); if (k) set.add(k); }); names.set(symbol, set); });
+    (s.corporateActions || []).forEach(a => seeds.add(a.symbol));
+  }
+  const byName = new Map<string, Set<string>>();
+  names.forEach((keys, symbol) => keys.forEach(k => { const set = byName.get(k) || new Set(); set.add(symbol); byName.set(k, set); }));
+  const groups = new Map<string, string[]>();
+  for (const seed of seeds) {
+    if (groups.has(seed)) continue;
+    const members = new Set([seed]), queue = [seed];
+    while (queue.length) {
+      const symbol = queue.pop()!;
+      for (const k of names.get(symbol) || []) for (const other of byName.get(k) || []) if (!members.has(other)) { members.add(other); queue.push(other); }
+    }
+    if (members.size < 2) continue;
+    const list = [...members].sort();
+    list.forEach(m => groups.set(m, list));
+  }
+  return groups;
+}
+
 // Profit per stock: change in its position value + what selling brought in - what buying cost
 // - its trading fees - its borrowing fees + its dividends, per statement, then added up.
-export interface SymbolPnl { symbol: string; name: string; pnl: number; trading: number; fees: number; borrow: number; dividends: number; periods: number; wins: number; losses: number; trades: number }
+// members: for a corporate-action family, the symbols it combines (e.g. TRCH, MMAT, MMTLP).
+export interface SymbolPnl { symbol: string; name: string; pnl: number; trading: number; fees: number; borrow: number; dividends: number; corporate: number; periods: number; wins: number; losses: number; trades: number; members?: string[] }
 export function symbolPerformance(statements: BrokerStatement[], convert: Convert = same, period: Period = 'month'): SymbolPnl[] {
-  const bySymbol = new Map<string, SymbolPnl & { byPeriod: Map<string, number> }>();
-  const get = (symbol: string, name = symbol) => {
-    if (!bySymbol.has(symbol)) bySymbol.set(symbol, { symbol, name, pnl: 0, trading: 0, fees: 0, borrow: 0, dividends: 0, periods: 0, wins: 0, losses: 0, trades: 0, byPeriod: new Map() });
-    const e = bySymbol.get(symbol)!; if (e.name === symbol && name !== symbol) e.name = name; return e;
+  const bySymbol = new Map<string, SymbolPnl & { byPeriod: Map<string, number>; seen: Set<string> }>();
+  const families = corporateActionGroups(statements);
+  const actionSymbols = new Set(statements.flatMap(s => (s.corporateActions || []).map(a => a.symbol)));
+  const get = (raw: string, name = raw) => {
+    const family = families.get(raw);
+    const symbol = family ? `family:${family.join('+')}` : raw;
+    if (!bySymbol.has(symbol)) bySymbol.set(symbol, { symbol: raw, name, pnl: 0, trading: 0, fees: 0, borrow: 0, dividends: 0, corporate: 0, periods: 0, wins: 0, losses: 0, trades: 0, byPeriod: new Map(), seen: new Set(), ...(family ? { members: [] } : {}) });
+    const e = bySymbol.get(symbol)!;
+    if (!family && e.name === raw && name !== raw) e.name = name;
+    if (family && !e.seen.has(raw)) { e.seen.add(raw); e.members!.push(raw); }
+    return e;
   };
   for (const s of nonOverlapping(statements)) {
     const key = s.endDate.slice(0, period === 'year' ? 4 : period === 'day' ? 10 : 7);
     const base = (amount: number, currency: string) => convert(amount * (rateTo(s, currency) ?? 0), s.baseCurrency);
-    const add = (symbol: string, value: number, field: 'trading' | 'fees' | 'borrow' | 'dividends', name?: string) => {
+    const add = (symbol: string, value: number, field: 'trading' | 'fees' | 'borrow' | 'dividends' | 'corporate', name?: string) => {
       if (!symbol || !value) return;
       const e = get(symbol, name);
       e[field] += field === 'fees' || field === 'borrow' ? -value : value;
       e.pnl += field === 'fees' || field === 'borrow' ? -value : value;
       e.byPeriod.set(key, (e.byPeriod.get(key) || 0) + (field === 'fees' || field === 'borrow' ? -value : value));
     };
-    for (const line of s.positionChanges) for (const [ccy, v] of Object.entries(line.byCurrency)) add(line.symbol, base(v, ccy), 'trading', line.label);
+    for (const line of positionChangesOf(s, statements) ?? []) for (const [ccy, v] of Object.entries(line.byCurrency)) add(line.symbol, base(v, ccy), 'trading', line.label);
     for (const t of s.trades) {
       add(t.symbol, base(t.side === 'Sell' ? t.amount : -t.amount, t.currency), 'trading', t.name);
       add(t.symbol, base(t.fee ?? 0, t.currency), 'fees');
@@ -731,21 +834,25 @@ export function symbolPerformance(statements: BrokerStatement[], convert: Conver
       if (!e.date || classifyCash(e) !== 'dividend') continue;
       add(e.comment.trim().split(/\s+/)[0]?.toUpperCase() || '', base(e.amount, block.currency), 'dividends');
     }
+    for (const a of s.corporateActions || []) if (a.amount) add(a.symbol, base(a.amount, a.currency), 'corporate');
   }
-  return [...bySymbol.values()].map(({ byPeriod, ...e }) => {
+  return [...bySymbol.values()].map(({ byPeriod, seen: _seen, ...e }) => {
     const values = [...byPeriod.values()].filter(v => Math.abs(v) > 0.005);
-    return { ...e, periods: values.length, wins: values.filter(v => v > 0).length, losses: values.filter(v => v < 0).length };
+    // The original company first (it has the corporate actions), then what it became.
+    const ordered = e.members ? [...e.members].sort((a, b) => Number(!actionSymbols.has(a)) - Number(!actionSymbols.has(b)) || a.localeCompare(b)) : [];
+    const family = e.members ? { symbol: `${ordered[0]} → ${ordered.slice(1).join(', ')}`, name: `Corporate action: ${ordered[0]} became ${ordered.slice(1).join(' and ')}`, members: ordered } : {};
+    return { ...e, ...family, periods: values.length, wins: values.filter(v => v > 0).length, losses: values.filter(v => v < 0).length };
   }).filter(e => Math.abs(e.pnl) > 0.005 || e.trades).sort((a, b) => b.pnl - a.pnl);
 }
 
 // Where the profit came from. Each part is what reached the account's value; whatever is left
 // (mostly exchange-rate moves on cash held in other currencies) is "Currency & other".
-export interface ProfitBridge { stocks: number; tradingFees: number; borrowingPaid: number; marginInterest: number; dividends: number; coupons: number; otherFees: number; currency: number; total: number }
+export interface ProfitBridge { stocks: number; tradingFees: number; borrowingPaid: number; marginInterest: number; dividends: number; coupons: number; otherFees: number; corporate: number; currency: number; total: number }
 export function profitBridge(statements: BrokerStatement[], convert: Convert = same): ProfitBridge {
-  const b: ProfitBridge = { stocks: 0, tradingFees: 0, borrowingPaid: 0, marginInterest: 0, dividends: 0, coupons: 0, otherFees: 0, currency: 0, total: 0 };
+  const b: ProfitBridge = { stocks: 0, tradingFees: 0, borrowingPaid: 0, marginInterest: 0, dividends: 0, coupons: 0, otherFees: 0, corporate: 0, currency: 0, total: 0 };
   for (const s of nonOverlapping(statements)) {
     const base = (amount: number, currency: string) => convert(amount * (rateTo(s, currency) ?? 0), s.baseCurrency);
-    for (const line of s.positionChanges) for (const [ccy, v] of Object.entries(line.byCurrency)) b.stocks += base(v, ccy);
+    for (const line of positionChangesOf(s, statements) ?? []) for (const [ccy, v] of Object.entries(line.byCurrency)) b.stocks += base(v, ccy);
     for (const t of s.trades) { b.stocks += base(t.side === 'Sell' ? t.amount : -t.amount, t.currency); b.tradingFees -= base(t.fee ?? 0, t.currency); }
     for (const block of s.cash) for (const e of block.entries) {
       const v = base(e.amount, block.currency), kind = classifyCash(e);
@@ -754,10 +861,11 @@ export function profitBridge(statements: BrokerStatement[], convert: Convert = s
       else if (kind === 'dividend') b.dividends += v;
       else if (kind === 'coupon') b.coupons += v;
       else if (OTHER_FEE_KINDS.includes(kind)) b.otherFees += v;
+      else if (kind === 'corporate') b.corporate += v;
     }
     b.total += statementPnl(s, convert).pnl;
   }
-  b.currency = b.total - (b.stocks + b.tradingFees + b.borrowingPaid + b.marginInterest + b.dividends + b.coupons + b.otherFees);
+  b.currency = b.total - (b.stocks + b.tradingFees + b.borrowingPaid + b.marginInterest + b.dividends + b.coupons + b.otherFees + b.corporate);
   return b;
 }
 
@@ -765,7 +873,7 @@ export function profitBridge(statements: BrokerStatement[], convert: Convert = s
 export function missingMonths(statements: BrokerStatement[]): string[] {
   const missing: string[] = [];
   const byAccount = new Map<string, Set<string>>();
-  statements.forEach(s => { const set = byAccount.get(accountKey(s)) || new Set(); set.add(s.endDate.slice(0, 7)); byAccount.set(accountKey(s), set); });
+  statements.forEach(s => { const set = byAccount.get(accountKey(s)) || new Set(); (s.kind === 'daily' ? [s.endDate.slice(0, 7)] : monthsBetween(s.startDate, s.endDate)).forEach(m => set.add(m)); byAccount.set(accountKey(s), set); });
   byAccount.forEach(months => {
     const sorted = [...months].sort();
     if (sorted.length < 2) return;
@@ -775,4 +883,36 @@ export function missingMonths(statements: BrokerStatement[]): string[] {
     }
   });
   return [...new Set(missing)].sort();
+}
+
+// --- Closed trades (from the broker's realized P/L) -------------------------------------------
+// Tiger prints realized profit for every closing trade (FIFO, after fees). Each one counts once
+// even if it appears in overlapping statements.
+export interface ClosedTrade extends Trade { value: number; account: string }
+export interface ClosedTradeStats { count: number; wins: number; losses: number; flat: number; winRate: number; grossWin: number; grossLoss: number; avgWin: number; avgLoss: number; profitFactor: number | null; expectancy: number; total: number; best: ClosedTrade | null; worst: ClosedTrade | null }
+export function closedTrades(statements: BrokerStatement[], convert: Convert = same): ClosedTrade[] {
+  const seen = new Set<string>();
+  const out: ClosedTrade[] = [];
+  for (const s of statements) for (const t of s.trades) {
+    if (t.realizedPnl === undefined || t.effect !== 'Close') continue;
+    const key = `${accountKey(s)}|${t.date}|${t.time}|${t.symbol}|${t.side}|${t.quantity}|${t.price}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...t, value: convert(t.realizedPnl * (rateTo(s, t.currency) ?? 0), s.baseCurrency), account: accountKey(s) });
+  }
+  return out.sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+}
+export function closedTradeStats(trades: ClosedTrade[]): ClosedTradeStats {
+  const wins = trades.filter(t => t.value > 0.005), losses = trades.filter(t => t.value < -0.005);
+  const grossWin = wins.reduce((a, t) => a + t.value, 0), grossLoss = -losses.reduce((a, t) => a + t.value, 0);
+  const total = trades.reduce((a, t) => a + t.value, 0);
+  const decided = wins.length + losses.length;
+  return {
+    count: trades.length, wins: wins.length, losses: losses.length, flat: trades.length - decided,
+    winRate: decided ? wins.length / decided : 0, grossWin, grossLoss,
+    avgWin: wins.length ? grossWin / wins.length : 0, avgLoss: losses.length ? -grossLoss / losses.length : 0,
+    profitFactor: grossLoss ? grossWin / grossLoss : null, expectancy: trades.length ? total / trades.length : 0, total,
+    best: trades.reduce<ClosedTrade | null>((b, t) => !b || t.value > b.value ? t : b, null),
+    worst: trades.reduce<ClosedTrade | null>((b, t) => !b || t.value < b.value ? t : b, null),
+  };
 }

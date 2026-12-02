@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, FileUp, Info, Loader2, Receipt, Trash2, TrendingDown } from 'lucide-react';
-import { CASH_KIND_LABELS, FEE_LABELS, accountKey, analyseStatement, performance, periodCosts, type Convert, type Period, navHistory, rateSpikes, rateTo, type BrokerStatement } from '../services/brokerStatementParser';
+import { BROKER_NAMES, CASH_KIND_LABELS, FEE_LABELS, statementPnl, accountKey, analyseStatement, performance, periodCosts, type Convert, type Period, navHistory, rateSpikes, rateTo, type BrokerStatement } from '../services/brokerStatementParser';
 import { openBrokerStatementStore } from '../services/brokerStatementStore';
 import { StatementDetails } from './BrokerStatementDetails';
+import BrokerageLogo from './BrokerageLogo';
 import { BrokerPerformance } from './BrokerPerformance';
 import { convertCurrency } from '../services/storageService';
 
 const ALL = '__all__';
+const kindLabel = (s: Pick<BrokerStatement, 'kind'>) => s.kind === 'monthly' ? 'Monthly' : s.kind === 'daily' ? 'Daily' : 'Statement';
+const Logo: React.FC<{ broker?: BrokerStatement['broker']; className?: string }> = ({ broker, className = 'h-5 w-5' }) =>
+  broker ? <BrokerageLogo account={{ broker: BROKER_NAMES[broker], name: BROKER_NAMES[broker], color: '#64748b' } as never} className={`${className} !rounded-md !p-0.5`} /> : null;
 import { RankedBars, SegmentedBar, SeriesChart, SeriesChips, Swatch, chartChrome, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartSeries } from './SeriesChart';
 
 // Investments > Stocks > Statements: upload moomoo daily or monthly statements (read in the
@@ -44,8 +48,8 @@ export default function BrokerStatementsPanel({ baseCurrency = 'SGD' }: { baseCu
   }, []);
 
   const accounts = useMemo(() => {
-    const map = new Map<string, { key: string; label: string; base: string; count: number }>();
-    statements.forEach(s => { const key = accountKey(s); const entry = map.get(key) || { key, label: s.accountName, base: s.baseCurrency, count: 0 }; entry.count += 1; map.set(key, entry); });
+    const map = new Map<string, { key: string; label: string; base: string; count: number; broker?: BrokerStatement['broker'] }>();
+    statements.forEach(s => { const key = accountKey(s); const entry = map.get(key) || { key, label: `${BROKER_NAMES[s.broker] || s.broker} · ${s.accountName}`, base: s.baseCurrency, count: 0, broker: s.broker }; entry.count += 1; map.set(key, entry); });
     return [...map.values()];
   }, [statements]);
   const currentAccount = account === ALL && accounts.length > 1 ? ALL : accounts.some(a => a.key === account) ? account : accounts[0]?.key || '';
@@ -92,9 +96,9 @@ export default function BrokerStatementsPanel({ baseCurrency = 'SGD' }: { baseCu
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 id="statements-heading" className="text-lg font-extrabold text-textMain">Brokerage statements</h2>
-          <p className="mt-0.5 text-xs text-secondary">Upload moomoo daily or monthly statements (PDF). They are read in your browser; only the figures are saved, not the PDF, your name or address. · <span role="status">{notice}</span></p>
+          <p className="mt-0.5 text-xs text-secondary">Upload moomoo or Tiger Brokers statements (PDF): daily, monthly or a longer period. They are read in your browser; only the figures are saved, not the PDF, your name or address. · <span role="status">{notice}</span></p>
         </div>
-        <label className={`inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:opacity-90 sm:w-auto ${!store || busy ? 'pointer-events-none opacity-50' : ''}`}>
+        <label className={`inline-flex w-full shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:opacity-90 sm:w-auto ${!store || busy ? 'pointer-events-none opacity-50' : ''}`}>
           {busy ? <Loader2 size={15} className="animate-spin" /> : <FileUp size={15} />}{busy ? 'Reading…' : 'Upload PDFs'}
           <input ref={input} type="file" accept="application/pdf,.pdf" multiple className="sr-only" onChange={e => void upload(e.target.files)} disabled={!store || busy} />
         </label>
@@ -107,12 +111,12 @@ export default function BrokerStatementsPanel({ baseCurrency = 'SGD' }: { baseCu
       {accounts.length > 0 && <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
         <div className="-mx-1 flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Account">
           {[...(accounts.length > 1 ? [{ key: ALL, label: 'All accounts', base: baseCurrency, count: statements.length }] : []), ...accounts].map(a => <button key={a.key} type="button" aria-pressed={a.key === currentAccount} title={`${a.label} · ${a.base}`} onClick={() => { setAccount(a.key); setSelectedId(''); }}
-            className={`inline-flex max-w-[15rem] shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold ${a.key === currentAccount ? 'border-primary bg-primary text-white' : 'border-border bg-background text-secondary hover:text-textMain'}`}>
-            <span className="truncate">{a.label}</span><span className="shrink-0 opacity-80">· {a.base}</span><span className="shrink-0 opacity-60">({a.count})</span>
+            className={`inline-flex max-w-[18rem] shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold ${a.key === currentAccount ? 'border-primary bg-primary text-white' : 'border-border bg-background text-secondary hover:text-textMain'}`}>
+            {'broker' in a && a.broker && <Logo broker={a.broker} className="h-4 w-4" />}<span className="truncate">{a.label}</span><span className="shrink-0 opacity-80">· {a.base}</span><span className="shrink-0 opacity-60">({a.count})</span>
           </button>)}
         </div>
         {currentAccount !== ALL && <select aria-label="Statement" className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-textMain sm:w-auto" value={selected?.id || ''} onChange={e => setSelectedId(e.target.value)}>
-          {forAccount.map(s => <option key={s.id} value={s.id}>{s.kind === 'monthly' ? 'Monthly' : 'Daily'} · {s.periodLabel}</option>)}
+          {forAccount.map(s => <option key={s.id} value={s.id}>{kindLabel(s)} · {s.periodLabel}</option>)}
         </select>}
       </div>}
     </div>
@@ -141,7 +145,7 @@ export default function BrokerStatementsPanel({ baseCurrency = 'SGD' }: { baseCu
         {forAccount.map(x => <li key={x.id} className="flex items-center gap-3 px-3 py-2 text-xs">
           <input type="checkbox" aria-label={`Select ${x.periodLabel} ${x.kind}`} checked={picked.has(x.id)} onChange={() => togglePick(x.id)} className="h-4 w-4 accent-[var(--color-primary,#2563eb)]" />
           <button type="button" onClick={() => setSelectedId(x.id)} className="min-w-0 flex-1 text-left">
-            <span className="font-semibold text-textMain">{x.periodLabel}</span> <span className="text-secondary">· {x.kind === 'monthly' ? 'Monthly' : 'Daily'} · {x.startDate} to {x.endDate}</span>
+            <span className="font-semibold text-textMain">{x.periodLabel}</span> <span className="text-secondary">· {kindLabel(x)} · {x.startDate} to {x.endDate}</span>
           </button>
           <span className="hidden tabular-nums text-secondary sm:inline">{x.baseCurrency} {x.nav.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
           <button type="button" disabled={busy} aria-label={`Remove ${x.periodLabel} ${x.kind}`} onClick={() => void remove([x.id], { label: `the ${x.periodLabel} ${x.kind} statement` })} className="rounded-lg p-1.5 text-secondary hover:bg-red-500/10 hover:text-red-500 disabled:opacity-40"><Trash2 size={14} /></button>
@@ -162,9 +166,9 @@ const StatementDashboard: React.FC<{ statement: BrokerStatement; all: BrokerStat
     <div className={BOX}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className={H}>{s.kind === 'monthly' ? 'Monthly' : 'Daily'} statement · {s.periodLabel} · {s.accountName}</p>
+          <p className={`${H} flex items-center gap-1.5`}><Logo broker={s.broker} className="h-4 w-4" />{BROKER_NAMES[s.broker] || s.broker} · {kindLabel(s)}{s.kind === 'period' ? '' : ' statement'} · {s.periodLabel} · {s.accountName}</p>
           <p className="mt-1 text-3xl font-extrabold tabular-nums text-textMain">{f.money(s.nav)}</p>
-          <p className="mt-0.5 text-xs text-secondary">Net asset value on {longDate(s.endDate)}{navChange !== null && <> · <span className={`font-bold ${navChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{f.signed(navChange)} ({pct(navChange / (s.navStart!.total || 1))})</span> since {shortDate(s.startDate)}</>}</p>
+          <p className="mt-0.5 text-xs text-secondary">Net asset value on {longDate(s.endDate)}{navChange !== null && <> · <span className={`font-bold ${navChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{f.signed(navChange)}{(s.navStart?.total ?? 0) > 0 ? ` (${pct(navChange / s.navStart!.total)})` : ''}</span> since {shortDate(s.startDate)}{(() => { const p = statementPnl(s); return Math.abs(p.deposits) > 0.005 ? <> · profit after {f.money(p.deposits)} of net deposits <span className={`font-bold ${p.pnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{f.signed(p.pnl)}</span></> : null; })()}</>}</p>
         </div>
         <button type="button" onClick={onRemove} className="inline-flex items-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-bold text-secondary hover:text-red-500"><Trash2 size={13} />Remove</button>
       </div>
@@ -214,6 +218,8 @@ const CostCard: React.FC<{ statement: BrokerStatement; dark: boolean }> = ({ sta
   const paid = a.interestCharged.filter(e => /borrowing/i.test(e.type));
   const facts: Array<{ icon: React.ElementType; title: string; value: string; text: string; warn?: boolean }> = [];
   if (t.orders) facts.push({ icon: Receipt, title: 'Fees per order', value: f.money(t.perOrder), text: `${t.orders} order${t.orders === 1 ? '' : 's'} · ${pct(t.feeRate, 2)} of ${f.money(t.traded)} traded${t.byFee[0] ? ` · ${FEE_LABELS[t.byFee[0].key].toLowerCase()} ${pct(t.byFee[0].amount / (t.totalFee || 1), 0)}` : ''}` });
+  const commission = t.byFee.find(x => x.key === 'commission')?.amount ?? 0;
+  if (a.income.coupons > 0 && t.totalFee > 0) facts.push({ icon: Receipt, title: s.broker === 'tiger' ? 'Rebates back' : 'Coupons back', value: f.money(a.income.coupons), text: commission ? `${pct(a.income.coupons / commission, 0)} of ${f.money(commission)} commission · ${pct(a.income.coupons / t.totalFee, 0)} of all trading fees` : `${pct(a.income.coupons / t.totalFee, 0)} of ${f.money(t.totalFee)} trading fees` });
   if (b.bySymbol[0]) facts.push({ icon: TrendingDown, title: 'Largest borrowing cost', value: `${b.bySymbol[0].symbol} ${f.money(b.bySymbol[0].fee)}`, text: `${b.bySymbol[0].avgRate.toFixed(2)}% a year on average · ${pct(b.bySymbol[0].fee / (b.total || 1), 0)} of ${f.money(b.total)} borrowing` });
   if (spikes[0]) facts.push({ icon: AlertTriangle, warn: true, title: 'Hard to borrow', value: `${spikes[0].symbol} ${spikes[0].rate.toFixed(2)}%`, text: `${shortDate(spikes[0].date)}: ${f.money(spikes[0].base)} that day${spikes.length > 1 ? ` · ${spikes.length} expensive days` : ''}` });
   paid.forEach(e => facts.push({ icon: Info, title: 'Borrowing interest paid', value: f.money(-e.base), text: `${shortDate(e.date || s.endDate)}${e.comment ? ` · “${e.comment}”` : ''}. Pays an earlier month's borrowing, so it isn't counted again.` }));
@@ -223,7 +229,7 @@ const CostCard: React.FC<{ statement: BrokerStatement; dark: boolean }> = ({ sta
     <div className="grid gap-5 lg:grid-cols-3">
       <div className="lg:col-span-2">
         <p className={H}>What this statement cost you</p>
-        <div className="mt-1 flex flex-wrap items-baseline gap-x-3"><p className="text-3xl font-extrabold tabular-nums text-textMain">{f.money(cost)}</p><p className="text-xs text-secondary">{s.nav ? `${pct(cost / s.nav, 2)} of net asset value` : ''}</p></div>
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-3"><p className="text-3xl font-extrabold tabular-nums text-textMain">{f.money(cost)}</p><p className="text-xs text-secondary">{s.nav > 0 && cost / s.nav <= 1 ? `${pct(cost / s.nav, 2)} of net asset value` : t.traded > 0 ? `${pct(cost / t.traded, 2)} of the amount traded` : ''}</p></div>
         <div className="mt-3"><SegmentedBar parts={parts} format={f.money} empty="No costs in this statement" /></div>
       </div>
       <div className="rounded-xl border border-border bg-background p-3">
@@ -232,7 +238,7 @@ const CostCard: React.FC<{ statement: BrokerStatement; dark: boolean }> = ({ sta
         <dl className="mt-2 space-y-1 text-xs">
           <div className="flex justify-between gap-2"><dt className="text-secondary">Dividends</dt><dd className="tabular-nums text-textMain">{f.money(a.income.dividends)}</dd></div>
           {a.income.bySymbol.map(d => <div key={d.symbol} className="flex justify-between gap-2 pl-3"><dt className="text-secondary">{d.symbol}</dt><dd className="tabular-nums text-secondary">{f.money(d.amount)}</dd></div>)}
-          <div className="flex justify-between gap-2"><dt className="text-secondary">Trading coupons</dt><dd className="tabular-nums text-textMain">{f.money(a.income.coupons)}</dd></div>
+          <div className="flex justify-between gap-2"><dt className="text-secondary">{s.broker === 'tiger' ? 'Commission & voucher rebates' : 'Trading coupons'}</dt><dd className="tabular-nums text-textMain">{f.money(a.income.coupons)}</dd></div>
         </dl>
         <div className="mt-3 flex items-baseline justify-between gap-2 border-t border-border pt-2 text-xs">
           <span className="font-semibold text-secondary">{net >= 0 ? 'Income beat costs by' : 'Net cost'}</span>
@@ -260,7 +266,7 @@ const TradingFees: React.FC<{ statement: BrokerStatement; dark: boolean }> = ({ 
       <div className="mt-4"><RankedBars color={slotColor(0, dark)} format={f.money} rows={t.byFee.map(fee => ({ key: fee.key, label: FEE_LABELS[fee.key], value: fee.amount, note: pct(fee.amount / (t.totalFee || 1), 0) }))} /></div>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[420px] text-left text-xs">
-          <thead className="text-secondary"><tr><th className="py-1.5 pr-2 font-semibold">As printed</th>{s.feeLines.map((line, i) => <th key={i} className="py-1.5 pr-2 text-right font-semibold">{line.side} · {line.currency}</th>)}</tr></thead>
+          <thead className="text-secondary"><tr><th className="py-1.5 pr-2 font-semibold">{s.broker === 'tiger' ? 'From each trade' : 'As printed'}</th>{s.feeLines.map((line, i) => <th key={i} className="py-1.5 pr-2 text-right font-semibold">{line.side} · {line.currency}</th>)}</tr></thead>
           <tbody className="tabular-nums text-textMain">
             {([['Transactions', l => String(l.transactions)], ['Orders', l => String(l.orders)], ['Amount traded', l => l.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })], ['Net amount', l => l.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })], ['Total fees', l => l.totalFee.toFixed(2)]] as Array<[string, (l: BrokerStatement['feeLines'][number]) => string]>)
               .concat((Object.keys(FEE_LABELS) as Array<keyof typeof FEE_LABELS>).filter(k => s.feeLines.some(l => l.fees[k] !== undefined)).map(k => [FEE_LABELS[k], l => (l.fees[k] ?? 0).toFixed(2)]))
@@ -396,7 +402,7 @@ const AcrossStatements: React.FC<{ statements: BrokerStatement[]; base: string; 
             <BarChart data={rows} margin={{ top: 8, right: 8, left: 4, bottom: 0 }}>
               <CartesianGrid stroke={chrome.grid} strokeOpacity={0.6} vertical={false} />
               <XAxis dataKey="month" tickFormatter={key => periodName(String(key), period)} minTickGap={24} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} />
-              <YAxis width={76} tickFormatter={f.axis} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} />
+              <YAxis width={76} tickFormatter={f.axis} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} domain={[(min: number) => Math.min(0, min), (max: number) => Math.max(0, max)]} />
               <Tooltip cursor={{ fill: chrome.grid, fillOpacity: 0.3 }} content={tooltip as never} />
               {parts.map((p, i) => <Bar key={p.key} dataKey={p.key} name={p.label} stackId="cost" fill={p.color} stroke="var(--color-surface, #fff)" strokeWidth={1} radius={i === parts.length - 1 ? [4, 4, 0, 0] : 0} maxBarSize={56} isAnimationActive={false} />)}
             </BarChart>

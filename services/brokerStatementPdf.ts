@@ -2,10 +2,11 @@ import * as pdfjsLib from 'pdfjs-dist';
 // @ts-ignore Vite resolves the worker file to a URL.
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { itemsToCells, parseBrokerStatement, type BrokerStatement, type Cell } from './brokerStatementParser';
+import { isTigerStatement, parseTigerStatement } from './tigerStatementParser';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
 
-// Reads the statement in the browser; the PDF itself is never uploaded.
+// Reads the statement in the browser (moomoo or Tiger Brokers); the PDF itself is never uploaded.
 export async function readBrokerStatementPdf(file: File): Promise<BrokerStatement> {
   if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name} is larger than 20 MB.`);
   let pdf: pdfjsLib.PDFDocumentProxy;
@@ -17,5 +18,5 @@ export async function readBrokerStatementPdf(file: File): Promise<BrokerStatemen
     cells.push(...itemsToCells(page, content.items.flatMap(item => 'str' in item ? [{ str: item.str, x: item.transform[4], y: item.transform[5], width: item.width }] : [])));
   }
   if (!cells.length) throw new Error(`${file.name} has no readable text (it may be a scan).`);
-  return parseBrokerStatement(cells, file.name);
+  return isTigerStatement(cells) ? parseTigerStatement(cells, file.name) : parseBrokerStatement(cells, file.name);
 }

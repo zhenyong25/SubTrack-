@@ -287,5 +287,7 @@ test('per-stock profit and where the result came from', () => {
   assert.equal(b.total.toFixed(2), '40.00');
   const parts = b.stocks + b.tradingFees + b.borrowingPaid + b.marginInterest + b.dividends + b.coupons + b.otherFees + b.currency;
   assert.equal(parts.toFixed(2), b.total.toFixed(2), 'the parts add up to the profit');
-  assert.deepEqual(missingMonths([{ ...statement, endDate: '2025-06-30' }, { ...statement, id: 'x', endDate: '2025-08-29' }]), ['2025-07']);
+  assert.deepEqual(missingMonths([{ ...statement, startDate: '2025-05-30', endDate: '2025-06-30' }, { ...statement, id: 'x', startDate: '2025-07-31', endDate: '2025-08-29' }]), ['2025-07']);
+  // A yearly statement covers every month in its range.
+  assert.deepEqual(missingMonths([{ ...statement, kind: 'period', startDate: '2021-03-08', endDate: '2022-02-28' }, { ...statement, id: 'y', startDate: '2022-02-28', endDate: '2022-03-31' }]), []);
 });
