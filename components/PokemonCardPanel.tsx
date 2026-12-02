@@ -9,6 +9,7 @@ import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import PokemonPptPrices, { formatMoney, type Fx } from './PokemonPptPrices';
 import PokemonCardPicker from './PokemonCardPicker';
 import PokemonMarketPanel from './PokemonMarketPanel';
+import { PokemonCollectionCharts } from './PokemonCollectionCharts';
 import { CardTile, GradeBadge, Modal, SlabPhotoFields, SlabViewer, psaCertUrl } from './PokemonSlabPhotos';
 
 const input = 'w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-textMain';
@@ -143,6 +144,8 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
         <p className="mt-1 text-xs text-secondary">{priced} of {cards.length} priced · {fx.currency}{fx.currency !== 'USD' && !fx.live ? ' (fixed rate)' : ''}</p>
       </div>
     </div>}
+
+    <PokemonCollectionCharts cards={cards} values={values} fx={fx} priceTick={priceTick} />
 
     <div className="flex flex-wrap items-center gap-2">
       <div className="relative min-w-[180px] flex-1">

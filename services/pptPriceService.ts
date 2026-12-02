@@ -57,3 +57,20 @@ export function latestOwnedPoint(card: PokemonTrackedCard): PptPoint | null {
   const points = cachedPptPrices(card)?.points.filter(point => point.grade === card.grade) || [];
   return points.length ? points[points.length - 1] : null;
 }
+
+// Each card's price for the grade you own, by day, from the prices this device has fetched.
+// Today's cards at each day's price; before a card's first price it is held at that first price.
+export function collectionHistory(cards: PokemonTrackedCard[]): Array<{ date: string; total: number; slabs: number; raw: number }> {
+  const byCard = cards.map(card => ({ slab: card.grade !== 'Raw', points: (cachedPptPrices(card)?.points || []).filter(point => point.grade === card.grade).sort((a, b) => a.day.localeCompare(b.day)) }))
+    .filter(card => card.points.length);
+  const days = [...new Set(byCard.flatMap(card => card.points.map(point => point.day)))].sort();
+  return days.map(date => {
+    let slabs = 0, raw = 0;
+    for (const card of byCard) {
+      let amount = card.points[0].amount;
+      for (const point of card.points) { if (point.day > date) break; amount = point.amount; }
+      if (card.slab) slabs += amount; else raw += amount;
+    }
+    return { date, total: slabs + raw, slabs, raw };
+  });
+}

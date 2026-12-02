@@ -35,6 +35,7 @@ import PortfolioInsights, { type InsightPosition } from './PortfolioInsights';
 import PokerPanel, { type PokerPanelProps } from './PokerPanel';
 import CryptoPanel from './CryptoPanel';
 import PokemonHub from './PokemonHub';
+import { SeriesChart, SeriesChips, foldParts, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartRow, type ChartSeries } from './SeriesChart';
 import CryptoSourceLogo from './CryptoSourceLogo';
 import { useCryptoPortfolio } from './useCryptoPortfolio';
 import { QUOTABLE_KINDS, useLivePrices } from './useLivePrices';
@@ -148,21 +149,6 @@ const addYears = (date: Date, years: number) => {
   return result;
 };
 
-const buildSmoothPath = (points: Array<{ x: number; y: number }>) => {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-
-  const path: string[] = [`M ${points[0].x} ${points[0].y}`];
-
-  for (let i = 1; i < points.length; i += 1) {
-    const prev = points[i - 1];
-    const current = points[i];
-    const midX = (prev.x + current.x) / 2;
-    path.push(`C ${midX} ${prev.y}, ${midX} ${current.y}, ${current.x} ${current.y}`);
-  }
-
-  return path.join(' ');
-};
 
 const InvestmentTab: React.FC<InvestmentTabProps> = ({
   baseCurrency,
@@ -238,7 +224,8 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [marketHistory, setMarketHistory] = useState<Record<string, StockIntradayHistory>>({});
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyFailures, setHistoryFailures] = useState(0);
-  const [hoveredPoint, setHoveredPoint] = useState<number | null>(null);
+  const dark = useDarkMode();
+  const [hiddenParts, toggleHiddenPart] = useHiddenSeries();
   const [valuationTarget, setValuationTarget] = useState<InvestmentHolding | null>(null);
   const [valuationDate, setValuationDate] = useState(new Date().toISOString().split('T')[0]);
   const [valuationPrice, setValuationPrice] = useState('');
@@ -354,7 +341,6 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
     .join('|');
 
   React.useEffect(() => {
-    setHoveredPoint(null);
     setChartZoom(1);
   }, [rangeMode, selectedIntradayKey]);
 
@@ -803,11 +789,23 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
     // Preserve record boundaries and every market close, including zero before the first record.
     const events = [...records.map(item => new Date(item.valuationDate).getTime()), ...marketTimes].filter(time => time >= start && time <= end);
     const timestamps = [...new Set([...grid, ...events])].sort((a, b) => a - b);
+    // Break the total into its parts: categories on "All", otherwise accounts when there are several.
+    const accountKey = (holding: InvestmentHolding) => holdingAccount(holding)?.id || 'unassigned';
+    const byAccount = selectedCategory !== 'All' && new Set(selectedInvestments.map(accountKey)).size > 1;
+    const partOf = (holding: InvestmentHolding) => selectedCategory === 'All' ? `kind:${holding.kind}` : byAccount ? `account:${accountKey(holding)}` : null;
+    const partOrder = selectedCategory === 'All'
+      ? [...CATEGORIES, 'Cash', 'Other'].map(kind => `kind:${kind}`)
+      : [...accounts.map(account => `account:${account.id}`), 'account:unassigned'];
+    const partLabel = (key: string) => key.startsWith('kind:') ? key.slice(5) : key === 'account:unassigned' ? 'Unassigned' : accountsById.get(key.slice(8))?.name || 'Account';
     const history = timestamps.map(timestamp => {
       let total = 0;
+      const parts: Record<string, number> = {};
       for (const holding of selectedInvestments) {
         const result = recordedHoldingValueAt(holding, records.filter(item => item.investmentId === holding.id), marketHistory[holding.id], timestamp);
-        total += convertCurrency(result.value, result.currency || baseCurrency, baseCurrency);
+        const value = convertCurrency(result.value, result.currency || baseCurrency, baseCurrency);
+        total += value;
+        const part = partOf(holding);
+        if (part) parts[part] = (parts[part] || 0) + value;
       }
       return {
         timestamp,
@@ -815,46 +813,28 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
           ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
           : { month: 'short', day: 'numeric', year: 'numeric' }),
         total,
+        parts,
       };
     });
-    return { label: rangeConfig[rangeMode].label, history, hasRecords: records.length > 0 };
-  }, [rangeMode, selectedInvestments, valuations, baseCurrency, marketHistory]);
-
-  const svgChart = useMemo(() => {
-    const width = 760;
-    const height = 280;
-    const padding = { top: 18, right: 18, bottom: 28, left: 48 };
-    const plotWidth = width - padding.left - padding.right;
-    const plotHeight = height - padding.top - padding.bottom;
-    const values = chartData.history.map(point => point.total);
-    const low = Math.min(...values);
-    const high = Math.max(...values);
-    const pad = Math.max((high - low) * 0.15, Math.abs(high) * 0.001, 0.01);
-    const minValue = low - pad;
-    const maxValue = high + pad;
-    const range = maxValue - minValue;
-
-    const points = chartData.history.map((point, index) => {
-      const x = padding.left + (chartData.history.length === 1 ? plotWidth / 2 : ((point.timestamp - chartData.history[0].timestamp) / Math.max(1, chartData.history.at(-1)!.timestamp - chartData.history[0].timestamp)) * plotWidth);
-      const normalized = (point.total - minValue) / range;
-      const y = padding.top + (1 - normalized) * plotHeight;
-      return { x, y, value: point.total, name: point.name };
+    const latestParts = history.at(-1)?.parts || {};
+    const present = [...new Set(selectedInvestments.map(partOf).filter(Boolean) as string[])]
+      .sort((a, b) => (partOrder.indexOf(a) + 1 || 999) - (partOrder.indexOf(b) + 1 || 999))
+      .map(key => ({ key, label: partLabel(key), latest: latestParts[key] || 0 }));
+    const { kept, folded } = present.length > 1 ? foldParts(present) : { kept: [], folded: [] };
+    const series: ChartSeries[] = [{ key: 'total', label: 'Total', color: slotColor(0, dark) }];
+    kept.forEach((part, index) => series.push({ key: part.key, label: part.label, color: slotColor(index + 1, dark) }));
+    if (folded.length) series.push({ key: 'other', label: 'Other', color: slotColor(kept.length + 1, dark) });
+    const foldedKeys = folded.map(part => part.key);
+    const rows: ChartRow[] = history.map(point => {
+      const row: ChartRow = { timestamp: point.timestamp, total: point.total };
+      kept.forEach(part => { row[part.key] = point.parts[part.key] || 0; });
+      if (folded.length) row.other = foldedKeys.reduce((sum, key) => sum + (point.parts[key] || 0), 0);
+      return row;
     });
+    return { label: rangeConfig[rangeMode].label, history, rows, series, hasRecords: records.length > 0 };
+  }, [rangeMode, selectedInvestments, valuations, baseCurrency, marketHistory, selectedCategory, accounts, accountsById, dark]);
+  const chartLatest = (chartData.rows.at(-1) || {}) as Record<string, number>;
 
-    const linePath = buildSmoothPath(points);
-    const areaPath = `${linePath} L ${points.at(-1)?.x ?? padding.left} ${height - padding.bottom} L ${points[0]?.x ?? padding.left} ${height - padding.bottom} Z`;
-
-    return {
-      width,
-      height,
-      padding,
-      points,
-      linePath,
-      areaPath,
-      minValue,
-      maxValue,
-    };
-  }, [chartData.history]);
 
   const selectedSummary = selectedCategory === 'All'
     ? {
@@ -1260,78 +1240,24 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
               </div>
             </div>
             <p className="mb-3 text-xs text-slate-600 dark:text-white/55">{selectedSummary.description}</p>
-            <div className={`relative h-[260px] sm:h-[300px] w-full overflow-x-auto overscroll-x-contain rounded-xl ${portfolioHidden ? 'invisible' : ''}`} role="region" aria-label="Scrollable investment chart">
-              <svg
-                viewBox={`0 0 ${svgChart.width} ${svgChart.height}`}
-                preserveAspectRatio="none"
-                onPointerLeave={() => setHoveredPoint(null)}
-                onPointerMove={event => {
-                  const bounds = event.currentTarget.getBoundingClientRect();
-                  const x = (event.clientX - bounds.left) / bounds.width * svgChart.width;
-                  const index = svgChart.points.reduce((nearest, point, index, points) => Math.abs(point.x - x) < Math.abs(points[nearest].x - x) ? index : nearest, 0);
-                  setHoveredPoint(Math.max(0, Math.min(svgChart.points.length - 1, index)));
-                }}
-                className="h-full max-w-none overflow-visible transition-[width] duration-200"
-                style={{ width: `${chartZoom * 100}%`, minWidth: '100%' }}
-              >
-                <defs>
-                  <linearGradient id="investmentSvgFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.28" />
-                    <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.03" />
-                  </linearGradient>
-                  <linearGradient id="investmentSvgLine" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stopColor="#22d3ee" />
-                    <stop offset="100%" stopColor="#0ea5e9" />
-                  </linearGradient>
-                </defs>
-
-                {Array.from({ length: 5 }).map((_, index) => {
-                  const y = 18 + (index * (280 - 46)) / 4;
-                  return <line key={index} x1="48" x2="742" y1={y} y2={y} stroke="rgba(100,116,139,0.10)" strokeDasharray="4 6" className="dark:stroke-[rgba(255,255,255,0.06)]" />;
-                })}
-
-                <>
-
-                    {svgChart.points.map((point, index) => {
-                      const showLabel = index === 0 || index === svgChart.points.length - 1 || index === Math.floor(svgChart.points.length / 2);
-                      return (
-                        <g key={`${point.name}-${index}`}>
-                          <title>{point.name}: {formatMoney(point.value, baseCurrency)}</title>
-                          {showLabel && (
-                            <text x={point.x} y={svgChart.height - 8} textAnchor="middle" fill="rgba(71,85,105,0.85)" fontSize="10" className="dark:fill-[rgba(255,255,255,0.45)]">
-                              {point.name}
-                            </text>
-                          )}
-                        </g>
-                      );
-                    })}
-                    {hoveredPoint !== null && svgChart.points[hoveredPoint] && (
-                      <g>
-                        <line x1={svgChart.points[hoveredPoint].x} x2={svgChart.points[hoveredPoint].x} y1="18" y2="252" stroke="#22d3ee" strokeDasharray="4 4" opacity="0.5" />
-                        <circle cx={svgChart.points[hoveredPoint].x} cy={svgChart.points[hoveredPoint].y} r="5" fill="#22d3ee" />
-                      </g>
-                    )}
-                    <path d={svgChart.areaPath} fill="url(#investmentSvgFill)" />
-                    <path d={svgChart.linePath} fill="none" stroke="url(#investmentSvgLine)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-                    <circle cx={svgChart.points.at(-1)?.x ?? 48} cy={svgChart.points.at(-1)?.y ?? 18} r="7" fill="#22d3ee" opacity="0.16" />
-                    <circle cx={svgChart.points.at(-1)?.x ?? 48} cy={svgChart.points.at(-1)?.y ?? 18} r="4" fill="#22d3ee" />
-                </>
-
-                <text x="8" y="22" fill="rgba(71,85,105,0.72)" fontSize="10" className="dark:fill-[rgba(255,255,255,0.42)]">
-                  {formatMoney(svgChart.maxValue, baseCurrency)}
-                </text>
-                <text x="8" y="266" fill="rgba(71,85,105,0.72)" fontSize="10" className="dark:fill-[rgba(255,255,255,0.42)]">
-                  {formatMoney(svgChart.minValue, baseCurrency)}
-                </text>
-              </svg>
-            </div>
-            {!portfolioHidden && selectedInvestments.length > 0 && (
-              <p className="mt-2 text-sm font-semibold text-cyan-600 dark:text-cyan-300" aria-live="polite">
-                {hoveredPoint !== null && svgChart.points[hoveredPoint]
-                  ? svgChart.points[hoveredPoint].name + ' | ' + formatMoney(svgChart.points[hoveredPoint].value, baseCurrency)
-                  : 'Period change: ' + formatMoney((chartData.history.at(-1)?.total ?? 0) - (chartData.history[0]?.total ?? 0), baseCurrency)}
-              </p>
+            {!portfolioHidden && chartData.series.length > 1 && (
+              <div className="mb-3"><SeriesChips series={chartData.series} latest={chartLatest} hidden={hiddenParts} onToggle={toggleHiddenPart} format={value => formatMoney(value, baseCurrency)} /></div>
             )}
+            <div className={`relative h-[260px] sm:h-[300px] w-full overflow-x-auto overscroll-x-contain rounded-xl ${portfolioHidden ? 'invisible' : ''}`} role="region" aria-label="Scrollable investment chart">
+              <div className="h-full transition-[width] duration-200" style={{ width: `${chartZoom * 100}%`, minWidth: '100%' }}>
+                <SeriesChart id="portfolio" data={chartData.rows} xKey="timestamp" timeAxis series={chartData.series} hidden={hiddenParts} dark={dark}
+                  format={value => formatMoney(value, baseCurrency)} axisFormat={moneyFormatters(baseCurrency).axis}
+                  tickFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { hour: 'numeric', minute: '2-digit' } : rangeMode === 'MAX' || rangeMode.endsWith('Y') ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })}
+                  labelFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} />
+              </div>
+            </div>
+            {!portfolioHidden && selectedInvestments.length > 0 && chartData.history.length > 1 && (() => {
+              const first = chartData.history[0].total;
+              const change = (chartData.history.at(-1)?.total ?? 0) - first;
+              return <p className="mt-2 text-sm text-slate-600 dark:text-white/60" aria-live="polite">
+                Change over {chartData.label.toLowerCase()}: <span className={`font-bold tabular-nums ${change >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{change > 0 ? '+' : ''}{formatMoney(change, baseCurrency)}{first > 0 ? ` (${change >= 0 ? '+' : ''}${(change / first * 100).toFixed(2)}%)` : ''}</span>
+              </p>;
+            })()}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-white/50">
               <p>
                 {historyLoading ? 'Loading market price history...' : 'Saved valuations anchor recorded holdings. Other holdings use market prices and current quantities from their acquisition date, where known; current prices fill missing history. Current FX rates apply.' + (historyFailures ? ` Market history unavailable for ${historyFailures} holding(s).` : '')}

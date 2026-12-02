@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, ExternalLink, Eye, EyeOff, KeyRound, Landmark, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Wallet, X } from 'lucide-react';
 import type { CryptoChain, CryptoExchange, CryptoSource } from '../types';
 import { EXCHANGES, getExchangeKeys, setExchangeKeys } from '../services/cryptoExchangeService';
@@ -12,6 +11,7 @@ import type { CryptoPortfolio } from './useCryptoPortfolio';
 import CryptoSourceLogo from './CryptoSourceLogo';
 import CryptoAirdropInsights from './CryptoAirdropInsights';
 import CryptoAssetChart from './CryptoAssetChart';
+import { SeriesChart, SeriesChips, foldParts, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartRow, type ChartSeries } from './SeriesChart';
 import { cryptoMarkets, type CryptoMarket } from '../services/cryptoMarketService';
 
 // Crypto dashboard for the Investments tab: every wallet and exchange in one live view.
@@ -38,14 +38,12 @@ const FAMILY_LABEL: Record<AddressFamily, string> = { bitcoin: 'Bitcoin', evm: '
 const INPUT_CLASS = 'w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain focus:border-primary outline-none';
 const LABEL_CLASS = 'block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1';
 const BOX = 'min-w-0 rounded-2xl border border-border bg-surface p-4 shadow-sm';
-const chartTooltip = { background: 'var(--color-surface, #1e293b)', borderRadius: 12, border: '1px solid #64748b', color: '#94a3b8', fontSize: 12 };
 
 const usd = (value: number, digits = 2) => `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 const signedUsd = (value: number) => `${value > 0 ? '+' : ''}${usd(value)}`;
 const price = (value?: number) => (value === undefined ? '-' : value >= 1 ? usd(value) : `$${value.toPrecision(3)}`);
 const pct = (value?: number, digits = 2) => (value === undefined ? '-' : `${value > 0 ? '+' : ''}${value.toFixed(digits)}%`);
 const amountText = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: value >= 1000 ? 2 : value >= 1 ? 4 : 8 });
-const compact = (value: number) => Number(value).toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 });
 const tone = (value?: number) => (value === undefined || value === 0 ? 'text-secondary' : value > 0 ? 'text-emerald-500' : 'text-red-500');
 const ago = (timestamp?: number) => {
   if (!timestamp) return 'never';
@@ -129,6 +127,29 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
     // The last point is always the live value.
     setHistory(points.length ? [...points, { timestamp: Math.floor(Date.now() / 1000), value: summary.totalUsd }] : []);
   }, [historyPrices, visible, summary.totalUsd]);
+  // The same history split by wallet / exchange (largest kept, the rest folded into "Other").
+  const dark = useDarkMode();
+  const [hiddenSeries, toggleSeries] = useHiddenSeries();
+  const chart = useMemo(() => {
+    const order = [...allSources.map(source => source.id), 'manual'];
+    const ids = [...new Set(visible.map(balance => balance.sourceId))].sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999));
+    const parts = ids.length > 1 ? ids.map(id => ({ key: `source:${id}`, id, label: id === 'manual' ? 'Manual' : allSources.find(source => source.id === id)?.label || 'Removed', latest: visible.filter(b => b.sourceId === id).reduce((sum, b) => sum + b.valueUsd, 0) })) : [];
+    const { kept, folded } = foldParts(parts);
+    const groups = [...kept.map(part => ({ key: part.key, ids: [part.id] })), ...(folded.length ? [{ key: 'other', ids: folded.map(part => part.id) }] : [])];
+    const lines = groups.map(group => {
+      const members = visible.filter(balance => group.ids.includes(balance.sourceId));
+      return { key: group.key, points: valueHistory(members, historyPrices), live: members.reduce((sum, b) => sum + b.valueUsd, 0) };
+    });
+    const rows: ChartRow[] = history.map((point, index) => {
+      const row: ChartRow = { timestamp: point.timestamp, total: point.value };
+      lines.forEach(line => { row[line.key] = index === history.length - 1 ? line.live : line.points[index]?.value ?? line.live; });
+      return row;
+    });
+    const series: ChartSeries[] = [{ key: 'total', label: 'Total', color: slotColor(0, dark) },
+      ...kept.map((part, index) => ({ key: part.key, label: part.label, color: slotColor(index + 1, dark) })),
+      ...(folded.length ? [{ key: 'other', label: 'Other', color: slotColor(kept.length + 1, dark) }] : [])];
+    return { rows, series };
+  }, [history, visible, historyPrices, allSources, dark]);
   const rangeChange = history.length > 1 ? history[history.length - 1].value - history[0].value : undefined;
   const rangeChangePct = history.length > 1 && history[0].value > 0 ? (history[history.length - 1].value / history[0].value - 1) * 100 : undefined;
 
@@ -312,20 +333,13 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
                 ))}
               </div>
             </div>
-            <div className="mt-3 h-56 min-w-0" role="img" aria-label={`Crypto value over ${range}`}>
+            {history.length > 1 && chart.series.length > 1 && <div className="mt-3"><SeriesChips series={chart.series} latest={(chart.rows.at(-1) || {}) as Record<string, number>} hidden={hiddenSeries} onToggle={toggleSeries} format={value => usd(value)} /></div>}
+            <div className="mt-3 h-64 min-w-0" role="img" aria-label={`Crypto value over ${range}`}>
               {history.length > 1 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={history} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="cryptoValue" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" stopOpacity={0.3} /><stop offset="100%" stopColor="#3b82f6" stopOpacity={0} /></linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" strokeOpacity={0.4} vertical={false} />
-                    <XAxis dataKey="timestamp" tickFormatter={value => new Date(Number(value) * 1000).toLocaleString(undefined, range === '24h' ? { hour: 'numeric' } : { day: 'numeric', month: 'short' })} minTickGap={40} tick={{ fontSize: 10 }} />
-                    <YAxis width={55} tickFormatter={compact} tick={{ fontSize: 10 }} domain={['auto', 'auto']} />
-                    <Tooltip labelFormatter={value => new Date(Number(value) * 1000).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} formatter={(value: number) => [usd(Number(value)), 'Value']} contentStyle={chartTooltip} />
-                    <Area type="monotone" dataKey="value" stroke="#3b82f6" strokeWidth={2} fill="url(#cryptoValue)" isAnimationActive={false} />
-                  </AreaChart>
-                </ResponsiveContainer>
+                <SeriesChart id="crypto" data={chart.rows} xKey="timestamp" timeAxis series={chart.series} hidden={hiddenSeries} dark={dark}
+                  format={value => usd(value)} axisFormat={moneyFormatters('USD').axis}
+                  tickFormat={value => new Date(Number(value) * 1000).toLocaleString(undefined, range === '24h' ? { hour: 'numeric' } : { day: 'numeric', month: 'short' })}
+                  labelFormat={value => new Date(Number(value) * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} />
               ) : (
                 <div className="flex h-full items-center justify-center rounded-xl bg-background text-xs text-secondary">
                   {historyLoading || portfolio.scanning ? <><Loader2 size={14} className="mr-2 animate-spin" />Loading price history…</> : 'No price history yet.'}
