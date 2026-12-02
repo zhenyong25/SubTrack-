@@ -35,6 +35,8 @@ interface PortfolioInsightsProps {
   transactions: InvestmentTransaction[];
   valuationsByHolding: Map<string, InvestmentValuation[]>;
   accounts: InvestmentAccount[];
+  // Dividends read from uploaded brokerage statements (already included in `transactions`).
+  statementDividends?: { count: number; unmatched: string[] };
 }
 
 type InsightView = 'allocation' | 'returns' | 'dividends' | 'lots';
@@ -152,7 +154,7 @@ const StatTile: React.FC<{ label: string; value: string; note?: string; tone?: s
   </div>
 );
 
-const PortfolioInsights: React.FC<PortfolioInsightsProps> = ({ baseCurrency, positions, transactions, valuationsByHolding, accounts }) => {
+const PortfolioInsights: React.FC<PortfolioInsightsProps> = ({ baseCurrency, positions, transactions, valuationsByHolding, accounts, statementDividends }) => {
   const [view, setView] = useState<InsightView>('allocation');
   const [lotHoldingId, setLotHoldingId] = useState('');
   const asOf = todayUtc();
@@ -420,11 +422,16 @@ const PortfolioInsights: React.FC<PortfolioInsightsProps> = ({ baseCurrency, pos
           dividends.count === 0 ? (
             <div className="py-8 text-center text-secondary">
               <Receipt size={22} className="mx-auto mb-2 opacity-50" />
-              <p className="text-sm font-medium">No dividends logged yet.</p>
-              <p className="mt-1 text-xs">Log a Dividend entry (the amount goes in the price field) to see income, yield and upcoming payments.</p>
+              <p className="text-sm font-medium">No dividends yet.</p>
+              <p className="mt-1 text-xs">Upload your brokerage statements under Stocks → Statements and their dividends appear here, or log a Dividend entry (the amount goes in the price field).</p>
+              {statementDividends && statementDividends.unmatched.length > 0 && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">Your statements have dividends from {statementDividends.unmatched.join(', ')}, but no holding with that ticker is in this selection. Add the holding (same ticker) to count them.</p>}
             </div>
           ) : (
             <div className="space-y-3">
+              {statementDividends && (statementDividends.count > 0 || statementDividends.unmatched.length > 0) && <p className="rounded-xl border border-border bg-background px-3 py-2 text-xs text-secondary">
+                {statementDividends.count > 0 && <>Includes {statementDividends.count} dividend{statementDividends.count === 1 ? '' : 's'} read from your uploaded statements; one you logged yourself for the same holding and day is used instead. </>}
+                {statementDividends.unmatched.length > 0 && <span className="text-amber-600 dark:text-amber-400">Not counted: {statementDividends.unmatched.join(', ')} (no holding with that ticker).</span>}
+              </p>}
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <StatTile label="Last 12 months" value={formatMoney(dividends.trailing, baseCurrency)} note={`≈ ${formatMoney(dividends.trailing / 12, baseCurrency)} a month`} />
                 <StatTile label="All time" value={formatMoney(dividends.allTime, baseCurrency)} note={`${dividends.count} payment${dividends.count === 1 ? '' : 's'}`} />

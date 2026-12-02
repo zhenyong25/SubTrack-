@@ -477,12 +477,41 @@ export function rateTo(statement: BrokerStatement, currency: string): number | n
 }
 const toBase = (statement: BrokerStatement, amount: number, currency: string) => amount * (rateTo(statement, currency) ?? 0);
 
+// What a dated cash entry is. moomoo files dividends, dividend fees and ADR custody fees under
+// "Corporate Action" and their GST under "Asset Adjustment", so the description decides.
+export type CashKind = 'dividend' | 'withholdingTax' | 'dividendFee' | 'adrFee' | 'gst' | 'borrowInterest' | 'marginInterest' | 'coupon' | 'deposit' | 'fx' | 'trade' | 'other';
+export const CASH_KIND_LABELS: Record<CashKind, string> = {
+  dividend: 'Dividends', withholdingTax: 'Dividend withholding tax', dividendFee: 'Dividend fees', adrFee: 'ADR custody fees', gst: 'GST on fees',
+  borrowInterest: 'Borrowing interest paid', marginInterest: 'Margin interest', coupon: 'Trading coupons', deposit: 'Deposits & withdrawals', fx: 'Currency exchange', trade: 'Buys & sells', other: 'Other',
+};
+export function classifyCash(entry: Pick<CashEntry, 'type' | 'comment' | 'amount'>): CashKind {
+  const text = `${entry.type} ${entry.comment}`.toUpperCase();
+  if (/^(BUY|SELL) (AMOUNT|FEE)/.test(entry.type.toUpperCase())) return 'trade';
+  if (/\bGST\b/.test(text)) return 'gst';
+  if (/WITHHOLD|DIVIDEND TAX|\bWHT\b/.test(text)) return 'withholdingTax';
+  if (/DIVIDEND.*FEE|FEE.*DIVIDEND/.test(text)) return 'dividendFee';
+  if (/DIVIDEND/.test(text)) return entry.amount < 0 ? 'dividendFee' : 'dividend';
+  if (/ADR FEE|ADR CUSTODY|DEPOSITARY/.test(text)) return 'adrFee';
+  if (/BORROWING INTEREST|LOAN FEE/.test(text)) return 'borrowInterest';
+  if (/INTEREST/.test(text)) return 'marginInterest';
+  if (/COUPON|REBATE|CASHBACK/.test(text)) return 'coupon';
+  if (/CURRENCY EXCHANGE|CONVERSION/.test(text)) return 'fx';
+  if (/CASH IN OUT|DEPOSIT|WITHDRAW/.test(text)) return 'deposit';
+  return 'other';
+}
+// Fees outside trading that the statement charges to cash.
+export const OTHER_FEE_KINDS: CashKind[] = ['adrFee', 'gst', 'dividendFee', 'withholdingTax'];
+
 export interface StatementInsights {
   composition: { portfolio: number; cash: number; transit: number; longValue: number; shortValue: number };
   trading: { totalFee: number; buyFee: number; sellFee: number; orders: number; transactions: number; traded: number; byFee: Array<{ key: FeeKey; amount: number }>; perOrder: number; feeRate: number };
   borrowing: { total: number; bySymbol: Array<{ symbol: string; name: string; fee: number; days: number; avgRate: number }>; daily: Array<{ date: string; fee: number }> };
   interestCharged: Array<CashEntry & { currency: string; base: number }>;
   cashFlows: Array<{ label: string; base: number }>;
+  // Income the account received and fees charged to cash, from the dated entries.
+  income: { dividends: number; coupons: number; bySymbol: Array<{ symbol: string; amount: number }> };
+  otherFees: { total: number; byKind: Array<{ kind: CashKind; amount: number }> };
+  marginInterest: number;
   missingRates: string[];
 }
 
@@ -515,9 +544,21 @@ export function analyseStatement(statement: BrokerStatement): StatementInsights 
   const bySymbol = [...symbols.values()].map(s => ({ symbol: s.symbol, name: s.name, fee: s.fee, days: s.days, avgRate: s.rateSum / s.days })).sort((a, b) => b.fee - a.fee);
 
   const interestCharged = statement.cash.flatMap(block => block.entries.filter(e => /interest/i.test(e.type)).map(e => ({ ...e, currency: block.currency, base: base(e.amount, block.currency) })));
-  const cashFlows = statement.cashSummary.map(line => ({ label: line.label, base: Object.entries(line.byCurrency).reduce((s, [ccy, v]) => s + base(v, ccy), 0) })).filter(line => Math.abs(line.base) > 0.004);
+
+  const entries = statement.cash.flatMap(block => block.entries.map(e => ({ ...e, kind: classifyCash(e), base: base(e.amount, block.currency) })));
+  const sumOf = (kinds: CashKind[]) => entries.filter(e => kinds.includes(e.kind)).reduce((sum, e) => sum + e.base, 0);
+  const dividendsBySymbol = new Map<string, number>();
+  entries.filter(e => e.kind === 'dividend').forEach(e => { const symbol = e.comment.trim().split(/\s+/)[0] || 'Other'; dividendsBySymbol.set(symbol, (dividendsBySymbol.get(symbol) || 0) + e.base); });
+  // Where cash went, by kind (buys and sells keep their own lines).
+  const flows = new Map<string, number>();
+  entries.forEach(e => { const label = e.kind === 'trade' ? e.type : CASH_KIND_LABELS[e.kind]; flows.set(label, (flows.get(label) || 0) + e.base); });
+  const cashFlows = [...flows].map(([label, value]) => ({ label, base: value })).filter(line => Math.abs(line.base) > 0.004);
+  const feeKinds = OTHER_FEE_KINDS.map(kind => ({ kind, amount: -sumOf([kind]) })).filter(f => f.amount > 0.004).sort((a, b) => b.amount - a.amount);
 
   return {
+    income: { dividends: sumOf(['dividend']), coupons: sumOf(['coupon']), bySymbol: [...dividendsBySymbol].map(([symbol, amount]) => ({ symbol, amount })).sort((a, b) => b.amount - a.amount) },
+    otherFees: { total: feeKinds.reduce((sum, f) => sum + f.amount, 0), byKind: feeKinds },
+    marginInterest: -sumOf(['marginInterest']),
     composition: { portfolio: statement.portfolioValue, cash: statement.cashBalance, transit: statement.assetsInTransit, longValue, shortValue },
     trading: { totalFee, buyFee, sellFee, orders, transactions, traded, byFee: [...byFee].map(([key, amount]) => ({ key, amount })).filter(f => f.amount > 0).sort((a, b) => b.amount - a.amount), perOrder: orders ? totalFee / orders : 0, feeRate: traded ? totalFee / traded : 0 },
     borrowing: { total: bySymbol.reduce((s, b) => s + b.fee, 0), bySymbol, daily: [...daily].sort((a, b) => a[0].localeCompare(b[0])).map(([date, fee]) => ({ date, fee })) },
@@ -537,14 +578,24 @@ export const accountKey = (s: Pick<BrokerStatement, 'broker' | 'accountLast4'>) 
 // next month as "Securities Borrowing Interest" - that is borrowPaid, a payment of an earlier month's
 // cost, so it is not added again. Other interest (margin financing) is a cost of its own month.
 export interface MonthCosts { month: string; complete: boolean; // false: only daily statements, so days may be missing
-  tradingFees: number; orders: number; traded: number; borrowFees: number; borrowDays: number; borrowPaid: number; marginInterest: number; otherFees: number; total: number }
+  tradingFees: number; orders: number; traded: number; borrowFees: number; borrowDays: number; borrowPaid: number; marginInterest: number; otherFees: number; total: number;
+  dividends: number; coupons: number }
 
-export function monthlyCosts(statements: BrokerStatement[]): MonthCosts[] {
-  const months = new Map<string, MonthCosts>();
+export type Period = 'day' | 'month' | 'year';
+const PERIOD_LENGTH: Record<Period, number> = { day: 10, month: 7, year: 4 };
+export const monthlyCosts = (statements: BrokerStatement[]) => periodCosts(statements, 'month');
+
+// Costs per day, month or year. `month` holds the period key (2026-11-30, 2026-11 or 2026).
+// A month is complete when its monthly statement is in; a year when all its months are.
+export function periodCosts(statements: BrokerStatement[], period: Period): MonthCosts[] {
+  const monthly = new Set(statements.filter(s => s.kind === 'monthly').map(s => s.endDate.slice(0, 7)));
+  const months = new Map<string, MonthCosts & { seenMonths?: Set<string> }>();
   const month = (date: string) => {
-    const key = date.slice(0, 7);
-    if (!months.has(key)) months.set(key, { month: key, complete: statements.some(s => s.kind === 'monthly' && s.endDate.slice(0, 7) === key), tradingFees: 0, orders: 0, traded: 0, borrowFees: 0, borrowDays: 0, borrowPaid: 0, marginInterest: 0, otherFees: 0, total: 0 });
-    return months.get(key)!;
+    const key = date.slice(0, PERIOD_LENGTH[period]);
+    if (!months.has(key)) months.set(key, { month: key, complete: period === 'day' || (period === 'month' ? monthly.has(key) : true), seenMonths: new Set(), tradingFees: 0, orders: 0, traded: 0, borrowFees: 0, borrowDays: 0, borrowPaid: 0, marginInterest: 0, otherFees: 0, total: 0, dividends: 0, coupons: 0 });
+    const entry = months.get(key)!;
+    if (period === 'year') { entry.seenMonths!.add(date.slice(0, 7)); entry.complete = [...entry.seenMonths!].every(m => monthly.has(m)); }
+    return entry;
   };
   const seen = new Set<string>();
   const once = (key: string) => { if (seen.has(key)) return false; seen.add(key); return true; };
@@ -564,12 +615,15 @@ export function monthlyCosts(statements: BrokerStatement[]): MonthCosts[] {
     for (const block of s.cash) for (const e of block.entries) {
       if (!e.date || !once(`c|${accountKey(s)}|${block.currency}|${e.date}|${e.type}|${e.amount}`)) continue;
       const m = month(e.date);
-      if (/borrowing/i.test(e.type)) m.borrowPaid += -base(e.amount, block.currency);
-      else if (/interest/i.test(e.type)) m.marginInterest += -base(e.amount, block.currency);
-      else if (/fee|gst|tax|charge/i.test(e.type) && e.amount < 0) m.otherFees += -base(e.amount, block.currency);
+      const kind = classifyCash(e), v = base(e.amount, block.currency);
+      if (kind === 'borrowInterest') m.borrowPaid -= v;
+      else if (kind === 'marginInterest') m.marginInterest -= v;
+      else if (OTHER_FEE_KINDS.includes(kind)) m.otherFees -= v;
+      else if (kind === 'dividend') m.dividends += v;
+      else if (kind === 'coupon') m.coupons += v;
     }
   }
-  return [...months.values()].map(m => ({ ...m, total: m.tradingFees + m.borrowFees + m.marginInterest + m.otherFees })).sort((a, b) => a.month.localeCompare(b.month));
+  return [...months.values()].map(({ seenMonths: _seen, ...m }) => ({ ...m, total: m.tradingFees + m.borrowFees + m.marginInterest + m.otherFees })).sort((a, b) => a.month.localeCompare(b.month));
 }
 
 // Days where a stock was suddenly expensive to borrow: 20%+ a year, or 3x its usual rate.

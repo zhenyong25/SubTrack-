@@ -4,6 +4,10 @@ import type { BrokerStatement } from './brokerStatementParser';
 // Imported statements: on this device, and in the broker_statements table when it exists
 // (supabase_broker_statements.sql). Each statement is its own row, so daily statements can pile up.
 
+// Fired after an import or removal, so other views (Portfolio insights) can reload.
+export const STATEMENTS_CHANGED = 'subtrack:broker-statements-changed';
+const announce = () => { try { window.dispatchEvent(new Event(STATEMENTS_CHANGED)); } catch { /* no window in tests */ } };
+
 const sorted = (list: BrokerStatement[]) => [...list].sort((a, b) => b.endDate.localeCompare(a.endDate) || a.kind.localeCompare(b.kind));
 
 export async function openBrokerStatementStore() {
@@ -42,6 +46,7 @@ export async function openBrokerStatementStore() {
       const ids = new Set(next.map(s => s.id));
       statements = sorted([...next, ...statements.filter(s => !ids.has(s.id))]);
       writeLocal(statements);
+      announce();
       if (cloud && client && userId) {
         const { error } = await client.from('broker_statements').upsert(next.map(s => ({ user_id: userId, id: s.id, account: `${s.broker}:${s.accountLast4}`, end_date: s.endDate, data: s, updated_at: new Date().toISOString() })));
         if (error) return { statements, notice: 'Saved on this device; account sync failed.' };
@@ -53,6 +58,7 @@ export async function openBrokerStatementStore() {
       await check();
       statements = statements.filter(s => s.id !== id);
       writeLocal(statements);
+      announce();
       if (cloud && client && userId) {
         const { error } = await client.from('broker_statements').delete().eq('user_id', userId).eq('id', id);
         if (error) return { statements, notice: 'Removed on this device; account sync failed.' };

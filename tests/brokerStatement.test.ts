@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analyseStatement, itemsToCells, monthlyCosts, navHistory, num, parseBrokerStatement, rateSpikes, type Cell } from '../services/brokerStatementParser';
+import { dividendTransactions, statementDividends, tickerKey } from '../services/statementDividends';
+import { analyseStatement, classifyCash, itemsToCells, monthlyCosts, navHistory, num, parseBrokerStatement, periodCosts, rateSpikes, type Cell } from '../services/brokerStatementParser';
 
 // A made-up statement laid out the way moomoo's PDFs are (positions in PDF points, y grows upward).
 // Names, addresses and account numbers are fictional.
@@ -189,4 +190,53 @@ test('across statements: a daily repeating the monthly is counted once; borrowin
 
 test('other PDFs are refused', () => {
   assert.throws(() => parseBrokerStatement([{ page: 1, x: 10, y: 500, s: 'Bank statement' }]), /moomoo/);
+});
+
+test('cash kinds: dividends, their fees and GST hide under Corporate Action / Asset Adjustment', () => {
+  const kind = (type: string, comment: string, amount: number) => classifyCash({ type, comment, amount });
+  assert.equal(kind('Corporate Action', 'FUTU 35.00000000 SHARES DIVIDENDS 2.59999999 USD PER SHARE', 91), 'dividend');
+  assert.equal(kind('Corporate Action', 'FUTU DIVIDEND FEE -0.04999999 USD PER SHARE', -1.75), 'dividendFee');
+  assert.equal(kind('Asset Adjustment', 'GST - FUTU DIVIDEND FEE - 0.04999999 USD PER SHARE', -0.16), 'gst');
+  assert.equal(kind('Corporate Action', 'CHA 210.00000000 SHARES ADR FEE -0.02000000 USD PER SHARE', -4.2), 'adrFee');
+  assert.equal(kind('Corporate Action', 'AAPL DIVIDEND WITHHOLDING TAX', -3), 'withholdingTax');
+  assert.equal(kind('Securities Borrowing Interest', 'Loan Fees In Oct.', -412.55), 'borrowInterest');
+  assert.equal(kind('Coupon', 'Trading Cash Coupon', 20), 'coupon');
+  assert.equal(kind('Buy Fee', '', -2), 'trade');
+});
+
+test('dividends count as income; their fees as other fees; by day, month and year', () => {
+  const withDividend = { ...statement, cash: statement.cash.map(b => b.currency !== 'USD' ? b : { ...b, entries: [...b.entries,
+    { date: '2026-11-20 08:00:00', type: 'Corporate Action', amount: 91, comment: 'FUTU 35.00000000 SHARES DIVIDENDS 2.59999999 USD PER SHARE' },
+    { date: '2026-11-20 08:00:00', type: 'Corporate Action', amount: -1.75, comment: 'FUTU DIVIDEND FEE -0.04999999 USD PER SHARE' }] }) };
+  const a = analyseStatement(withDividend);
+  assert.equal(a.income.dividends.toFixed(2), (91 * 1.3).toFixed(2));
+  assert.deepEqual(a.income.bySymbol.map(d => d.symbol), ['FUTU']);
+  assert.equal(a.otherFees.total.toFixed(2), (1.75 * 1.3).toFixed(2));
+  assert.ok(a.cashFlows.some(l => l.label === 'Dividends'));
+  const [month] = periodCosts([withDividend], 'month');
+  assert.equal(month.dividends.toFixed(2), (91 * 1.3).toFixed(2));
+  assert.equal(month.otherFees.toFixed(2), (1.75 * 1.3).toFixed(2));
+  const [year] = periodCosts([withDividend], 'year');
+  assert.deepEqual([year.month, year.complete], ['2026', true]);
+  assert.deepEqual(periodCosts([withDividend], 'day').map(d => d.month), ['2026-11-01', '2026-11-02', '2026-11-06', '2026-11-20']);
+});
+
+test('statement dividends become Dividend transactions on the matching holding, once', () => {
+  const dividendEntry = { date: '2026-04-30 08:00:00', type: 'Corporate Action', amount: 91, comment: 'FUTU 35.00000000 SHARES DIVIDENDS 2.59999999 USD PER SHARE' };
+  const withDividend = { ...statement, cash: statement.cash.map(b => b.currency !== 'USD' ? b : { ...b, entries: [...b.entries, dividendEntry] }) };
+  const daily = { ...withDividend, id: 'daily', kind: 'daily' as const };
+  const [d] = statementDividends([withDividend, daily]);
+  assert.deepEqual([d.symbol, d.date, d.amount, d.currency, d.shares, d.perShare], ['FUTU', '2026-04-30', 91, 'USD', 35, 2.59999999]);
+  assert.equal(statementDividends([withDividend, daily]).length, 1, 'repeated in two statements, counted once');
+
+  const holding = (id: string, symbol: string, units = 10) => ({ id, kind: 'Stocks', symbol, name: symbol, units, isActive: true } as any);
+  const { transactions, unmatched } = dividendTransactions([withDividend], [holding('h1', 'futu'), holding('h2', 'AAPL')], []);
+  assert.deepEqual(transactions.map(t => [t.investmentId, t.transactionType, t.tradeDate, t.price, t.currency, t.units]), [['h1', 'Dividend', '2026-04-30', 91, 'USD', 35]]);
+  assert.deepEqual(unmatched, []);
+  // A dividend already logged by hand for that holding and day wins.
+  const logged = [{ id: 'x', investmentId: 'h1', transactionType: 'Dividend', tradeDate: '2026-04-30', units: 0, price: 90, fees: 0, currency: 'USD' } as any];
+  assert.equal(dividendTransactions([withDividend], [holding('h1', 'FUTU')], logged).transactions.length, 0);
+  assert.deepEqual(dividendTransactions([withDividend], [holding('h2', 'AAPL')], []).unmatched.map(x => x.symbol), ['FUTU']);
+  assert.equal(tickerKey('09992'), '9992.HK');
+  assert.equal(tickerKey('9992.hk'), '9992.HK');
 });

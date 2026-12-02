@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, FileUp, Loader2, Trash2 } from 'lucide-react';
-import { FEE_LABELS, accountKey, analyseStatement, monthlyCosts, navHistory, rateSpikes, rateTo, type BrokerStatement } from '../services/brokerStatementParser';
+import { AlertTriangle, FileUp, Info, Loader2, Receipt, Trash2, TrendingDown } from 'lucide-react';
+import { CASH_KIND_LABELS, FEE_LABELS, accountKey, analyseStatement, periodCosts, type Period, navHistory, rateSpikes, rateTo, type BrokerStatement } from '../services/brokerStatementParser';
 import { openBrokerStatementStore } from '../services/brokerStatementStore';
+import { StatementDetails } from './BrokerStatementDetails';
 import { RankedBars, SegmentedBar, SeriesChart, SeriesChips, Swatch, chartChrome, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartSeries } from './SeriesChart';
 
 // Investments > Stocks > Statements: upload moomoo daily or monthly statements (read in the
@@ -108,11 +109,7 @@ const StatementDashboard: React.FC<{ statement: BrokerStatement; all: BrokerStat
   const f = moneyFormatters(s.baseCurrency);
   const insight = useMemo(() => analyseStatement(s), [s]);
   const { composition: c, trading: t, borrowing: b } = insight;
-  const otherFees = insight.cashFlows.filter(line => /fee|gst|tax/i.test(line.label) && !/^(Buy|Sell) Fee$/.test(line.label) && line.base < 0).reduce((sum, line) => sum - line.base, 0);
-  const marginInterest = insight.interestCharged.filter(e => !/borrowing/i.test(e.type)).reduce((sum, e) => sum - e.base, 0);
-  const totalCost = t.totalFee + b.total + otherFees + marginInterest;
   const navChange = s.navStart ? s.nav - s.navStart.total : null;
-  const spikes = useMemo(() => rateSpikes([s]), [s]);
 
   return <div className="space-y-4">
     {/* Snapshot */}
@@ -137,23 +134,7 @@ const StatementDashboard: React.FC<{ statement: BrokerStatement; all: BrokerStat
       {(c.portfolio < 0 || c.cash < 0) && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{c.cash < 0 ? `Cash is negative (${f.money(c.cash)}): you are borrowing on margin.` : 'Portfolio value is negative: shorts are larger than longs.'} The bar shows only the positive parts.</p>}
     </div>
 
-    {/* Costs */}
-    <div className={BOX}>
-      <p className={H}>What this statement cost you</p>
-      <div className="mt-2 flex flex-wrap items-end gap-x-6 gap-y-2">
-        <div><p className="text-2xl font-extrabold tabular-nums text-textMain">{f.money(totalCost)}</p><p className="text-xs text-secondary">{s.nav ? `${pct(totalCost / s.nav, 2)} of net asset value` : ''}</p></div>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
-          {[['Trading fees', t.totalFee], ['Stock borrowing', b.total], ['Other fees (ADR, GST)', otherFees], ['Margin interest', marginInterest]].map(([label, value]) => <div key={label as string}><dt className="text-secondary">{label}</dt><dd className="font-bold tabular-nums text-textMain">{f.money(value as number)}</dd></div>)}
-        </dl>
-      </div>
-      <ul className="mt-3 space-y-1 text-xs text-secondary">
-        {t.orders > 0 && <li>• {t.orders} order{t.orders === 1 ? '' : 's'} ({t.transactions} fills) traded {f.money(t.traded)}; fees averaged <b className="text-textMain">{f.money(t.perOrder)}</b> an order, {pct(t.feeRate, 2)} of the amount traded{t.byFee[0] ? `. ${FEE_LABELS[t.byFee[0].key]} are ${pct(t.byFee[0].amount / (t.totalFee || 1), 0)} of fees` : ''}.</li>}
-        {b.bySymbol[0] && <li>• Borrowing to short cost {f.money(b.total)} over {new Set(s.borrowing.map(d => d.date)).size} days; {b.bySymbol[0].symbol} was the largest at {f.money(b.bySymbol[0].fee)} ({b.bySymbol[0].avgRate.toFixed(2)}% a year on average).</li>}
-        {spikes[0] && <li className="text-amber-600 dark:text-amber-400">• {spikes[0].symbol} was hard to borrow on {shortDate(spikes[0].date)}: {spikes[0].rate.toFixed(2)}% a year, {f.money(spikes[0].base)} that day{spikes.length > 1 ? ` (${spikes.length} expensive days in all)` : ''}.</li>}
-        {insight.interestCharged.filter(e => /borrowing/i.test(e.type)).map(e => <li key={`${e.date}${e.amount}`}>• {f.money(-e.base)} of borrowing interest was taken from cash on {shortDate(e.date || s.endDate)}{e.comment ? ` (“${e.comment}”)` : ''}: that pays for an earlier month's borrowing, so it is not counted again above.</li>)}
-        {insight.missingRates.length > 0 && <li className="text-amber-600 dark:text-amber-400">• No exchange rate printed for {insight.missingRates.join(', ')}, so those amounts count as zero.</li>}
-      </ul>
-    </div>
+    <CostCard statement={s} dark={dark} />
 
     <div className="grid gap-4 lg:grid-cols-2">
       <TradingFees statement={s} dark={dark} />
@@ -164,7 +145,60 @@ const StatementDashboard: React.FC<{ statement: BrokerStatement; all: BrokerStat
 
     {all.length > 0 && <AcrossStatements statements={all} base={s.baseCurrency} dark={dark} />}
 
-    <Details statement={s} />
+    <StatementDetails statement={s} dark={dark} />
+  </div>;
+};
+
+// Costs, income and what they net to, then the few facts worth acting on.
+const CostCard: React.FC<{ statement: BrokerStatement; dark: boolean }> = ({ statement: s, dark }) => {
+  const f = moneyFormatters(s.baseCurrency);
+  const a = useMemo(() => analyseStatement(s), [s]);
+  const spikes = useMemo(() => rateSpikes([s]), [s]);
+  const { trading: t, borrowing: b } = a;
+  const parts = [
+    { key: 'trading', label: 'Trading fees', value: t.totalFee },
+    { key: 'borrow', label: 'Stock borrowing', value: b.total },
+    { key: 'other', label: a.otherFees.byKind.length ? a.otherFees.byKind.map(k => CASH_KIND_LABELS[k.kind].replace(' on fees', '')).join(', ') : 'Other fees', value: a.otherFees.total },
+    { key: 'margin', label: 'Margin interest', value: a.marginInterest },
+  ].map((part, i) => ({ ...part, color: slotColor(i, dark) }));
+  const cost = parts.reduce((sum, p) => sum + p.value, 0);
+  const income = a.income.dividends + a.income.coupons;
+  const net = income - cost;
+  const paid = a.interestCharged.filter(e => /borrowing/i.test(e.type));
+  const facts: Array<{ icon: React.ElementType; title: string; value: string; text: string; warn?: boolean }> = [];
+  if (t.orders) facts.push({ icon: Receipt, title: 'Fees per order', value: f.money(t.perOrder), text: `${t.orders} order${t.orders === 1 ? '' : 's'} · ${pct(t.feeRate, 2)} of ${f.money(t.traded)} traded${t.byFee[0] ? ` · ${FEE_LABELS[t.byFee[0].key].toLowerCase()} ${pct(t.byFee[0].amount / (t.totalFee || 1), 0)}` : ''}` });
+  if (b.bySymbol[0]) facts.push({ icon: TrendingDown, title: 'Largest borrowing cost', value: `${b.bySymbol[0].symbol} ${f.money(b.bySymbol[0].fee)}`, text: `${b.bySymbol[0].avgRate.toFixed(2)}% a year on average · ${pct(b.bySymbol[0].fee / (b.total || 1), 0)} of ${f.money(b.total)} borrowing` });
+  if (spikes[0]) facts.push({ icon: AlertTriangle, warn: true, title: 'Hard to borrow', value: `${spikes[0].symbol} ${spikes[0].rate.toFixed(2)}%`, text: `${shortDate(spikes[0].date)}: ${f.money(spikes[0].base)} that day${spikes.length > 1 ? ` · ${spikes.length} expensive days` : ''}` });
+  paid.forEach(e => facts.push({ icon: Info, title: 'Borrowing interest paid', value: f.money(-e.base), text: `${shortDate(e.date || s.endDate)}${e.comment ? ` · “${e.comment}”` : ''}. Pays an earlier month's borrowing, so it isn't counted again.` }));
+  if (a.missingRates.length) facts.push({ icon: AlertTriangle, warn: true, title: 'Missing exchange rate', value: a.missingRates.join(', '), text: 'No rate is printed for these, so their amounts count as zero.' });
+
+  return <div className={BOX}>
+    <div className="grid gap-5 lg:grid-cols-3">
+      <div className="lg:col-span-2">
+        <p className={H}>What this statement cost you</p>
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-3"><p className="text-3xl font-extrabold tabular-nums text-textMain">{f.money(cost)}</p><p className="text-xs text-secondary">{s.nav ? `${pct(cost / s.nav, 2)} of net asset value` : ''}</p></div>
+        <div className="mt-3"><SegmentedBar parts={parts} format={f.money} empty="No costs in this statement" /></div>
+      </div>
+      <div className="rounded-xl border border-border bg-background p-3">
+        <p className={H}>Income</p>
+        <p className="mt-1 text-xl font-extrabold tabular-nums text-textMain">{f.money(income)}</p>
+        <dl className="mt-2 space-y-1 text-xs">
+          <div className="flex justify-between gap-2"><dt className="text-secondary">Dividends</dt><dd className="tabular-nums text-textMain">{f.money(a.income.dividends)}</dd></div>
+          {a.income.bySymbol.map(d => <div key={d.symbol} className="flex justify-between gap-2 pl-3"><dt className="text-secondary">{d.symbol}</dt><dd className="tabular-nums text-secondary">{f.money(d.amount)}</dd></div>)}
+          <div className="flex justify-between gap-2"><dt className="text-secondary">Trading coupons</dt><dd className="tabular-nums text-textMain">{f.money(a.income.coupons)}</dd></div>
+        </dl>
+        <div className="mt-3 flex items-baseline justify-between gap-2 border-t border-border pt-2 text-xs">
+          <span className="font-semibold text-secondary">{net >= 0 ? 'Income beat costs by' : 'Net cost'}</span>
+          <span className={`text-sm font-extrabold tabular-nums ${net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-textMain'}`}>{f.money(Math.abs(net))}</span>
+        </div>
+      </div>
+    </div>
+    {facts.length > 0 && <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      {facts.map(fact => { const Icon = fact.icon; return <div key={fact.title + fact.value} className={`flex gap-3 rounded-xl border p-3 ${fact.warn ? 'border-amber-500/40 bg-amber-500/10' : 'border-border bg-background'}`}>
+        <Icon size={16} className={`mt-0.5 shrink-0 ${fact.warn ? 'text-amber-600 dark:text-amber-400' : 'text-secondary'}`} />
+        <div className="min-w-0"><p className="text-[11px] font-semibold text-secondary">{fact.title}</p><p className="text-sm font-bold tabular-nums text-textMain">{fact.value}</p><p className="mt-0.5 text-[11px] leading-snug text-secondary">{fact.text}</p></div>
+      </div>; })}
+    </div>}
   </div>;
 };
 
@@ -252,77 +286,98 @@ const CashChanges: React.FC<{ statement: BrokerStatement; dark: boolean }> = ({ 
   </div>;
 };
 
+const PERIODS: Array<{ id: Period; label: string }> = [{ id: 'day', label: 'Day' }, { id: 'month', label: 'Month' }, { id: 'year', label: 'Year' }];
+const periodName = (key: string, period: Period) => period === 'year' ? key : period === 'month' ? monthName(key) : shortDate(key);
+const Pill: React.FC<{ active: boolean; onClick: () => void; children: React.ReactNode }> = ({ active, onClick, children }) =>
+  <button type="button" aria-pressed={active} onClick={onClick} className={`rounded-full border px-3 py-1 text-xs font-semibold ${active ? 'border-primary bg-primary text-white' : 'border-border bg-background text-secondary hover:text-textMain'}`}>{children}</button>;
+
+// History across every uploaded statement: costs and income per day, month or year, and the
+// net asset value, for all years or one.
 const AcrossStatements: React.FC<{ statements: BrokerStatement[]; base: string; dark: boolean }> = ({ statements, base, dark }) => {
   const f = moneyFormatters(base);
-  const months = useMemo(() => monthlyCosts(statements), [statements]);
-  const nav = useMemo(() => navHistory(statements), [statements]);
+  const [period, setPeriod] = useState<Period>('month');
+  const [year, setYear] = useState('all');
   const [hidden, toggle] = useHiddenSeries();
   const chrome = chartChrome(dark);
+  const years = useMemo(() => [...new Set(statements.map(s => s.endDate.slice(0, 4)).filter(Boolean))].sort(), [statements]);
+  const inYear = (key: string) => year === 'all' || key.startsWith(year);
+  const rows = useMemo(() => periodCosts(statements, period).filter(r => inYear(r.month)), [statements, period, year]);
+  const nav = useMemo(() => {
+    const points = navHistory(statements).filter(p => inYear(p.date));
+    if (period === 'day') return points;
+    const last = new Map<string, typeof points[number]>();
+    points.forEach(p => last.set(p.date.slice(0, period === 'month' ? 7 : 4), p)); // the last point in each period
+    return [...last.values()];
+  }, [statements, period, year]);
   const parts = [{ key: 'tradingFees', label: 'Trading fees' }, { key: 'borrowFees', label: 'Stock borrowing' }, { key: 'otherFees', label: 'Other fees' }, { key: 'marginInterest', label: 'Margin interest' }]
-    .filter(p => months.some(m => (m as unknown as Record<string, number>)[p.key] > 0)).map((p, i) => ({ ...p, color: slotColor(i, dark) }));
+    .filter(p => rows.some(m => (m as unknown as Record<string, number>)[p.key] > 0)).map((p, i) => ({ ...p, color: slotColor(i, dark) }));
   const navSeries: ChartSeries[] = [{ key: 'nav', label: 'Net asset value', color: slotColor(0, dark) }, { key: 'portfolio', label: 'Portfolio', color: slotColor(1, dark) }, { key: 'cash', label: 'Cash', color: slotColor(2, dark) }];
-  return <div className="grid gap-4 lg:grid-cols-2">
-    <div className={BOX}>
-      <p className={H}>Costs by month</p>
-      <p className="mt-0.5 text-xs text-secondary">From every statement you uploaded for this account; trades and borrowing days in both a daily and a monthly statement count once.</p>
-      {months.length ? <>
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">{parts.map(p => <span key={p.key} className="inline-flex items-center gap-1.5 text-textMain"><Swatch color={p.color} />{p.label}</span>)}</div>
-        <div className="mt-2 h-52"><ResponsiveContainer width="100%" height="100%">
-          <BarChart data={months} margin={{ top: 8, right: 8, left: 4, bottom: 0 }}>
-            <CartesianGrid stroke={chrome.grid} strokeOpacity={0.6} vertical={false} />
-            <XAxis dataKey="month" tickFormatter={monthName} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} />
-            <YAxis width={76} tickFormatter={f.axis} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} />
-            <Tooltip cursor={{ fill: chrome.grid, fillOpacity: 0.3 }} content={({ active, payload, label }) => active && payload?.length ? <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs shadow-lg">
-              <p className="mb-1 font-semibold text-secondary">{monthName(String(label))}</p>
-              {payload.map(item => <p key={String(item.dataKey)} className="flex justify-between gap-4"><span className="flex items-center gap-2 text-textMain"><Swatch color={String(item.color)} />{item.name}</span><b className="tabular-nums text-textMain">{f.money(Number(item.value))}</b></p>)}
-            </div> : null} />
-            {parts.map((p, i) => <Bar key={p.key} dataKey={p.key} name={p.label} stackId="cost" fill={p.color} stroke="var(--color-surface, #fff)" strokeWidth={1} radius={i === parts.length - 1 ? [4, 4, 0, 0] : 0} isAnimationActive={false} />)}
-          </BarChart>
-        </ResponsiveContainer></div>
-        <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs">
-          <thead className="text-secondary"><tr>{['Month', 'Trading fees', 'Orders', 'Borrowing', 'Other', 'Total', 'Borrowing paid'].map(h => <th key={h} className="py-1.5 pr-2 font-semibold last:text-right">{h}</th>)}</tr></thead>
-          <tbody className="tabular-nums text-textMain">{[...months].reverse().map(m => <tr key={m.month} className="border-t border-border">
-            <td className="py-1.5 pr-2">{monthName(m.month)}{!m.complete && <span className="ml-1 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300" title="Only daily statements for this month: days without one are missing">partial</span>}</td><td className="py-1.5 pr-2">{f.money(m.tradingFees)}</td><td className="py-1.5 pr-2">{m.orders}</td><td className="py-1.5 pr-2">{f.money(m.borrowFees)}</td><td className="py-1.5 pr-2">{f.money(m.otherFees + m.marginInterest)}</td><td className="py-1.5 pr-2 font-bold">{f.money(m.total)}</td><td className="py-1.5 text-right text-secondary">{m.borrowPaid ? f.money(m.borrowPaid) : '—'}</td>
-          </tr>)}</tbody>
-        </table></div>
-        <p className="mt-2 text-[11px] text-secondary">“Partial” months have only daily statements; upload the monthly statement for the full figures. “Borrowing paid” is moomoo taking the previous month's borrowing interest from cash; it is a payment, not a new cost.</p>
-      </> : <p className="mt-2 text-xs text-secondary">No dated trades or borrowing yet.</p>}
-    </div>
-    <div className={BOX}>
-      <p className={H}>Net asset value over time</p>
-      {nav.length > 1 ? <>
-        <div className="mt-3"><SeriesChips series={navSeries} latest={nav.at(-1) as unknown as Record<string, number>} hidden={hidden} onToggle={toggle} format={f.money} /></div>
-        <div className="mt-2 h-64"><SeriesChart id="nav" data={nav} xKey="date" series={navSeries} hidden={hidden} dark={dark} format={f.money} axisFormat={f.axis} tickFormat={shortDate} labelFormat={longDate} zeroLine={nav.some(p => p.cash < 0 || p.portfolio < 0)} /></div>
-        <p className="mt-1 text-[11px] text-secondary">One point per statement end date ({nav.length} so far). Upload daily statements for a day-by-day line.</p>
-      </> : <p className="mt-2 text-xs text-secondary">Upload a second statement for this account to see the trend.</p>}
-    </div>
-  </div>;
-};
+  const totals = rows.reduce((t, r) => ({ cost: t.cost + r.total, income: t.income + r.dividends + r.coupons, trading: t.trading + r.tradingFees, borrowing: t.borrowing + r.borrowFees }), { cost: 0, income: 0, trading: 0, borrowing: 0 });
+  const tooltip = ({ active, payload, label }: { active?: boolean; payload?: Array<{ dataKey?: string | number; name?: string; value?: number; color?: string }>; label?: string }) => active && payload?.length ? <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs shadow-lg">
+    <p className="mb-1 font-semibold text-secondary">{periodName(String(label), period)}</p>
+    {payload.map(item => <p key={String(item.dataKey)} className="flex justify-between gap-4"><span className="flex items-center gap-2 text-textMain"><Swatch color={String(item.color)} />{item.name}</span><b className="tabular-nums text-textMain">{f.money(Number(item.value))}</b></p>)}
+  </div> : null;
+  const groupName = period === 'day' ? 'Day' : period === 'month' ? 'Month' : 'Year';
 
-const Details: React.FC<{ statement: BrokerStatement }> = ({ statement: s }) => {
-  const f = moneyFormatters(s.baseCurrency);
-  const spikes = rateSpikes([s]);
-  return <div className="grid gap-4 lg:grid-cols-2">
-    <details className={BOX}>
-      <summary className="cursor-pointer select-none text-sm font-bold text-textMain">Trades ({s.trades.length})</summary>
-      <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[460px] text-left text-xs">
-        <thead className="text-secondary"><tr>{['Date', 'Symbol', 'Side', 'Qty', 'Price', 'Amount', 'Fee'].map(h => <th key={h} className="py-1.5 pr-2 font-semibold">{h}</th>)}</tr></thead>
-        <tbody className="tabular-nums text-textMain">{s.trades.map((t, i) => <tr key={i} className="border-t border-border"><td className="whitespace-nowrap py-1 pr-2">{t.date ? shortDate(t.date) : ''}</td><td className="py-1 pr-2 font-semibold" title={t.name}>{t.symbol}</td><td className="whitespace-nowrap py-1 pr-2">{t.side}{t.effect ? ` to ${t.effect.toLowerCase()}` : ''}</td><td className="py-1 pr-2">{t.quantity}</td><td className="py-1 pr-2">{t.price}</td><td className="py-1 pr-2">{t.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {t.currency}</td><td className="py-1">{t.fee?.toFixed(2) ?? '—'}</td></tr>)}</tbody>
-      </table></div>
-    </details>
-    <details className={BOX}>
-      <summary className="cursor-pointer select-none text-sm font-bold text-textMain">Ending positions ({s.positions.length})</summary>
-      <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs">
-        <thead className="text-secondary"><tr>{['Symbol', 'Qty', 'Close', 'Market value', `In ${s.baseCurrency}`].map(h => <th key={h} className="py-1.5 pr-2 font-semibold">{h}</th>)}</tr></thead>
-        <tbody className="tabular-nums text-textMain">{s.positions.map(p => <tr key={p.symbol + p.exchange} className="border-t border-border"><td className="py-1 pr-2 font-semibold" title={p.name}>{p.symbol}</td><td className="py-1 pr-2">{p.quantity}</td><td className="py-1 pr-2">{p.close}</td><td className="py-1 pr-2">{p.marketValue.toLocaleString(undefined, { minimumFractionDigits: 2 })} {p.currency}</td><td className="py-1">{f.money(p.baseValue)}</td></tr>)}</tbody>
-      </table></div>
-    </details>
-    {s.borrowing.length > 0 && <details className={`${BOX} lg:col-span-2`}>
-      <summary className="cursor-pointer select-none text-sm font-bold text-textMain">Securities borrowing, day by day ({s.borrowing.length}){spikes.length > 0 && <span className="ml-2 inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400"><AlertTriangle size={12} />{spikes.length} expensive day{spikes.length === 1 ? '' : 's'}</span>}</summary>
-      <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[560px] text-left text-xs">
-        <thead className="text-secondary"><tr>{['Date', 'Symbol', 'Qty', 'Price', 'Amount', 'Rate', 'Fee', 'Month to date'].map(h => <th key={h} className="py-1.5 pr-2 font-semibold">{h}</th>)}</tr></thead>
-        <tbody className="tabular-nums text-textMain">{[...s.borrowing].sort((a, b) => a.date.localeCompare(b.date) || a.symbol.localeCompare(b.symbol)).map((d, i) => { const spike = spikes.some(x => x.date === d.date && x.symbol === d.symbol); return <tr key={i} className={`border-t border-border ${spike ? 'bg-amber-500/10' : ''}`}><td className="whitespace-nowrap py-1 pr-2">{shortDate(d.date)}</td><td className="py-1 pr-2 font-semibold" title={d.name}>{d.symbol}</td><td className="py-1 pr-2">{d.quantity}</td><td className="py-1 pr-2">{d.price}</td><td className="py-1 pr-2">{d.amount.toLocaleString()}</td><td className="py-1 pr-2">{d.rate}%{spike && <AlertTriangle size={11} className="ml-1 inline text-amber-500" aria-label="Expensive to borrow" />}</td><td className="py-1 pr-2">{d.fee.toFixed(2)}</td><td className="py-1">{d.monthToDate.toFixed(2)} {d.currency}</td></tr>; })}</tbody>
-      </table></div>
-    </details>}
+  return <div className={BOX}>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><p className={H}>History</p><p className="mt-0.5 text-xs text-secondary">Every statement you uploaded for this account. A trade or borrowing day in both a daily and a monthly statement counts once.</p></div>
+      <div className="flex gap-1 rounded-full border border-border bg-background p-0.5" role="group" aria-label="Group by">
+        {PERIODS.map(p => <button key={p.id} type="button" aria-pressed={period === p.id} onClick={() => setPeriod(p.id)} className={`rounded-full px-3 py-1 text-xs font-bold ${period === p.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{p.label}</button>)}
+      </div>
+    </div>
+    {years.length > 1 && <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Year">
+      <Pill active={year === 'all'} onClick={() => setYear('all')}>All years</Pill>
+      {years.map(y => <Pill key={y} active={year === y} onClick={() => setYear(y)}>{y}</Pill>)}
+    </div>}
+
+    <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {([['Total costs', totals.cost], ['Trading fees', totals.trading], ['Stock borrowing', totals.borrowing], ['Dividends & coupons', totals.income]] as Array<[string, number]>).map(([label, value]) =>
+        <div key={label} className="rounded-xl border border-border bg-background p-3"><dt className="text-[11px] font-semibold text-secondary">{label}</dt><dd className="mt-0.5 text-base font-extrabold tabular-nums text-textMain">{f.money(value)}</dd></div>)}
+    </dl>
+
+    <div className="mt-4 grid gap-5 lg:grid-cols-2">
+      <div className="min-w-0">
+        <p className="text-xs font-bold text-textMain">Costs by {period}</p>
+        {rows.length ? <>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">{parts.map(p => <span key={p.key} className="inline-flex items-center gap-1.5 text-textMain"><Swatch color={p.color} />{p.label}</span>)}</div>
+          <div className="mt-2 h-56"><ResponsiveContainer width="100%" height="100%">
+            <BarChart data={rows} margin={{ top: 8, right: 8, left: 4, bottom: 0 }}>
+              <CartesianGrid stroke={chrome.grid} strokeOpacity={0.6} vertical={false} />
+              <XAxis dataKey="month" tickFormatter={key => periodName(String(key), period)} minTickGap={24} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} />
+              <YAxis width={76} tickFormatter={f.axis} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} />
+              <Tooltip cursor={{ fill: chrome.grid, fillOpacity: 0.3 }} content={tooltip as never} />
+              {parts.map((p, i) => <Bar key={p.key} dataKey={p.key} name={p.label} stackId="cost" fill={p.color} stroke="var(--color-surface, #fff)" strokeWidth={1} radius={i === parts.length - 1 ? [4, 4, 0, 0] : 0} maxBarSize={56} isAnimationActive={false} />)}
+            </BarChart>
+          </ResponsiveContainer></div>
+        </> : <p className="mt-2 text-xs text-secondary">No dated trades, borrowing or cash entries{year === 'all' ? '' : ` in ${year}`}.</p>}
+      </div>
+      <div className="min-w-0">
+        <p className="text-xs font-bold text-textMain">Net asset value</p>
+        {nav.length > 1 ? <>
+          <div className="mt-2"><SeriesChips series={navSeries} latest={nav.at(-1) as unknown as Record<string, number>} hidden={hidden} onToggle={toggle} format={f.money} /></div>
+          <div className="mt-2 h-56"><SeriesChart id="nav" data={nav} xKey="date" series={navSeries} hidden={hidden} dark={dark} format={f.money} axisFormat={f.axis}
+            tickFormat={value => period === 'year' ? String(value).slice(0, 4) : period === 'month' ? monthName(String(value).slice(0, 7)) : shortDate(value)} labelFormat={longDate} zeroLine={nav.some(p => p.cash < 0 || p.portfolio < 0)} /></div>
+          <p className="mt-1 text-[11px] text-secondary">{period === 'day' ? 'One point per statement' : `The last statement in each ${period}`} · {nav.length} points</p>
+        </> : <p className="mt-2 text-xs text-secondary">Upload another statement{year === 'all' ? '' : ` from ${year}`} to see the trend.</p>}
+      </div>
+    </div>
+
+    {rows.length > 0 && <div className="mt-4 max-h-[26rem] overflow-auto rounded-xl border border-border">
+      <table className="w-full min-w-[560px] text-left text-xs">
+        <thead className="sticky top-0 bg-surface text-secondary"><tr>{[groupName, 'Trading fees', 'Orders', 'Borrowing', 'Other', 'Total cost', 'Income', 'Borrowing paid'].map((h, i) => <th key={h} className={`px-3 py-2 font-semibold ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
+        <tbody className="tabular-nums text-textMain">{[...rows].reverse().map(m => <tr key={m.month} className="border-t border-border">
+          <td className="whitespace-nowrap px-3 py-1.5">{periodName(m.month, period)}{!m.complete && <span className="ml-1.5 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300" title="Some of this period has only daily statements">partial</span>}</td>
+          <td className="px-3 py-1.5 text-right">{f.money(m.tradingFees)}</td>
+          <td className="px-3 py-1.5 text-right">{m.orders}</td>
+          <td className="px-3 py-1.5 text-right">{f.money(m.borrowFees)}</td>
+          <td className="px-3 py-1.5 text-right">{f.money(m.otherFees + m.marginInterest)}</td>
+          <td className="px-3 py-1.5 text-right font-bold">{f.money(m.total)}</td>
+          <td className="px-3 py-1.5 text-right">{m.dividends + m.coupons ? f.money(m.dividends + m.coupons) : '—'}</td>
+          <td className="px-3 py-1.5 text-right text-secondary">{m.borrowPaid ? f.money(m.borrowPaid) : '—'}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    <p className="mt-2 text-[11px] text-secondary">“Partial” means some of that period has only daily statements; upload the monthly statement for full figures. “Borrowing paid” is moomoo taking the previous month's borrowing interest from cash: a payment, not a new cost.</p>
   </div>;
 };

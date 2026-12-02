@@ -37,6 +37,9 @@ import PokerPanel, { type PokerPanelProps } from './PokerPanel';
 import CryptoPanel from './CryptoPanel';
 import PokemonHub from './PokemonHub';
 import BrokerStatementsPanel from './BrokerStatementsPanel';
+import { STATEMENTS_CHANGED, openBrokerStatementStore } from '../services/brokerStatementStore';
+import { dividendTransactions } from '../services/statementDividends';
+import type { BrokerStatement } from '../services/brokerStatementParser';
 import { SeriesChart, SeriesChips, foldParts, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartRow, type ChartSeries } from './SeriesChart';
 import CryptoSourceLogo from './CryptoSourceLogo';
 import { useCryptoPortfolio } from './useCryptoPortfolio';
@@ -228,6 +231,15 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [historyFailures, setHistoryFailures] = useState(0);
   const dark = useDarkMode();
   const [stocksView, setStocksView] = useState<'portfolio' | 'statements'>('portfolio');
+  // Uploaded brokerage statements, for the dividends they record.
+  const [brokerStatements, setBrokerStatements] = useState<BrokerStatement[]>([]);
+  React.useEffect(() => {
+    let active = true;
+    const load = () => { openBrokerStatementStore().then(store => { if (active) setBrokerStatements(store.statements); }).catch(() => { /* insights work without them */ }); };
+    load();
+    window.addEventListener(STATEMENTS_CHANGED, load);
+    return () => { active = false; window.removeEventListener(STATEMENTS_CHANGED, load); };
+  }, []);
   const [hiddenParts, toggleHiddenPart] = useHiddenSeries();
   const [valuationTarget, setValuationTarget] = useState<InvestmentHolding | null>(null);
   const [valuationDate, setValuationDate] = useState(new Date().toISOString().split('T')[0]);
@@ -393,6 +405,11 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
     }),
     [selectedInvestments, baseCurrency, valuationsByHolding],
   );
+
+  // Dividends from uploaded statements join the logged transactions (logged ones win on the same day).
+  const statementDividendResult = useMemo(() => dividendTransactions(brokerStatements, investments, transactions), [brokerStatements, investments, transactions]);
+  const insightTransactions = useMemo(() => statementDividendResult.transactions.length ? [...transactions, ...statementDividendResult.transactions] : transactions, [transactions, statementDividendResult]);
+  const statementDividendInfo = { count: statementDividendResult.transactions.length, unmatched: [...new Set(statementDividendResult.unmatched.map(d => d.symbol))] };
 
   const gainValue = portfolioValue - costBasis;
   const gainPct = costBasis > 0 ? (gainValue / costBasis) * 100 : 0;
@@ -1960,7 +1977,8 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
       <PortfolioInsights
         baseCurrency={baseCurrency}
         positions={insightPositions}
-        transactions={transactions}
+        transactions={insightTransactions}
+        statementDividends={statementDividendInfo}
         valuationsByHolding={valuationsByHolding}
         accounts={accounts}
       />
