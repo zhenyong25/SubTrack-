@@ -799,9 +799,9 @@ export function corporateActionGroups(statements: BrokerStatement[]): Map<string
 // Profit per stock: change in its position value + what selling brought in - what buying cost
 // - its trading fees - its borrowing fees + its dividends, per statement, then added up.
 // members: for a corporate-action family, the symbols it combines (e.g. TRCH, MMAT, MMTLP).
-export interface SymbolPnl { symbol: string; name: string; pnl: number; trading: number; fees: number; borrow: number; dividends: number; corporate: number; periods: number; wins: number; losses: number; trades: number; members?: string[] }
+export interface SymbolPnl { symbol: string; name: string; pnl: number; trading: number; fees: number; borrow: number; dividends: number; corporate: number; periods: number; wins: number; losses: number; trades: number; members?: string[]; byPeriod: Array<{ key: string; pnl: number }> }
 export function symbolPerformance(statements: BrokerStatement[], convert: Convert = same, period: Period = 'month'): SymbolPnl[] {
-  const bySymbol = new Map<string, SymbolPnl & { byPeriod: Map<string, number>; seen: Set<string> }>();
+  const bySymbol = new Map<string, Omit<SymbolPnl, 'byPeriod'> & { byPeriod: Map<string, number>; seen: Set<string> }>();
   const families = corporateActionGroups(statements);
   const actionSymbols = new Set(statements.flatMap(s => (s.corporateActions || []).map(a => a.symbol)));
   const get = (raw: string, name = raw) => {
@@ -841,7 +841,7 @@ export function symbolPerformance(statements: BrokerStatement[], convert: Conver
     // The original company first (it has the corporate actions), then what it became.
     const ordered = e.members ? [...e.members].sort((a, b) => Number(!actionSymbols.has(a)) - Number(!actionSymbols.has(b)) || a.localeCompare(b)) : [];
     const family = e.members ? { symbol: `${ordered[0]} → ${ordered.slice(1).join(', ')}`, name: `Corporate action: ${ordered[0]} became ${ordered.slice(1).join(' and ')}`, members: ordered } : {};
-    return { ...e, ...family, periods: values.length, wins: values.filter(v => v > 0).length, losses: values.filter(v => v < 0).length };
+    return { ...e, ...family, periods: values.length, wins: values.filter(v => v > 0).length, losses: values.filter(v => v < 0).length, byPeriod: [...byPeriod].filter(([, v]) => Math.abs(v) > 0.005).sort((a, b) => a[0].localeCompare(b[0])).map(([key, pnl]) => ({ key, pnl })) };
   }).filter(e => Math.abs(e.pnl) > 0.005 || e.trades).sort((a, b) => b.pnl - a.pnl);
 }
 
@@ -888,20 +888,108 @@ export function missingMonths(statements: BrokerStatement[]): string[] {
 // --- Closed trades (from the broker's realized P/L) -------------------------------------------
 // Tiger prints realized profit for every closing trade (FIFO, after fees). Each one counts once
 // even if it appears in overlapping statements.
-export interface ClosedTrade extends Trade { value: number; account: string }
-export interface ClosedTradeStats { count: number; wins: number; losses: number; flat: number; winRate: number; grossWin: number; grossLoss: number; avgWin: number; avgLoss: number; profitFactor: number | null; expectancy: number; total: number; best: ClosedTrade | null; worst: ClosedTrade | null }
-export function closedTrades(statements: BrokerStatement[], convert: Convert = same): ClosedTrade[] {
+// source: 'broker' when the statement prints the profit (Tiger); 'matched' when it is worked out
+// here by matching each closing trade to the earliest open shares (first in, first out).
+export interface ClosedTrade extends Trade { value: number; account: string; broker: Broker; source: 'broker' | 'matched' }
+
+const tradeKey = (s: BrokerStatement, t: Trade) => `${accountKey(s)}|${t.date}|${t.time}|${t.symbol}|${t.side}|${t.quantity}|${t.price}`;
+
+// Every trade once, oldest first, with the statement it came from (monthly statements win over
+// the daily statements they repeat).
+export function uniqueTrades(statements: BrokerStatement[]): Array<{ s: BrokerStatement; t: Trade }> {
   const seen = new Set<string>();
-  const out: ClosedTrade[] = [];
-  for (const s of statements) for (const t of s.trades) {
-    if (t.realizedPnl === undefined || t.effect !== 'Close') continue;
-    const key = `${accountKey(s)}|${t.date}|${t.time}|${t.symbol}|${t.side}|${t.quantity}|${t.price}`;
+  const out: Array<{ s: BrokerStatement; t: Trade }> = [];
+  for (const s of nonOverlapping(statements)) for (const t of s.trades) {
+    const key = tradeKey(s, t);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ ...t, value: convert(t.realizedPnl * (rateTo(s, t.currency) ?? 0), s.baseCurrency), account: accountKey(s) });
+    out.push({ s, t });
   }
-  return out.sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  return out.sort((a, b) => `${a.t.date} ${a.t.time}`.localeCompare(`${b.t.date} ${b.t.time}`));
 }
+
+// Profit of each closing trade for brokers that don't print it (moomoo), first in, first out,
+// with fees on both sides, as Tiger reports it. Shares already held when the first statement starts
+// are valued at that statement's starting price, since their purchase isn't in any statement.
+export function matchedRealized(statements: BrokerStatement[]): Map<string, number> {
+  const realized = new Map<string, number>();
+  const accounts = new Map<string, BrokerStatement[]>();
+  nonOverlapping(statements).forEach(s => { if (s.broker !== 'tiger') accounts.set(accountKey(s), [...(accounts.get(accountKey(s)) || []), s]); });
+  for (const list of accounts.values()) {
+    list.sort((a, b) => a.endDate.localeCompare(b.endDate));
+    // Open lots per symbol: positive quantity long, negative short; cost per share includes the opening fee.
+    const lots = new Map<string, Array<{ qty: number; cost: number }>>();
+    for (const s of list) {
+      // Starting holdings, from this statement: end quantity minus its trades, valued at its
+      // starting price. Tracked shares that disagree (a missing statement in between, a corporate
+      // action) are replaced by what the statement says was held.
+      const symbols = new Set([...lots.keys(), ...s.trades.map(t => t.symbol), ...s.positions.map(p => p.symbol)]);
+      for (const symbol of symbols) {
+        const end = s.positions.find(p => p.symbol === symbol);
+        const traded = s.trades.filter(t => t.symbol === symbol).reduce((q, t) => q + (t.side === 'Buy' ? t.quantity : -t.quantity), 0);
+        const startQty = (end?.quantity ?? 0) - traded;
+        const held = (lots.get(symbol) || []).reduce((q, l) => q + l.qty, 0);
+        if (Math.abs(held - startQty) < 1e-6) continue;
+        if (Math.abs(startQty) < 1e-9) { lots.delete(symbol); continue; }
+        const change = s.positionChanges.find(l => l.symbol === symbol);
+        const startValue = (end?.marketValue ?? 0) - (change ? Object.values(change.byCurrency).reduce((a, b) => a + b, 0) : 0);
+        lots.set(symbol, [{ qty: startQty, cost: startValue / startQty }]);
+      }
+      const trades = uniqueTrades([s]).map(x => x.t);
+      for (const t of trades) {
+        const open = lots.get(t.symbol) || [];
+        const sign = t.side === 'Buy' ? 1 : -1;
+        const feePerShare = (t.fee ?? 0) / (t.quantity || 1);
+        let remaining = t.quantity, pnl = 0, closedQty = 0;
+        // Close lots on the other side first.
+        while (remaining > 1e-9 && open.length && Math.sign(open[0].qty) === -sign) {
+          const lot = open[0];
+          const take = Math.min(remaining, Math.abs(lot.qty));
+          // Long lot closed by a sale: (price - cost); short lot closed by a buy: (cost - price).
+          pnl += lot.qty > 0 ? (t.price - lot.cost) * take : (lot.cost - t.price) * take;
+          pnl -= feePerShare * take;
+          closedQty += take;
+          lot.qty += sign * take;
+          remaining -= take;
+          if (Math.abs(lot.qty) < 1e-9) open.shift();
+        }
+        // Whatever is left opens (or adds to) a position; the fee is part of its cost.
+        if (remaining > 1e-9) open.push({ qty: sign * remaining, cost: t.price + (sign > 0 ? feePerShare : -feePerShare) });
+        lots.set(t.symbol, open);
+        if (closedQty > 0) realized.set(tradeKey(s, t), Math.round(pnl * 100) / 100);
+      }
+    }
+  }
+  return realized;
+}
+
+export function closedTrades(statements: BrokerStatement[], convert: Convert = same): ClosedTrade[] {
+  const matched = matchedRealized(statements);
+  const out: ClosedTrade[] = [];
+  for (const { s, t } of uniqueTrades(statements)) {
+    const fromBroker = t.realizedPnl !== undefined && s.broker === 'tiger';
+    const pnl = fromBroker ? (t.effect === 'Close' ? t.realizedPnl! : undefined) : matched.get(tradeKey(s, t));
+    if (pnl === undefined) continue;
+    out.push({ ...t, realizedPnl: pnl, value: convert(pnl * (rateTo(s, t.currency) ?? 0), s.baseCurrency), account: accountKey(s), broker: s.broker, source: fromBroker ? 'broker' : 'matched' });
+  }
+  return out;
+}
+
+// Everything that happened to one stock (or corporate-action family), for the detail view.
+export interface SymbolActivity { trades: Array<Trade & { value: number; feeValue: number; realized: number | null; source: 'broker' | 'matched' | null; account: string; broker: Broker }>; periods: Array<{ key: string; pnl: number }> }
+export function symbolActivity(statements: BrokerStatement[], symbols: string[], convert: Convert = same, period: Period = 'month'): SymbolActivity {
+  const wanted = new Set(symbols);
+  const closed = new Map(closedTrades(statements, convert).map(c => [`${c.account}|${c.date}|${c.time}|${c.symbol}|${c.side}|${c.quantity}|${c.price}`, c]));
+  const trades = uniqueTrades(statements).filter(({ t }) => wanted.has(t.symbol)).map(({ s, t }) => {
+    const c = closed.get(tradeKey(s, t));
+    const rate = rateTo(s, t.currency) ?? 0;
+    return { ...t, value: convert(t.amount * rate, s.baseCurrency), feeValue: convert((t.fee ?? 0) * rate, s.baseCurrency), realized: c ? c.value : null, source: c ? c.source : null, account: accountKey(s), broker: s.broker };
+  });
+  const perf = symbolPerformance(statements, convert, period).find(x => (x.members ?? [x.symbol]).some(m => wanted.has(m)));
+  return { trades, periods: perf?.byPeriod ?? [] };
+}
+
+export interface ClosedTradeStats { count: number; wins: number; losses: number; flat: number; winRate: number; grossWin: number; grossLoss: number; avgWin: number; avgLoss: number; profitFactor: number | null; expectancy: number; total: number; best: ClosedTrade | null; worst: ClosedTrade | null }
 export function closedTradeStats(trades: ClosedTrade[]): ClosedTradeStats {
   const wins = trades.filter(t => t.value > 0.005), losses = trades.filter(t => t.value < -0.005);
   const grossWin = wins.reduce((a, t) => a + t.value, 0), grossLoss = -losses.reduce((a, t) => a + t.value, 0);

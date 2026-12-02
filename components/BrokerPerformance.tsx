@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Bar, CartesianGrid, Cell, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, TrendingDown, TrendingUp } from 'lucide-react';
-import { closedTradeStats, closedTrades, missingMonths, performance, profitBridge, symbolPerformance, type BrokerStatement, type ClosedTrade, type Convert, type Period } from '../services/brokerStatementParser';
+import { AlertTriangle, ChevronDown, Search, TrendingDown, TrendingUp } from 'lucide-react';
+import { BROKER_NAMES, closedTradeStats, closedTrades, missingMonths, performance, profitBridge, symbolActivity, symbolPerformance, type BrokerStatement, type ClosedTrade, type Convert, type Period, type SymbolPnl } from '../services/brokerStatementParser';
 import InvestmentLogo from './InvestmentLogo';
 import { Swatch, chartChrome, moneyFormatters, slotColor } from './SeriesChart';
 
@@ -123,22 +123,10 @@ export const BrokerPerformance: React.FC<{ statements: BrokerStatement[]; curren
       <div className="mt-4 grid gap-5 lg:grid-cols-2">
         {([['Biggest winners', winners.slice(0, 6), TrendingUp], ['Biggest losers', [...losers].reverse().slice(0, 6), TrendingDown]] as const).map(([label, list, Icon]) => <div key={label} className="min-w-0">
           <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-textMain"><Icon size={14} style={{ color: slotColor(label === 'Biggest winners' ? 0 : 1, dark) }} />{label}</p>
-          {list.length ? <ul className="space-y-2.5">{list.map(s => <li key={s.symbol} className="flex items-center gap-2.5">
-            <InvestmentLogo investment={{ kind: 'Stocks', symbol: logoSymbol(s.members?.[0] ?? s.symbol), name: s.name || s.symbol, color: '#64748b' }} className="h-7 w-7 shrink-0 rounded-lg !p-0.5 text-[10px]" />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline justify-between gap-2 text-xs"><span className="min-w-0 truncate" title={s.name}><b className="text-textMain">{s.symbol}</b> <span className="text-secondary">{s.members ? 'corporate action · ' : ''}{s.wins}W · {s.losses}L · {s.trades} trade{s.trades === 1 ? '' : 's'}</span></span><span className={`shrink-0 font-bold tabular-nums ${tone(s.pnl)}`}>{f.signed(s.pnl)}</span></div>
-              <div className="mt-1 h-1.5 rounded-full bg-border/50"><div className="h-1.5 rounded-full" style={{ width: `${Math.abs(s.pnl) / stockMax * 100}%`, background: slotColor(s.pnl >= 0 ? 0 : 1, dark) }} /></div>
-            </div>
-          </li>)}</ul> : <p className="text-xs text-secondary">None.</p>}
+          {list.length ? <ul className="space-y-1">{list.map(s => <StockRow key={s.symbol} stock={s} max={stockMax} statements={inScope} convert={convert} currency={currency} period={period} dark={dark} />)}</ul> : <p className="text-xs text-secondary">None.</p>}
         </div>)}
       </div>
-      {stocks.length > shown.length && <details className="mt-4">
-        <summary className="cursor-pointer select-none text-xs font-bold text-primary">All {stocks.length} stocks</summary>
-        <div className="mt-2 max-h-80 overflow-auto rounded-xl border border-border"><table className="w-full min-w-[520px] text-left text-xs">
-          <thead className="sticky top-0 bg-surface text-secondary"><tr>{['Stock', 'Profit / loss', 'Trading', 'Fees', 'Borrowing', 'Dividends', 'W / L'].map((h, i) => <th key={h} className={`px-3 py-2 font-semibold ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
-          <tbody className="tabular-nums text-textMain">{stocks.map(s => <tr key={s.symbol} className="border-t border-border"><td className="px-3 py-1.5 font-semibold" title={s.name}>{s.symbol}</td><td className={`px-3 py-1.5 text-right font-bold ${tone(s.pnl)}`}>{f.signed(s.pnl)}</td><td className="px-3 py-1.5 text-right">{f.signed(s.trading)}</td><td className="px-3 py-1.5 text-right">{f.money(s.fees)}</td><td className="px-3 py-1.5 text-right">{f.money(s.borrow)}</td><td className="px-3 py-1.5 text-right">{s.dividends ? f.money(s.dividends) : '—'}</td><td className="px-3 py-1.5 text-right">{s.wins} / {s.losses}</td></tr>)}</tbody>
-        </table></div>
-      </details>}
+      {stocks.length > shown.length && <AllStocks stocks={stocks} statements={inScope} convert={convert} currency={currency} period={period} dark={dark} />}
       <p className="mt-3 text-[11px] text-secondary">Shares you held before your first uploaded statement count from their value at that statement's start, not what you paid.{stocks.some(s => s.members) ? ' Stocks joined by an arrow were one company that changed through a corporate action (merger, spin-off or split), so they are counted together, with any cash it paid.' : ''}</p>
     </div>}
 
@@ -168,7 +156,7 @@ const ClosedTrades: React.FC<{ stats: ReturnType<typeof closedTradeStats>; trade
   const max = Math.max(1, ...trades.map(t => Math.abs(t.value)));
   return <div className={BOX}>
     <p className={H}>Closed trades</p>
-    <p className="mt-0.5 text-xs text-secondary">Each sale that closed a position, with the profit the broker reports for it (first-in first-out, after fees). Only Tiger statements include this.</p>
+    <p className="mt-0.5 text-xs text-secondary">Each trade that closed a position and its profit after fees, matched first-in first-out. Tiger prints this figure; for moomoo it is worked out from the trades{trades.some(t => t.source === 'matched') ? ', with shares held before your first statement valued at its starting price' : ''}.</p>
     <dl className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
       {tile('Win rate', `${Math.round(c.winRate * 100)}%`, `${c.wins} won · ${c.losses} lost${c.flat ? ` · ${c.flat} even` : ''} of ${c.count}`)}
       {tile('Profit factor', c.profitFactor === null ? '—' : c.profitFactor.toFixed(2), `Won ${f.money(c.grossWin)} ÷ lost ${f.money(c.grossLoss)}`)}
@@ -183,11 +171,66 @@ const ClosedTrades: React.FC<{ stats: ReturnType<typeof closedTradeStats>; trade
     {open && <div className="mt-2 max-h-96 overflow-auto rounded-xl border border-border"><table className="w-full min-w-[480px] text-left text-xs">
       <thead className="sticky top-0 bg-surface text-secondary"><tr>{['Date', 'Stock', 'Shares', 'Price', 'Profit / loss', ''].map((h, i) => <th key={i} className={`px-3 py-2 font-semibold ${i >= 2 && i <= 4 ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
       <tbody className="tabular-nums text-textMain">{sorted.map((t, i) => <tr key={i} className="border-t border-border">
-        <td className="whitespace-nowrap px-3 py-1.5">{t.date}</td><td className="px-3 py-1.5 font-semibold" title={t.name}>{t.symbol}</td>
+        <td className="whitespace-nowrap px-3 py-1.5">{t.date}</td><td className="px-3 py-1.5 font-semibold" title={t.name}>{t.symbol} <span className="font-normal text-secondary">· {BROKER_NAMES[t.broker]}</span></td>
         <td className="px-3 py-1.5 text-right">{t.quantity}</td><td className="px-3 py-1.5 text-right">{t.price}</td>
         <td className={`px-3 py-1.5 text-right font-bold ${tone(t.value)}`}>{f.signed(t.value)}</td>
         <td className="w-28 px-3 py-1.5"><div className="h-1.5 rounded-full bg-border/50"><div className="h-1.5 rounded-full" style={{ width: `${Math.abs(t.value) / max * 100}%`, background: slotColor(t.value >= 0 ? 0 : 1, dark) }} /></div></td>
       </tr>)}</tbody>
     </table></div>}
+  </div>;
+};
+
+// One stock in the winners-and-losers style; tap it to see the months and trades behind its W/L.
+const StockRow: React.FC<{ stock: SymbolPnl; max: number; statements: BrokerStatement[]; convert?: Convert; currency: string; period: Period; dark: boolean }> = ({ stock: s, max, statements, convert, currency, period, dark }) => {
+  const f = moneyFormatters(currency);
+  const [open, setOpen] = useState(false);
+  const activity = useMemo(() => open ? symbolActivity(statements, s.members ?? [s.symbol], convert, period) : null, [open, statements, s, convert, period]);
+  return <li className="rounded-xl">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)} className="flex w-full items-center gap-2.5 rounded-xl px-1.5 py-1.5 text-left hover:bg-background">
+      <InvestmentLogo investment={{ kind: 'Stocks', symbol: logoSymbol(s.members?.[0] ?? s.symbol), name: s.name || s.symbol, color: '#64748b' }} className="h-8 w-8 shrink-0 rounded-lg !p-0.5 text-[10px]" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2 text-xs"><span className="min-w-0 truncate" title={s.name}><b className="text-textMain">{s.symbol}</b> <span className="text-secondary">{s.members ? 'corporate action · ' : `${s.name !== s.symbol ? `${s.name} · ` : ''}`}{s.wins}W · {s.losses}L · {s.trades} trade{s.trades === 1 ? '' : 's'}</span></span><span className={`shrink-0 font-bold tabular-nums ${tone(s.pnl)}`}>{f.signed(s.pnl)}</span></div>
+        <div className="mt-1 h-1.5 rounded-full bg-border/50"><div className="h-1.5 rounded-full" style={{ width: `${Math.abs(s.pnl) / max * 100}%`, background: slotColor(s.pnl >= 0 ? 0 : 1, dark) }} /></div>
+      </div>
+      <ChevronDown size={14} className={`shrink-0 text-secondary transition-transform ${open ? 'rotate-180' : ''}`} />
+    </button>
+    {open && activity && <div className="mb-2 ml-11 mr-1 mt-1 space-y-3 rounded-xl border border-border bg-background p-3 text-xs">
+      <div>
+        <p className="mb-1.5 font-semibold text-secondary">By {period}: {s.wins} winning, {s.losses} losing</p>
+        <div className="flex flex-wrap gap-1.5">{activity.periods.map(p => <span key={p.key} className={`rounded-full border px-2 py-0.5 tabular-nums ${p.pnl >= 0 ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : 'border-red-500/40 text-red-700 dark:text-red-300'}`}>{period === 'year' ? p.key : monthName(p.key)} {f.signed(p.pnl)}</span>)}</div>
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-5">
+        {([['Bought & sold', s.trading], ['Fees', -s.fees], ['Borrowing', -s.borrow], ['Dividends', s.dividends], ['Corporate cash', s.corporate]] as Array<[string, number]>).filter(([, v]) => Math.abs(v) > 0.005).map(([k, v]) => <div key={k}><dt className="text-secondary">{k}</dt><dd className={`font-semibold tabular-nums ${tone(k === 'Fees' || k === 'Borrowing' ? -v : v)}`}>{k === 'Fees' || k === 'Borrowing' ? f.money(v) : f.signed(v)}</dd></div>)}
+      </dl>
+      {activity.trades.length ? <div className="max-h-72 overflow-auto rounded-lg border border-border"><table className="w-full min-w-[520px] text-left">
+        <thead className="sticky top-0 bg-surface text-secondary"><tr>{['Date', 'Trade', 'Shares', 'Price', 'Amount', 'Fee', 'Profit / loss'].map((h, i) => <th key={h} className={`px-2 py-1.5 font-semibold ${i >= 2 ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
+        <tbody className="tabular-nums text-textMain">{activity.trades.map((t, i) => <tr key={i} className="border-t border-border">
+          <td className="whitespace-nowrap px-2 py-1">{t.date}</td>
+          <td className="whitespace-nowrap px-2 py-1"><span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full" style={{ background: slotColor(t.side === 'Buy' ? 0 : 1, dark) }} />{t.side}{t.effect ? ` to ${t.effect.toLowerCase()}` : ''}{s.members ? ` · ${t.symbol}` : ''}</span> <span className="text-secondary">· {BROKER_NAMES[t.broker]}</span></td>
+          <td className="px-2 py-1 text-right">{t.quantity}</td><td className="px-2 py-1 text-right">{t.price}</td>
+          <td className="px-2 py-1 text-right">{f.money(t.value)}</td><td className="px-2 py-1 text-right text-secondary">{f.money(t.feeValue)}</td>
+          <td className={`px-2 py-1 text-right font-semibold ${t.realized === null ? 'text-secondary' : tone(t.realized)}`} title={t.source === 'matched' ? 'Worked out first-in first-out' : t.source === 'broker' ? 'As the broker reports it' : 'Opening trade'}>{t.realized === null ? '—' : f.signed(t.realized)}</td>
+        </tr>)}</tbody>
+      </table></div> : <p className="text-secondary">No trades in these statements; the result is the change in the value of shares held.</p>}
+    </div>}
+  </li>;
+};
+
+// Every stock, searchable, in the same style as the winners and losers.
+const AllStocks: React.FC<{ stocks: SymbolPnl[]; statements: BrokerStatement[]; convert?: Convert; currency: string; period: Period; dark: boolean }> = ({ stocks, statements, convert, currency, period, dark }) => {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const list = stocks.filter(s => !q || `${s.symbol} ${s.name} ${(s.members || []).join(' ')}`.toLowerCase().includes(q));
+  const max = Math.max(1, ...stocks.map(s => Math.abs(s.pnl)));
+  return <div className="mt-4 rounded-xl border border-border">
+    <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} className="inline-flex items-center gap-1.5 text-xs font-bold text-primary"><ChevronDown size={14} className={`transition-transform ${open ? 'rotate-180' : ''}`} />All {stocks.length} stocks</button>
+      {open && <label className="relative w-full sm:w-64"><Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary" /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search symbol or company" aria-label="Search stocks" className="w-full rounded-lg border border-border bg-background py-1.5 pl-8 pr-2 text-xs text-textMain" /></label>}
+    </div>
+    {open && <ul className="max-h-[32rem] space-y-1 overflow-auto px-2 pb-2">
+      {list.map(s => <StockRow key={s.symbol} stock={s} max={max} statements={statements} convert={convert} currency={currency} period={period} dark={dark} />)}
+      {!list.length && <li className="p-3 text-xs text-secondary">No stock matches “{query}”.</li>}
+    </ul>}
   </div>;
 };
