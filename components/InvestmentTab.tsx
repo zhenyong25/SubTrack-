@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Coins,
   Eye,
+  FileText,
   EyeOff,
   LineChart as LineChartIcon,
   Loader2,
@@ -35,6 +36,7 @@ import PortfolioInsights, { type InsightPosition } from './PortfolioInsights';
 import PokerPanel, { type PokerPanelProps } from './PokerPanel';
 import CryptoPanel from './CryptoPanel';
 import PokemonHub from './PokemonHub';
+import BrokerStatementsPanel from './BrokerStatementsPanel';
 import { SeriesChart, SeriesChips, foldParts, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartRow, type ChartSeries } from './SeriesChart';
 import CryptoSourceLogo from './CryptoSourceLogo';
 import { useCryptoPortfolio } from './useCryptoPortfolio';
@@ -225,6 +227,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyFailures, setHistoryFailures] = useState(0);
   const dark = useDarkMode();
+  const [stocksView, setStocksView] = useState<'portfolio' | 'statements'>('portfolio');
   const [hiddenParts, toggleHiddenPart] = useHiddenSeries();
   const [valuationTarget, setValuationTarget] = useState<InvestmentHolding | null>(null);
   const [valuationDate, setValuationDate] = useState(new Date().toISOString().split('T')[0]);
@@ -729,6 +732,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   };
 
   const isPoker = selectedCategory === 'Poker';
+  const showStatements = selectedCategory === 'Stocks' && stocksView === 'statements';
   const isCrypto = selectedCategory === 'Crypto';
   React.useEffect(() => { if (!isCrypto) setCryptoAddRequest(0); }, [isCrypto]);
   // Manually added crypto holdings join the wallets in the live crypto view (valued in USD).
@@ -1128,6 +1132,18 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
       </div>
 
 
+      {selectedCategory === 'Stocks' && (
+        <div role="tablist" aria-label="Stocks" className="flex gap-1 rounded-2xl border border-border bg-surface p-1">
+          {([['portfolio', 'Portfolio', LineChartIcon], ['statements', 'Statements', FileText]] as const).map(([id, label, Icon]) => (
+            <button key={id} type="button" role="tab" aria-selected={stocksView === id} onClick={() => setStocksView(id)}
+              className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold transition-colors ${stocksView === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>
+              <Icon size={15} /> {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {showStatements && <BrokerStatementsPanel />}
+
       {isPoker && <PokerPanel {...poker} baseCurrency={baseCurrency} />}
       {isCrypto && (
         <CryptoPanel
@@ -1143,7 +1159,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
         />
       )}
 
-      {!isPoker && !isCrypto && (<>
+      {!isPoker && !isCrypto && !showStatements && (<>
       <div className="investment-chart rounded-[1.5rem] p-5 shadow-2xl border overflow-hidden relative bg-slate-50 text-slate-950 border-slate-200 dark:bg-[#111111] dark:text-white dark:border-white/10">
         <div className="absolute inset-0 opacity-60 pointer-events-none bg-[radial-gradient(circle_at_top_right,_rgba(6,182,212,0.08),_transparent_30%),radial-gradient(circle_at_bottom_left,_rgba(34,211,238,0.06),_transparent_30%)] dark:bg-[radial-gradient(circle_at_top_right,_rgba(6,182,212,0.12),_transparent_30%),radial-gradient(circle_at_bottom_left,_rgba(34,211,238,0.08),_transparent_30%)]" />
         <div className="absolute -right-6 -top-8 w-32 h-32 rounded-full bg-cyan-400/10 blur-2xl" />
@@ -1813,7 +1829,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
         </div>
       )}
 
-      <section className="investment-categories bg-surface rounded-2xl border border-border p-4 shadow-sm" aria-labelledby="portfolio-categories-heading">
+      {!showStatements && <section className="investment-categories bg-surface rounded-2xl border border-border p-4 shadow-sm" aria-labelledby="portfolio-categories-heading">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">Browse portfolios</p>
@@ -1892,9 +1908,9 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
             </p>
           </button>
         </div>
-      </section>
+      </section>}
 
-      {!isPoker && !isCrypto && (<>
+      {!isPoker && !isCrypto && !showStatements && (<>
       <section className="investment-summary bg-surface rounded-2xl border border-border p-4 shadow-sm" aria-labelledby="selected-portfolio-heading">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">Performance snapshot</p>
@@ -1950,7 +1966,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
       />
       </>)}
 
-      {!isPoker && (<>
+      {!isPoker && !showStatements && (<>
       <div className="investment-holdings bg-surface rounded-2xl border border-border p-4 shadow-sm">
         <div className="flex items-center justify-between gap-3 mb-4">
           <div>

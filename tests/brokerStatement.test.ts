@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { analyseStatement, itemsToCells, monthlyCosts, navHistory, num, parseBrokerStatement, rateSpikes, type Cell } from '../services/brokerStatementParser';
+
+// A made-up statement laid out the way moomoo's PDFs are (positions in PDF points, y grows upward).
+// Names, addresses and account numbers are fictional.
+const cells: Cell[] = [];
+const row = (page: number, y: number, ...items: Array<[number, string]>) => items.forEach(([x, s]) => cells.push({ page, x, y, s }));
+
+// Page 1: header, net asset value, summary tables.
+row(1, 576, [669, 'Monthly Statement of Margin Account (1234) - Securities']);
+row(1, 569, [776, 'Nov 2026']);
+row(1, 554, [44, 'Account Information']);
+row(1, 533, [50, 'Name'], [163, 'TEST PERSON'], [427, 'Account Name'], [540, 'Margin Account (1234) - Securities']);
+row(1, 514, [50, 'Account Number'], [163, '9999000011111234'], [427, 'Account Type'], [540, 'Margin']);
+row(1, 495, [50, 'Address'], [163, '1 Example Street']);
+row(1, 474, [50, 'Net Asset Value:10,000.00'], [301, 'Assets in Transit'], [493, 'Portfolio Value'], [683, 'Cash Balance']);
+row(1, 466, [50, 'Base Currency: SGD'], [318, '0.00'], [498, '6,000.00'], [686, '4,000.00']);
+row(1, 441, [44, 'Changes in Net Asset Value']);
+row(1, 421, [54, 'Starting Net Asset Value 20261030']);
+row(1, 409, [201, 'SGD'], [306, 'USD']);
+row(1, 403, [80, 'Equal to(SGD)']);
+row(1, 395, [190, '1,000.00'], [294, '7,000.00']);
+row(1, 390, [82, '9,960.00']);
+row(1, 383, [168, 'exchange rate :1.000000'], [274, 'exchange rate :1.280000']);
+row(1, 364, [54, 'Ending Net Asset Value 20261130']);
+row(1, 352, [201, 'SGD'], [306, 'USD']);
+row(1, 347, [80, 'Equal to(SGD)']);
+row(1, 339, [190, '0.00'], [295, '7,692.31']);
+row(1, 334, [82, '10,000.00']);
+row(1, 326, [168, 'exchange rate :-'], [275, 'exchange rate :1.300000']);
+row(1, 305, [48, '+ Changes in Cash'], [289, 'SGD'], [387, 'USD']);
+row(1, 289, [48, 'Buy Amount'], [292, '0.00'], [382, '-1,000.00']);
+row(1, 274, [48, 'Buy Fee'], [292, '0.00'], [385, '-2.00']);
+row(1, 259, [48, 'Securities Borrowing Interest'], [292, '0.00'], [383, '-50.00']);
+row(1, 244, [48, 'Total'], [289, '0.00'], [380, '-1,052.00']);
+row(1, 230, [48, '+ Changes in Position Value'], [289, 'SGD'], [387, 'USD']);
+row(1, 215, [48, 'TSLA Tesla'], [292, '0.00'], [383, '-30.00']);
+row(1, 204, [48, 'SOXL Direxion Daily Semiconductor Bull 3x Shares']);
+row(1, 200, [292, '0.00'], [383, '+80.00']);
+row(1, 196, [48, 'ETF']);
+row(1, 185, [48, 'Total'], [289, '0.00'], [380, '+50.00']);
+row(1, 22, [44, 'Preparation Date: 2026/12/01'], [762, 'Page1of3']);
+row(1, 10, [44, 'Client Name: TEST PERSON'], [159, 'Account Number: 9999000011111234']);
+
+// Page 2: two trades (one order of two fills), the fee totals, and cash.
+row(2, 576, [669, 'Monthly Statement of Margin Account (1234) - Securities']);
+row(2, 569, [776, 'Nov 2026']);
+row(2, 554, [44, 'Trades - Securities']);
+row(2, 535, [50, 'Direction'], [127, 'Symbol'], [211, 'Exchange'], [294, 'Order Capacity'], [378, 'Currency'], [462, 'Date/Time'], [614, 'Price'], [687, 'Quantity'], [768, 'Amount']);
+row(2, 514, [127, 'Direxion Daily Semiconductor'], [462, '2026/11/06']);
+row(2, 511, [50, 'Buy to Open'], [127, 'Bull 3x Shares ETF'], [211, 'EDGX'], [294, 'Agency'], [378, 'USD'], [607, '50.0000'], [710, '10'], [773, '500.00']);
+row(2, 507, [127, 'SOXL'], [462, '17:42:28']);
+// This one prints its direction 3 points above its numbers, as some real rows do.
+row(2, 485, [50, 'Buy to Open'], [127, 'Direxion Daily Semiconductor'], [462, '2026/11/06']);
+row(2, 482, [127, 'Bull 3x Shares ETF'], [211, 'EDGX'], [294, 'Agency'], [378, 'USD'], [607, '50.0000'], [710, '10'], [773, '500.00']);
+row(2, 478, [127, 'SOXL'], [462, '17:42:29']);
+row(2, 456, [50, 'Subtotal:2.00'], [132, 'Number of Transactions:2'], [214, 'Transaction Amount:1,000.00'], [297, 'Net Transaction Amount:-'], [379, 'Platform Fees:1.80'], [461, 'Settlement Fees:0.04'], [543, 'Consolidated Audit Trail Fees:'], [626, 'Consumption Tax:0.16']);
+row(2, 451, [297, '1,002.00'], [543, '0.00']);
+row(2, 420, [48, 'USD Total']);
+row(2, 405, [79, 'Total of Transaction Fee:2.00'], [169, 'Number of Transactions:2'], [259, 'Number of Orders:1'], [349, 'Transactions Amount:1,000.00'], [439, 'Net Transactions Amount:-'], [529, 'Platform Fees:1.80'], [619, 'Settlement Fees:0.04'], [709, 'Consolidated Audit Trail Fees:0.00']);
+row(2, 400, [54, 'Buy'], [439, '1,002.00']);
+row(2, 392, [50, 'Consumption Tax:0.16']);
+row(2, 360, [44, 'Changes in Cash']);
+row(2, 340, [53, 'USD'], [287, 'Date/Time'], [418, 'Type'], [549, 'Amount'], [680, 'Comment']);
+row(2, 323, [287, '-'], [418, 'Buy Amount'], [549, '-1,000.00']);
+row(2, 316, [53, 'Starting Cash'], [230, '2,000.00']);
+row(2, 306, [287, '-'], [418, 'Buy Fee'], [549, '-2.00']);
+row(2, 292, [53, 'Ending Cash'], [229, '948.00']);
+row(2, 280, [680, 'LOAN FEES']);
+row(2, 272, [287, '2026/11/02 20:50:19'], [418, 'Securities Borrowing Interest'], [549, '-50.00'], [680, 'FOR OCT.']);
+row(2, 250, [418, 'USD Total'], [549, '-1,052.00']);
+
+// Page 3: borrowing (one wrapped symbol) and ending positions.
+row(3, 576, [669, 'Monthly Statement of Margin Account (1234) - Securities']);
+row(3, 569, [776, 'Nov 2026']);
+row(3, 554, [44, 'Securities Borrowing Overview']);
+row(3, 534, [50, 'Date'], [125, 'Symbol'], [200, 'Exchange'], [275, 'Currency'], [391, 'Quantity'], [438, 'Settlement Price'], [505, 'Settlement Amount'], [603, 'Interest Rate'], [707, 'Fees'], [743, 'Month to Date']);
+row(3, 514, [50, '2026/11/01'], [125, 'TSLA(Tesla)'], [200, 'US'], [275, 'USD'], [414, '-10'], [474, '400.00'], [543, '4,000.00'], [627, '3.80%'], [710, '0.42'], [778, '0.42']);
+row(3, 492, [125, 'TSLA(Tesla)']);
+row(3, 488, [50, '2026/11/02'], [200, 'US'], [275, 'USD'], [414, '-10'], [474, '400.00'], [543, '4,000.00'], [627, '3.80%'], [710, '0.42'], [778, '0.84']);
+row(3, 466, [125, 'RIOT(Riot']);
+row(3, 462, [50, '2026/11/02'], [200, 'US'], [275, 'USD'], [406, '-190'], [479, '21.00'], [543, '3,990.00'], [619, '1174.50%'], [704, '130.17'], [772, '130.17']);
+row(3, 458, [125, 'Platforms)']);
+row(3, 420, [44, 'Ending Positions']);
+row(3, 405, [50, 'Securities']);
+row(3, 391, [752, 'Convert to Base']);
+row(3, 388, [50, 'Symbol'], [112, 'Exchange'], [175, 'Currency'], [253, 'Settled Quantity'], [310, 'Unsettled Quantity'], [399, 'Quantity'], [459, 'Multiplier'], [513, 'Closing Price'], [639, 'Market Value'], [699, 'Exchange Rate'], [755, 'Currency(SGD)']);
+row(3, 370, [50, 'POP MART']);
+row(3, 365, [112, 'SEHK'], [175, 'HKD'], [289, '9'], [352, '0'], [415, '9'], [480, '1'], [517, '139.9000'], [647, '1,259.10'], [706, '0.170000'], [773, '214.05']);
+row(3, 360, [50, '09992']);
+row(3, 340, [50, 'Tesla']);
+row(3, 335, [112, 'US'], [175, 'USD'], [285, '-10'], [352, '0'], [411, '-10'], [480, '1'], [518, '413.7300'], [644, '-4,137.30'], [707, '1.300000'], [762, '-5,378.49']);
+row(3, 330, [50, 'TSLA']);
+row(3, 310, [50, 'Total'], [677, 'Number: 2'], [766, '-5,164.44']);
+
+const statement = parseBrokerStatement(cells, '9999000011111234-6-20261130-1796178820032.pdf');
+
+test('numbers: thousands, signs and percentages; dashes are not numbers', () => {
+  assert.equal(num('1,174.50%'), 1174.5);
+  assert.equal(num('+9,185.52'), 9185.52);
+  assert.equal(num('-'), null);
+  assert.equal(num('3x'), null);
+});
+
+test('pdf items that touch become one cell', () => {
+  const merged = itemsToCells(1, [{ str: 'Platform ', x: 10, y: 100, width: 30 }, { str: 'Fees:0.99', x: 41, y: 100.5, width: 30 }, { str: 'USD', x: 120, y: 100, width: 15 }]);
+  assert.deepEqual(merged.map(c => c.s), ['Platform Fees:0.99', 'USD']);
+});
+
+test('header: kind, period, base currency, balances; only the last 4 account digits are kept', () => {
+  assert.equal(statement.kind, 'monthly');
+  assert.equal(statement.accountName, 'Margin Account (1234)');
+  assert.equal(statement.accountLast4, '1234');
+  assert.ok(!JSON.stringify(statement).includes('9999000011111234'), 'full account number is not stored');
+  assert.ok(!JSON.stringify(statement).includes('TEST PERSON'), 'name is not stored');
+  assert.equal(statement.fileName, '…1234-6-20261130-…0032.pdf');
+  assert.equal(statement.baseCurrency, 'SGD');
+  assert.equal(statement.periodLabel, 'Nov 2026');
+  assert.deepEqual([statement.startDate, statement.endDate], ['2026-10-30', '2026-11-30']);
+  assert.deepEqual([statement.nav, statement.portfolioValue, statement.cashBalance, statement.assetsInTransit], [10000, 6000, 4000, 0]);
+  assert.equal(statement.navStart?.total, 9960);
+  assert.deepEqual(statement.navEnd?.byCurrency.USD, { amount: 7692.31, rate: 1.3 });
+  assert.equal(statement.navEnd?.byCurrency.SGD.rate, null);
+});
+
+test('summary tables, including a name that wraps around its numbers', () => {
+  assert.deepEqual(statement.cashSummary.map(l => [l.label, l.byCurrency.USD]), [['Buy Amount', -1000], ['Buy Fee', -2], ['Securities Borrowing Interest', -50]]);
+  assert.deepEqual(statement.positionChanges.map(l => [l.symbol, l.byCurrency.USD]), [['TSLA', -30], ['SOXL', 80]]);
+  assert.equal(statement.positionChanges[1].label, 'Direxion Daily Semiconductor Bull 3x Shares ETF');
+});
+
+test('trades: symbol from the wrapped name column, date and time, fee shared across fills', () => {
+  assert.equal(statement.trades.length, 2);
+  const [first, second] = statement.trades;
+  assert.deepEqual([first.side, first.effect, first.symbol, first.exchange, first.currency, first.date, first.time, first.price, first.quantity, first.amount], ['Buy', 'Open', 'SOXL', 'EDGX', 'USD', '2026-11-06', '17:42:28', 50, 10, 500]);
+  assert.equal(first.name, 'Direxion Daily Semiconductor Bull 3x Shares ETF');
+  assert.equal(second.time, '17:42:29');
+  assert.deepEqual([first.fee, second.fee], [1, 1]);
+});
+
+test('fee totals as printed, with values that wrapped onto the next line', () => {
+  assert.equal(statement.feeLines.length, 1);
+  assert.deepEqual(statement.feeLines[0], { side: 'Buy', currency: 'USD', totalFee: 2, transactions: 2, orders: 1, amount: 1000, netAmount: -1002, fees: { platform: 1.8, settlement: 0.04, cat: 0, consumptionTax: 0.16 } });
+});
+
+test('cash: balances and entries, with comment lines joined in reading order', () => {
+  const usd = statement.cash.find(b => b.currency === 'USD')!;
+  assert.deepEqual([usd.starting, usd.ending, usd.total], [2000, 948, -1052]);
+  assert.equal(usd.entries.length, 3);
+  assert.deepEqual(usd.entries[2], { date: '2026-11-02 20:50:19', type: 'Securities Borrowing Interest', amount: -50, comment: 'LOAN FEES FOR OCT.' });
+});
+
+test('borrowing: symbols on the row or wrapped above and below it', () => {
+  assert.deepEqual(statement.borrowing.map(d => [d.date, d.symbol, d.rate, d.fee, d.monthToDate]), [['2026-11-01', 'TSLA', 3.8, 0.42, 0.42], ['2026-11-02', 'TSLA', 3.8, 0.42, 0.84], ['2026-11-02', 'RIOT', 1174.5, 130.17, 130.17]]);
+  assert.equal(statement.borrowing[2].name, 'Riot Platforms');
+});
+
+test('ending positions, including a Hong Kong numeric ticker', () => {
+  assert.deepEqual(statement.positions.map(p => [p.symbol, p.name, p.exchange, p.currency, p.quantity, p.marketValue, p.baseValue]), [['09992', 'POP MART', 'SEHK', 'HKD', 9, 1259.1, 214.05], ['TSLA', 'Tesla', 'US', 'USD', -10, -4137.3, -5378.49]]);
+});
+
+test('analysis: costs in the base currency, long vs short, spikes', () => {
+  const a = analyseStatement(statement);
+  assert.equal(a.trading.totalFee.toFixed(2), '2.60'); // USD 2.00 at 1.30
+  assert.equal(a.trading.perOrder.toFixed(2), '2.60');
+  assert.equal(a.trading.byFee[0].key, 'platform');
+  assert.equal(a.borrowing.bySymbol[0].symbol, 'RIOT');
+  assert.equal(a.borrowing.total.toFixed(2), (131.01 * 1.3).toFixed(2));
+  assert.deepEqual([a.composition.longValue, a.composition.shortValue], [214.05, -5378.49]);
+  assert.equal(a.interestCharged[0].base, -65);
+  assert.deepEqual(a.missingRates, []);
+  assert.deepEqual(rateSpikes([statement]).map(d => d.symbol), ['RIOT']);
+});
+
+test('across statements: a daily repeating the monthly is counted once; borrowing paid is not a new cost', () => {
+  const daily = { ...statement, id: 'daily', kind: 'daily' as const, startDate: '2026-11-01', endDate: '2026-11-02', nav: 9990, borrowing: statement.borrowing.slice(1), trades: statement.trades.slice(0, 1) };
+  const [nov] = monthlyCosts([daily, statement]);
+  assert.equal(nov.month, '2026-11');
+  assert.equal(nov.complete, true);
+  assert.equal(monthlyCosts([daily])[0].complete, false);
+  assert.equal(nov.orders, 2);
+  assert.equal(nov.borrowDays, 3);
+  assert.equal(nov.tradingFees.toFixed(2), '2.60');
+  assert.equal(nov.borrowPaid, 65);
+  assert.equal(nov.total.toFixed(2), (2.6 + 131.01 * 1.3).toFixed(2));
+  assert.deepEqual(navHistory([statement, daily]).map(p => [p.date, p.nav]), [['2026-11-02', 9990], ['2026-11-30', 10000]]);
+});
+
+test('other PDFs are refused', () => {
+  assert.throws(() => parseBrokerStatement([{ page: 1, x: 10, y: 500, s: 'Bank statement' }]), /moomoo/);
+});

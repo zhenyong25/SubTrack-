@@ -101,7 +101,7 @@ export const SeriesChart: React.FC<SeriesChartProps> = ({ data, xKey, series, hi
       <CartesianGrid stroke={chrome.grid} strokeOpacity={0.6} vertical={false} />
       <XAxis dataKey={xKey} tickFormatter={tickFormat} minTickGap={48} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} dy={6}
         {...(timeAxis ? { type: 'number' as const, scale: 'time' as const, domain: ['dataMin', 'dataMax'] } : {})} />
-      <YAxis width={64} tickFormatter={axisFormat} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} domain={['auto', 'auto']} />
+      <YAxis width={76} tickFormatter={axisFormat} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} domain={['auto', 'auto']} />
       {zeroLine && <ReferenceLine y={0} stroke={chrome.zero} strokeWidth={1.5} />}
       <Tooltip content={<SeriesTooltip series={shown} format={format} labelFormat={labelFormat} />} cursor={{ stroke: chrome.axis, strokeWidth: 1, strokeDasharray: '4 4' }} />
       {lead && <Area dataKey={lead.key} name={lead.label} type="monotone" stroke={lead.color} strokeWidth={2.5} fill={`url(#${gradient})`}
@@ -139,4 +139,35 @@ export const moneyFormatters = (currency: string) => {
     signed: (value: number) => `${value > 0 ? '+' : ''}${money(value)}`,
     axis: (value: number) => `${sign(value)}${symbol}${Math.abs(value).toLocaleString(undefined, { notation: Math.abs(value) >= 1000 ? 'compact' : 'standard', maximumFractionDigits: 1 })}`,
   };
+};
+
+// One whole split into parts (<= 6): each part its own block with its share printed where it fits,
+// and a legend naming the parts with their amounts.
+export interface Part { key: string; label: string; value: number; color: string }
+export const SegmentedBar: React.FC<{ title?: string; parts: Part[]; format: (value: number) => string; empty?: string }> = ({ title, parts, format, empty = 'Nothing to show' }) => {
+  const shown = parts.filter(part => part.value > 0);
+  const total = shown.reduce((sum, part) => sum + part.value, 0);
+  return <div>
+    {title && <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-secondary">{title}</p>}
+    {total > 0 ? <div className="flex h-7 w-full gap-0.5" role="img" aria-label={`${title || 'Split'}: ${shown.map(part => `${part.label} ${format(part.value)}, ${(part.value / total * 100).toFixed(1)}%`).join('; ')}`}>
+      {shown.map(part => { const share = part.value / total; return <div key={part.key} title={`${part.label}: ${format(part.value)} (${(share * 100).toFixed(1)}%)`}
+        className="flex min-w-0 items-center overflow-hidden rounded px-2 text-xs font-bold text-white" style={{ width: `${share * 100}%`, background: part.color }}>
+        {share >= 0.12 && <span className="truncate tabular-nums">{Math.round(share * 100)}%</span>}
+      </div>; })}
+    </div> : <div className="flex h-7 items-center rounded border border-dashed border-border px-2 text-xs text-secondary">{empty}</div>}
+    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      {parts.map(part => <span key={part.key} className="inline-flex items-center gap-1.5 text-textMain"><Swatch color={part.color} /><span className="font-semibold">{part.label}</span><span className="tabular-nums text-secondary">{format(part.value)}{total > 0 && part.value > 0 ? ` · ${(part.value / total * 100).toFixed(1)}%` : ''}</span></span>)}
+    </div>
+  </div>;
+};
+
+// Parts compared with each other: one bar each on a shared baseline, largest first, one hue.
+export const RankedBars: React.FC<{ rows: Array<{ key: string; label: string; value: number; note?: string }>; color: string; format: (value: number) => string }> = ({ rows, color, format }) => {
+  const max = Math.max(...rows.map(row => Math.abs(row.value)), 0) || 1;
+  return <ul className="space-y-2">
+    {rows.map(row => <li key={row.key} className="text-xs">
+      <div className="flex items-baseline justify-between gap-3"><span className="min-w-0 truncate font-semibold text-textMain">{row.label}</span><span className="shrink-0 tabular-nums text-textMain">{format(row.value)}{row.note ? <span className="text-secondary"> · {row.note}</span> : null}</span></div>
+      <div className="mt-1 h-2 rounded-full bg-border/50"><div className="h-2 rounded-full" style={{ width: `${Math.abs(row.value) / max * 100}%`, background: color }} /></div>
+    </li>)}
+  </ul>;
 };
