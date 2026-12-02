@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Bar, CartesianGrid, Cell, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, ChevronDown, Search, TrendingDown, TrendingUp } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search, TrendingDown, TrendingUp } from 'lucide-react';
 import { BROKER_NAMES, closedTradeStats, closedTrades, missingMonths, performance, profitBridge, symbolActivity, symbolPerformance, type BrokerStatement, type ClosedTrade, type Convert, type Period, type SymbolPnl } from '../services/brokerStatementParser';
 import InvestmentLogo from './InvestmentLogo';
 import { Swatch, chartChrome, moneyFormatters, slotColor } from './SeriesChart';
@@ -146,14 +146,41 @@ export const BrokerPerformance: React.FC<{ statements: BrokerStatement[]; curren
   </div>;
 };
 
+type SortKey = 'date' | 'symbol' | 'quantity' | 'price' | 'value';
 // Every closing trade with the broker's own realized profit (Tiger: FIFO, after fees).
 const ClosedTrades: React.FC<{ stats: ReturnType<typeof closedTradeStats>; trades: ClosedTrade[]; currency: string; dark: boolean }> = ({ stats: c, trades, currency, dark }) => {
   const f = moneyFormatters(currency);
   const [open, setOpen] = useState(false);
   const tile = (label: string, value: React.ReactNode, note?: React.ReactNode) => <div className="rounded-xl border border-border bg-background p-3"><dt className="text-[11px] font-semibold text-secondary">{label}</dt><dd className="mt-0.5 text-lg font-extrabold tabular-nums text-textMain">{value}</dd>{note && <dd className="text-[11px] text-secondary">{note}</dd>}</div>;
   const trade = (t: ClosedTrade | null) => t ? <><span className={tone(t.value)}>{f.signed(t.value)}</span> <span className="text-[11px] font-semibold text-secondary">{t.symbol} · {t.date}</span></> : '—';
-  const sorted = [...trades].sort((a, b) => b.value - a.value);
   const max = Math.max(1, ...trades.map(t => Math.abs(t.value)));
+  // Table filters: search, result, broker, side; any column header sorts.
+  const [query, setQuery] = useState('');
+  const [result, setResult] = useState<'all' | 'win' | 'loss'>('all');
+  const [broker, setBroker] = useState<'all' | ClosedTrade['broker']>('all');
+  const [side, setSide] = useState<'all' | 'Buy' | 'Sell'>('all');
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'value', dir: -1 });
+  const brokers = Array.from(new Set(trades.map(t => t.broker))) as Array<ClosedTrade['broker']>;
+  const q = query.trim().toLowerCase();
+  const shown = trades.filter(t => (!q || `${t.symbol} ${t.name}`.toLowerCase().includes(q))
+    && (result === 'all' || (result === 'win' ? t.value > 0.005 : t.value < -0.005))
+    && (broker === 'all' || t.broker === broker) && (side === 'all' || t.side === side));
+  const sortValue = (t: ClosedTrade): string | number => sort.key === 'date' ? `${t.date} ${t.time}` : sort.key === 'symbol' ? t.symbol : t[sort.key];
+  const sorted = [...shown].sort((a, b) => { const x = sortValue(a), y = sortValue(b); return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
+  const total = shown.reduce((sum, t) => sum + t.value, 0);
+  const wins = shown.filter(t => t.value > 0.005).length, losses = shown.filter(t => t.value < -0.005).length;
+  const header = (key: SortKey, label: string, right = false) => {
+    const active = sort.key === key;
+    const Icon = !active ? ArrowUpDown : sort.dir === 1 ? ArrowUp : ArrowDown;
+    return <th className={`px-3 py-2 font-semibold ${right ? 'text-right' : ''}`} aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" onClick={() => setSort(cur => ({ key, dir: cur.key === key ? (cur.dir === 1 ? -1 : 1) : key === 'date' || key === 'symbol' ? 1 : -1 }))}
+        className={`inline-flex items-center gap-1 hover:text-textMain ${active ? 'text-textMain' : ''}`}>{label}<Icon size={11} className={active ? '' : 'opacity-40'} /></button>
+    </th>;
+  };
+  const pills = <T extends string>(value: T, set: (v: T) => void, options: Array<[T, string]>, label: string) =>
+    <div className="flex gap-1 rounded-full border border-border bg-background p-0.5" role="group" aria-label={label}>
+      {options.map(([id, text]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => set(id)} className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${value === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{text}</button>)}
+    </div>;
   return <div className={BOX}>
     <p className={H}>Closed trades</p>
     <p className="mt-0.5 text-xs text-secondary">Each trade that closed a position and its profit after fees, matched first-in first-out. Tiger prints this figure; for moomoo it is worked out from the trades{trades.some(t => t.source === 'matched') ? ', with shares held before your first statement valued at its starting price' : ''}.</p>
@@ -168,15 +195,25 @@ const ClosedTrades: React.FC<{ stats: ReturnType<typeof closedTradeStats>; trade
       <div className="rounded-xl border border-border bg-background p-3 text-sm font-bold tabular-nums"><p className="text-[11px] font-semibold text-secondary">Worst trade</p>{trade(c.worst)}</div>
     </div>
     <button type="button" onClick={() => setOpen(v => !v)} className="mt-3 text-xs font-bold text-primary">{open ? 'Hide' : 'Show'} all {trades.length} closed trades</button>
-    {open && <div className="mt-2 max-h-96 overflow-auto rounded-xl border border-border"><table className="w-full min-w-[480px] text-left text-xs">
-      <thead className="sticky top-0 bg-surface text-secondary"><tr>{['Date', 'Stock', 'Shares', 'Price', 'Profit / loss', ''].map((h, i) => <th key={i} className={`px-3 py-2 font-semibold ${i >= 2 && i <= 4 ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
-      <tbody className="tabular-nums text-textMain">{sorted.map((t, i) => <tr key={i} className="border-t border-border">
-        <td className="whitespace-nowrap px-3 py-1.5">{t.date}</td><td className="px-3 py-1.5 font-semibold" title={t.name}>{t.symbol} <span className="font-normal text-secondary">· {BROKER_NAMES[t.broker]}</span></td>
-        <td className="px-3 py-1.5 text-right">{t.quantity}</td><td className="px-3 py-1.5 text-right">{t.price}</td>
-        <td className={`px-3 py-1.5 text-right font-bold ${tone(t.value)}`}>{f.signed(t.value)}</td>
-        <td className="w-28 px-3 py-1.5"><div className="h-1.5 rounded-full bg-border/50"><div className="h-1.5 rounded-full" style={{ width: `${Math.abs(t.value) / max * 100}%`, background: slotColor(t.value >= 0 ? 0 : 1, dark) }} /></div></td>
-      </tr>)}</tbody>
-    </table></div>}
+    {open && <div className="mt-2 rounded-xl border border-border">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border p-2">
+        <label className="relative min-w-[10rem] flex-1"><Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary" /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search stock" aria-label="Search closed trades" className="w-full rounded-lg border border-border bg-background py-1.5 pl-8 pr-2 text-xs text-textMain" /></label>
+        {pills(result, setResult, [['all', 'All'], ['win', 'Wins'], ['loss', 'Losses']], 'Result')}
+        {pills(side, setSide, [['all', 'Both'], ['Sell', 'Sells'], ['Buy', 'Covers']], 'Side')}
+        {brokers.length > 1 && pills(broker, setBroker, [['all', 'All brokers'], ...brokers.map(b => [b, BROKER_NAMES[b]] as [ClosedTrade['broker'], string])], 'Broker')}
+      </div>
+      <p className="px-3 pt-2 text-[11px] text-secondary">{shown.length} of {trades.length} trades · {wins} won · {losses} lost · total <b className={tone(total)}>{f.signed(total)}</b></p>
+      <div className="max-h-96 overflow-auto"><table className="w-full min-w-[520px] text-left text-xs">
+        <thead className="sticky top-0 bg-surface text-secondary"><tr>{header('date', 'Date')}{header('symbol', 'Stock')}{header('quantity', 'Shares', true)}{header('price', 'Price', true)}{header('value', 'Profit / loss', true)}<th className="px-3 py-2" /></tr></thead>
+        <tbody className="tabular-nums text-textMain">{sorted.map((t, i) => <tr key={i} className="border-t border-border">
+          <td className="whitespace-nowrap px-3 py-1.5">{t.date}</td>
+          <td className="px-3 py-1.5" title={t.name}><span className="flex items-center gap-2"><InvestmentLogo investment={{ kind: 'Stocks', symbol: logoSymbol(t.symbol), name: t.name || t.symbol, color: '#64748b' }} className="h-5 w-5 shrink-0 rounded-md !p-0.5 text-[8px]" /><b>{t.symbol}</b><span className="text-secondary">· {t.side === 'Buy' ? 'cover' : 'sell'} · {BROKER_NAMES[t.broker]}</span></span></td>
+          <td className="px-3 py-1.5 text-right">{t.quantity}</td><td className="px-3 py-1.5 text-right">{t.price}</td>
+          <td className={`px-3 py-1.5 text-right font-bold ${tone(t.value)}`}>{f.signed(t.value)}</td>
+          <td className="w-28 px-3 py-1.5"><div className="h-1.5 rounded-full bg-border/50"><div className="h-1.5 rounded-full" style={{ width: `${Math.abs(t.value) / max * 100}%`, background: slotColor(t.value >= 0 ? 0 : 1, dark) }} /></div></td>
+        </tr>)}{!sorted.length && <tr><td colSpan={6} className="px-3 py-4 text-center text-secondary">No closed trades match these filters.</td></tr>}</tbody>
+      </table></div>
+    </div>}
   </div>;
 };
 
