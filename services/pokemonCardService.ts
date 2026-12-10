@@ -29,6 +29,23 @@ export interface PokemonTrackedCard {
   photos?: SlabPhoto[];
   ppt?: PptMatch; // the PokemonPriceTracker listing this card's live prices come from
 }
+// Combines the account's collection with this device's unsynced one, so neither side replaces the
+// other wholesale. Cards are matched by id; when both have a card the device's copy wins (it holds
+// the newer, unsynced edits) but price history from both is kept. Ids deleted on this device and not
+// yet synced stay deleted. Account order comes first, then cards that exist only on the device.
+export function mergePokemonCards(account: PokemonTrackedCard[], device: PokemonTrackedCard[], deletedOnDevice: Iterable<string> = []): PokemonTrackedCard[] {
+  const deleted = new Set(deletedOnDevice);
+  const local = new Map(device.map(card => [card.id, card]));
+  const merged = account.filter(card => !deleted.has(card.id)).map(card => {
+    const mine = local.get(card.id);
+    if (!mine) return card;
+    local.delete(card.id);
+    const prices = new Map(card.prices.map(p => [p.id, p]));
+    mine.prices.forEach(p => prices.set(p.id, p));
+    return { ...mine, prices: [...prices.values()] };
+  });
+  return [...merged, ...local.values()];
+}
 export interface PptMatch { tcgPlayerId: string; language: 'english' | 'japanese'; name: string; setName: string; cardNumber: string; imageUrl?: string | null }
 // Your own photos of the card, in the private Supabase bucket (services/pokemonPhotoService.ts).
 export type SlabPhotoSlot = 'front' | 'back' | 'beforeFront' | 'beforeBack';

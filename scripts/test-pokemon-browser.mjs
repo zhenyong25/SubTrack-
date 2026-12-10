@@ -63,8 +63,8 @@ try {
   await waitFor(`Boolean(document.querySelector('select'))`);
   assert.equal(await evaluate(`document.querySelector('input[placeholder^="e.g. 151"]').disabled`), true);
   await select('select', 'English');
-  await waitFor(`Boolean(document.querySelector('select[aria-label] option[value="base1"]'))`);
-  await select('select[aria-label]', 'base1');
+  await waitFor(`Boolean(document.querySelector('button[data-set-id="base1"]'))`);
+  await evaluate(`document.querySelector('button[data-set-id="base1"]').click()`);
   await waitFor(`!document.querySelector('input[placeholder^="e.g. 004"]').disabled`);
   await fill('input[placeholder^="e.g. 004"]', '004/102');
   await waitFor(`JSON.parse(document.getElementById('state').textContent).name === 'English Charizard'`);
@@ -75,8 +75,8 @@ try {
   await select('select', 'Japanese');
   await waitFor(`!JSON.parse(document.getElementById('state').textContent).catalogSetId`);
   assert.equal((await state()).number, '');
-  await waitFor(`Boolean(document.querySelector('select[aria-label] option[value="base1"]'))`);
-  await select('select[aria-label]', 'base1');
+  await waitFor(`Boolean(document.querySelector('button[data-set-id="base1"]'))`);
+  await evaluate(`document.querySelector('button[data-set-id="base1"]').click()`);
   await waitFor(`!document.querySelector('input[placeholder^="e.g. 004"]').disabled`);
   await fill('input[placeholder^="e.g. 004"]', '4');
   await waitFor(`JSON.parse(document.getElementById('state').textContent).name === 'Japanese Charizard'`);
@@ -88,9 +88,9 @@ try {
   assert.equal(await evaluate(`document.querySelector('#panel form select').value`), 'Raw');
   assert.equal(await evaluate(`Boolean(document.querySelector('#panel form input[pattern]'))`), false);
   await evaluate(`(() => { const el = [...document.querySelectorAll('#panel form select')].find(s => [...s.options].some(o => o.value === 'Simplified Chinese')); el.value = 'Simplified Chinese'; el.dispatchEvent(new Event('change', {bubbles:true})); })()`);
-  await waitFor(`Boolean(document.querySelector('#panel select[aria-label] option[value="CBB6C"]'))`);
-  assert.ok(await evaluate(`document.querySelector('#panel select[aria-label] option[value="CBB6C"]').textContent.includes('1 catalog entries')`));
-  await select('#panel form select[aria-label]', 'CBB6C');
+  await waitFor(`Boolean(document.querySelector('#panel button[data-set-id="CBB6C"]'))`);
+  assert.ok(await evaluate(`document.querySelector('#panel button[data-set-id="CBB6C"]').textContent.includes('1 card')`));
+  await evaluate(`document.querySelector('#panel form button[data-set-id="CBB6C"]').click()`);
   await waitFor(`!document.querySelector('#panel input[placeholder^="e.g. 004"]').disabled`);
   await fill('#panel input[placeholder^="e.g. 004"]', '1107/07');
   await waitFor(`document.querySelector('#panel input[placeholder="Select a set and find your card"]').value === '变隐龙'`);

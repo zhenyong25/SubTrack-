@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { latestPokemonPrices, safeMarketUrl, type PokemonPrice } from '../services/pokemonCardService';
+import { latestPokemonPrices, safeMarketUrl, mergePokemonCards, type PokemonPrice, type PokemonTrackedCard } from '../services/pokemonCardService';
 import { searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
 import { parseChineseCatalog, CHINESE_CATALOG_URL } from '../services/chinesePokemonCatalog';
 
@@ -113,4 +113,25 @@ test('live CBB6C source resolves the reported card and actual checklist size', {
   const [card] = exactCardNumberMatches(set.cards, '1107/07');
   assert.equal(card.name, '变隐龙');
   assert.equal(card.rarity, '★★★');
+});
+
+const tracked = (id: string, changes: Partial<PokemonTrackedCard> = {}): PokemonTrackedCard => ({ id, name: id, set: 'Set', number: '1', language: 'Japanese', grade: 'PSA 10', certificate: '', notes: '', prices: [], ...changes });
+test('account and device collections merge by card instead of one replacing the other', () => {
+  const account = [tracked('slab-a'), tracked('slab-b')];
+  const device = [tracked('raw-c', { grade: 'Raw' })];
+  assert.deepEqual(mergePokemonCards(account, device).map(c => c.id), ['slab-a', 'slab-b', 'raw-c']);
+  assert.deepEqual(mergePokemonCards([], device).map(c => c.id), ['raw-c']);
+  assert.deepEqual(mergePokemonCards(account, []).map(c => c.id), ['slab-a', 'slab-b']);
+});
+test('a card on both sides keeps device edits and price history from both', () => {
+  const merged = mergePokemonCards(
+    [tracked('a', { notes: 'old', prices: [price('p1'), price('p2', { amount: 90 })] })],
+    [tracked('a', { notes: 'new', prices: [price('p2', { amount: 120 }), price('p3')] })],
+  );
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].notes, 'new');
+  assert.deepEqual(merged[0].prices.map(p => [p.id, p.amount]), [['p1', 100], ['p2', 120], ['p3', 100]]);
+});
+test('cards deleted on the device and not yet synced do not come back from the account', () => {
+  assert.deepEqual(mergePokemonCards([tracked('a'), tracked('b')], [tracked('a')], ['b']).map(c => c.id), ['a']);
 });
