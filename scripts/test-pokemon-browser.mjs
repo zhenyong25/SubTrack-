@@ -112,13 +112,14 @@ try {
   // Simplified Chinese isn't covered by PokemonPriceTracker, so the panel says so and the older free sources apply.
   await waitFor(`document.querySelector('#panel').innerText.includes('Live prices cover English and Japanese cards')`);
   await evaluate(`document.querySelector('#panel details').open = true`);
-  await waitFor(`document.querySelector('#panel').innerText.includes('6.48 USD')`);
+  await waitFor(`document.querySelector('#panel').innerText.includes('$6.48')`);
+  assert.ok(await evaluate(`document.querySelector('#panel').innerText.includes('shown in SGD')`), 'market prices use the preferred currency');
   assert.ok(await evaluate(`window.marketCalls >= 1`));
   assert.equal(await evaluate(`[...document.querySelectorAll('#panel button')].some(b => b.textContent.includes('Log price'))`), false);
-  assert.ok(await evaluate(`document.querySelector('#panel').innerText.includes('87 USD')`));
-  await evaluate(`window.marketFail = true; [...document.querySelectorAll('#panel button')].find(b => b.textContent.includes('Refresh market')).click()`);
+  assert.ok(await evaluate(`document.querySelector('#panel').innerText.includes('$87')`));
+  await evaluate(`window.marketFail = true; document.querySelector('#panel button[aria-label="Refresh market prices"]').click()`);
   await waitFor(`document.querySelector('#panel').innerText.includes('could not be fetched')`);
-  assert.ok(await evaluate(`document.querySelector('#panel').innerText.includes('6.48 USD')`), 'failed refresh preserves the last quote');
+  assert.ok(await evaluate(`document.querySelector('#panel').innerText.includes('$6.48')`), 'failed refresh preserves the last quote');
   const snapshotCount = await evaluate(`Object.keys(localStorage).filter(k => k.startsWith('subtrack_pokemon_market_v1:')).length`);
   assert.equal(snapshotCount, 1);
   console.log('Browser checks passed: exact Chinese identity, automatic raw/PSA fetching without price entry, snapshot persistence, and preserving prices on refresh failure.');

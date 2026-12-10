@@ -1,5 +1,6 @@
 import { getSupabaseClient } from './appDataService';
 import type { PokemonTrackedCard } from './pokemonCardService';
+import { freeMarketPoints } from './pokemonMarketService';
 
 // Client side of server/pokemonPriceTracker.ts. Calls carry the signed-in user's token, which the
 // server needs to draw on the shared free-tier budget.
@@ -58,10 +59,38 @@ export function latestOwnedPoint(card: PokemonTrackedCard): PptPoint | null {
   return points.length ? points[points.length - 1] : null;
 }
 
+// How the owned grade's price moved over about a week: latest price against the last price on or
+// before 7 days earlier, or the oldest price if the history is shorter. Null with fewer than two days.
+export interface PriceTrend { direction: 'up' | 'down' | 'flat'; change: number; pct: number; since: string; days: number }
+export function priceTrend(points: PptPoint[], grade: string, windowDays = 7): PriceTrend | null {
+  const owned = points.filter(point => point.grade === grade && point.amount > 0).sort((a, b) => a.day.localeCompare(b.day));
+  if (owned.length < 2) return null;
+  const latest = owned[owned.length - 1];
+  const cutoff = new Date(`${latest.day}T00:00:00Z`); cutoff.setUTCDate(cutoff.getUTCDate() - windowDays);
+  const before = owned.filter(point => point.day <= cutoff.toISOString().slice(0, 10));
+  const base = before.length ? before[before.length - 1] : owned[0];
+  if (base.day === latest.day) return null;
+  const change = latest.amount - base.amount, pct = change / base.amount;
+  const days = Math.round((Date.parse(latest.day) - Date.parse(base.day)) / 86400000);
+  return { direction: Math.abs(pct) < 0.005 ? 'flat' : change > 0 ? 'up' : 'down', change, pct, since: base.day, days };
+}
+export const ownedPriceTrend = (card: PokemonTrackedCard) => priceTrend(cachedPptPrices(card)?.points || [], card.grade);
+
+// The price history a card is valued by, in USD: PokemonPriceTracker for the grade you own when it
+// has any, otherwise the free sources (e.g. Cardmarket via TCGdex), converted with `toUsd`.
+export type ValueSource = 'ppt' | 'free';
+export function ownedValuePoints(card: PokemonTrackedCard, toUsd: (amount: number, currency: string) => number): { source: ValueSource | null; points: PptPoint[] } {
+  const ppt = (cachedPptPrices(card)?.points || []).filter(point => point.grade === card.grade && point.amount > 0);
+  if (ppt.length) return { source: 'ppt', points: ppt };
+  const free = freeMarketPoints(card).map(point => ({ day: point.day, grade: card.grade, amount: toUsd(point.amount, point.currency), currency: 'USD', sales: null, lastSale: null, confidence: null }))
+    .filter(point => Number.isFinite(point.amount) && point.amount > 0);
+  return { source: free.length ? 'free' : null, points: free };
+}
+
 // Each card's price for the grade you own, by day, from the prices this device has fetched.
 // Today's cards at each day's price; before a card's first price it is held at that first price.
-export function collectionHistory(cards: PokemonTrackedCard[]): Array<{ date: string; total: number; slabs: number; raw: number }> {
-  const byCard = cards.map(card => ({ slab: card.grade !== 'Raw', points: (cachedPptPrices(card)?.points || []).filter(point => point.grade === card.grade).sort((a, b) => a.day.localeCompare(b.day)) }))
+export function collectionHistory(cards: PokemonTrackedCard[], pointsFor: (card: PokemonTrackedCard) => PptPoint[] = card => cachedPptPrices(card)?.points || []): Array<{ date: string; total: number; slabs: number; raw: number }> {
+  const byCard = cards.map(card => ({ slab: card.grade !== 'Raw', points: pointsFor(card).filter(point => point.grade === card.grade).sort((a, b) => a.day.localeCompare(b.day)) }))
     .filter(card => card.points.length);
   const days = [...new Set(byCard.flatMap(card => card.points.map(point => point.day)))].sort();
   return days.map(date => {

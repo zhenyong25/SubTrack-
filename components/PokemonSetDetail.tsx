@@ -1,0 +1,124 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Check, Loader2, Plus, Search } from 'lucide-react';
+import type { PokemonTrackedCard } from '../services/pokemonCardService';
+import { POKEMON_LANGUAGES, cardThumbnail, fetchPokemonSet, type CatalogCard, type CatalogSetDetail } from '../services/pokemonCatalogService';
+import type { SetInfo } from '../services/pokemonSetInfo';
+import { formatMoney, type Fx } from './PokemonPptPrices';
+import { SetPicture } from './PokemonSetsView';
+
+// One set's full card list from the catalog: what you have (and how many), what's missing, and a
+// + on each card that adds a raw copy straight to your collection.
+export function catalogCardToTracked(match: CatalogCard, set: CatalogSetDetail, language: string): PokemonTrackedCard {
+  return {
+    id: crypto.randomUUID(), name: match.name, set: set.name, number: match.localId, language, grade: 'Raw', certificate: '', notes: '', prices: [],
+    catalogId: match.id, catalogSetId: set.id, imageUrl: cardThumbnail(match), rarity: match.rarity, catalogSourceUrl: match.sourceUrl || set.sourceUrl, pokedexNumber: match.pokedexNumber,
+  };
+}
+
+const SHOW = [{ id: 'all', label: 'All' }, { id: 'owned', label: 'Have' }, { id: 'missing', label: 'Missing' }] as const;
+
+export const PokemonSetDetail: React.FC<{
+  language: string; info: SetInfo; cards: PokemonTrackedCard[]; values: Record<string, number | null>; fx: Fx;
+  onBack: () => void; onQuickAdd: (card: PokemonTrackedCard) => void; onOpenCard: (id: string) => void; onAddWithDetails: (card: PokemonTrackedCard) => void;
+}> = ({ language, info, cards, values, fx, onBack, onQuickAdd, onOpenCard, onAddWithDetails }) => {
+  const [detail, setDetail] = useState<CatalogSetDetail | null>(null);
+  const [error, setError] = useState('');
+  const [show, setShow] = useState<'all' | 'owned' | 'missing'>('all');
+  const [query, setQuery] = useState('');
+  const [added, setAdded] = useState<string | null>(null);
+  useEffect(() => {
+    const code = POKEMON_LANGUAGES.find(([, name]) => name === language)?.[0];
+    if (!code) { setError('This language has no card catalog.'); return; }
+    const controller = new AbortController();
+    setDetail(null); setError('');
+    fetchPokemonSet(code, info.id, controller.signal).then(setDetail).catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'The card list is unavailable.'); });
+    return () => controller.abort();
+  }, [language, info.id]);
+  useEffect(() => { if (!added) return; const timer = setTimeout(() => setAdded(null), 1500); return () => clearTimeout(timer); }, [added]);
+
+  // Your copies of each catalog card in this set.
+  const mine = useMemo(() => {
+    const map = new Map<string, PokemonTrackedCard[]>();
+    cards.filter(card => card.language === language && card.catalogSetId?.toLowerCase() === info.id.toLowerCase() && card.catalogId)
+      .forEach(card => map.set(card.catalogId!, [...(map.get(card.catalogId!) || []), card]));
+    return map;
+  }, [cards, language, info.id]);
+  const list = detail?.cards || [];
+  const ownedCount = list.filter(card => mine.has(card.id)).length;
+  const setValue = [...mine.values()].flat().reduce((sum, card) => sum + (values[card.id] ?? 0), 0);
+  const shown = list.filter(card => (show === 'all' || (show === 'owned') === mine.has(card.id))
+    && (!query.trim() || `${card.name} ${card.localId}`.toLowerCase().includes(query.trim().toLowerCase())));
+  const total = info.total || list.length;
+  const share = total ? Math.min(1, ownedCount / total) : 0;
+  const date = info.releaseDate ? new Date(`${info.releaseDate}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+
+  return <div className="space-y-4">
+    <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+      <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center">
+        <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 self-start text-xs font-bold text-primary hover:underline sm:hidden"><ArrowLeft size={14} />All sets</button>
+        <div className="relative aspect-[2/1] w-full shrink-0 overflow-hidden rounded-xl border border-border sm:w-56"><SetPicture info={info} /></div>
+        <div className="min-w-0 flex-1 space-y-2">
+          <button type="button" onClick={onBack} className="hidden items-center gap-1.5 text-xs font-bold text-primary hover:underline sm:inline-flex"><ArrowLeft size={14} />All sets</button>
+          <h3 className="text-xl font-extrabold text-textMain">{info.name}</h3>
+          <p className="text-xs text-secondary">{[language, info.id, date].filter(Boolean).join(' · ')}</p>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <div className="min-w-[180px] flex-1">
+              <div className="flex justify-between text-xs"><span className="font-bold text-textMain">{ownedCount} / {total} collected</span><span className="text-secondary">{Math.round(share * 100)}%</span></div>
+              <div className="mt-1 h-2 overflow-hidden rounded-full bg-primary/15"><div className="h-full rounded-full bg-primary" style={{ width: `${share * 100}%` }} /></div>
+            </div>
+            <div><p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Your value</p><p className="text-lg font-extrabold tabular-nums text-textMain">{formatMoney(setValue, fx)}</p></div>
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 border-t border-border bg-background/50 px-4 py-3">
+        <div className="relative min-w-[200px] flex-1">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary" />
+          <input className="w-full rounded-xl border border-border bg-background py-2 pl-8 pr-3 text-sm text-textMain" aria-label="Search this set" placeholder="Search name or number" value={query} onChange={e => setQuery(e.target.value)} />
+        </div>
+        <div className="flex gap-1 rounded-xl border border-border bg-background p-1" role="group" aria-label="Show">
+          {SHOW.map(option => <button key={option.id} type="button" aria-pressed={show === option.id} onClick={() => setShow(option.id)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${show === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{option.label}{option.id === 'owned' ? ` ${ownedCount}` : option.id === 'missing' && list.length ? ` ${list.length - ownedCount}` : ''}</button>)}
+        </div>
+      </div>
+    </div>
+
+    {error ? <p role="alert" className="rounded-2xl border border-border p-6 text-center text-sm text-red-500">{error}</p>
+      : !detail ? <div className="flex items-center justify-center gap-2 rounded-2xl border border-border p-10 text-sm text-secondary"><Loader2 size={16} className="animate-spin" />{language === 'Simplified Chinese' ? 'Loading Chinese cards. The first download may take a minute…' : 'Loading cards…'}</div>
+      : !list.length ? <p className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-secondary">The catalog has no card list for this set yet. Use Add card to enter cards by hand.</p>
+      : <>
+        <p className="text-xs text-secondary">{shown.length} of {list.length} cards · <b>+</b> adds a raw copy · tap a card you have to open it, or one you don't to add it with grade and details</p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
+          {shown.map(card => {
+            const copies = mine.get(card.id) || [];
+            const owned = copies.length > 0;
+            const value = copies.reduce((sum, copy) => sum + (values[copy.id] ?? 0), 0);
+            const priced = copies.some(copy => values[copy.id] !== null && values[copy.id] !== undefined);
+            const image = cardThumbnail(card);
+            const tracked = () => catalogCardToTracked(card, detail, language);
+            return <div key={card.id} className={`flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface transition ${owned ? 'border-primary/60 ring-1 ring-primary/30' : 'border-border'}`}>
+              <button type="button" onClick={() => owned ? onOpenCard(copies[copies.length - 1].id) : onAddWithDetails(tracked())} aria-label={owned ? `Open ${card.name}` : `Add ${card.name} with details`}
+                className="group relative flex aspect-[5/7] items-center justify-center bg-gradient-to-b from-background to-border/40 p-2">
+                {image ? <img src={image} alt="" loading="lazy" className={`h-full w-full object-contain drop-shadow-md transition group-hover:scale-[1.03] ${owned ? '' : 'opacity-70 group-hover:opacity-100'}`} />
+                  : <span className="px-2 text-center text-xs font-bold text-secondary">{card.name}</span>}
+                {owned && <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-white"><Check size={10} />{copies.length > 1 ? `×${copies.length}` : 'Have'}</span>}
+              </button>
+              <div className="flex flex-1 flex-col gap-0.5 border-t border-border p-3">
+                <p className="truncate text-sm font-bold text-textMain" title={card.name}>{card.name}</p>
+                <p className="truncate text-[11px] text-secondary">#{card.localId}{detail.cardCount?.official ? `/${detail.cardCount.official}` : ''}{card.rarity ? ` · ${card.rarity}` : ''}</p>
+                <div className="mt-auto flex items-end justify-between gap-2 pt-2">
+                  <div className="min-w-0">
+                    <p className={`text-sm font-extrabold tabular-nums ${priced ? 'text-textMain' : 'text-secondary'}`}>{priced ? formatMoney(value, fx) : '—'}</p>
+                    <p className="text-[11px] text-secondary">Qty {copies.length}</p>
+                  </div>
+                  <button type="button" onClick={() => { onQuickAdd(tracked()); setAdded(card.id); }} aria-label={`Add a raw ${card.name}`} title="Add a raw copy"
+                    className={`grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 transition ${added === card.id ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-primary text-primary hover:bg-primary hover:text-white'}`}>
+                    {added === card.id ? <Check size={15} /> : <Plus size={15} />}
+                  </button>
+                </div>
+              </div>
+            </div>;
+          })}
+        </div>
+      </>}
+  </div>;
+};

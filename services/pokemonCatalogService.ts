@@ -8,6 +8,7 @@ export const POKEMON_LANGUAGES = [
 export interface CatalogCard { id: string; localId: string; name: string; image?: string; imageUrl?: string; rarity?: string; pokedexNumber?: number; sourceUrl?: string }
 export interface CatalogSet {
   id: string; name: string; cardCount: { total: number; official: number };
+  logo?: string; releaseDate?: string; // TCGdex only
   verifiedPrintings?: number;
   cardListUnavailable?: boolean;
   referenceUrl?: string;

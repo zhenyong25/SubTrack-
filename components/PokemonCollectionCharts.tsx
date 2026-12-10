@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import type { PokemonTrackedCard } from '../services/pokemonCardService';
-import { collectionHistory } from '../services/pptPriceService';
+import { collectionHistory, type PptPoint } from '../services/pptPriceService';
 import { formatMoney, type Fx } from './PokemonPptPrices';
 import { SeriesChart, SeriesChips, Swatch, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartSeries } from './SeriesChart';
 
@@ -28,10 +28,10 @@ const SegmentedBar: React.FC<{ title: string; parts: Part[]; measure: 'count' | 
   </div>;
 };
 
-export const PokemonCollectionCharts: React.FC<{ cards: PokemonTrackedCard[]; values: Record<string, number | null>; fx: Fx; priceTick: number }> = ({ cards, values, fx, priceTick }) => {
+export const PokemonCollectionCharts: React.FC<{ cards: PokemonTrackedCard[]; values: Record<string, number | null>; fx: Fx; pointsFor: (card: PokemonTrackedCard) => PptPoint[] }> = ({ cards, values, fx, pointsFor }) => {
   const dark = useDarkMode();
   const [hidden, toggle] = useHiddenSeries();
-  const rows = useMemo(() => collectionHistory(cards), [cards, priceTick]);
+  const rows = useMemo(() => collectionHistory(cards, pointsFor), [cards, values]); // values change whenever the points do
   const money = (usd: number) => formatMoney(usd, fx);
   const axis = moneyFormatters(fx.currency).axis;
   const series: ChartSeries[] = [

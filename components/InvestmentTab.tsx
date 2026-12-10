@@ -36,6 +36,8 @@ import PortfolioInsights, { type InsightPosition } from './PortfolioInsights';
 import PokerPanel, { type PokerPanelProps } from './PokerPanel';
 import CryptoPanel from './CryptoPanel';
 import PokemonHub from './PokemonHub';
+import { usePokemonCollection } from './usePokemonCollectionValue';
+import { collectionHistory } from '../services/pptPriceService';
 import BrokerStatementsPanel from './BrokerStatementsPanel';
 import { STATEMENTS_CHANGED, openBrokerStatementStore } from '../services/brokerStatementStore';
 import { dividendTransactions } from '../services/statementDividends';
@@ -854,7 +856,27 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
     });
     return { label: rangeConfig[rangeMode].label, history, rows, series, hasRecords: records.length > 0 };
   }, [rangeMode, selectedInvestments, valuations, baseCurrency, marketHistory, selectedCategory, accounts, accountsById, dark]);
-  const chartLatest = (chartData.rows.at(-1) || {}) as Record<string, number>;
+  // Pokémon Cards: the card tracker's collection value as a second line beside the logged value -
+  // each day, the cards you hold at that day's market price (held flat between price days).
+  const isPokemon = selectedCategory === 'Pokemon Cards';
+  const pokemon = usePokemonCollection(baseCurrency, isPokemon);
+  const collectionDays = useMemo(() => isPokemon && pokemon.cards ? collectionHistory(pokemon.cards, card => pokemon.valued[card.id]?.points || []) : [],
+    [isPokemon, pokemon.cards, pokemon.valued]);
+  const chartView = useMemo(() => {
+    if (!isPokemon || !collectionDays.length) return chartData;
+    const localDay = (time: number) => { const d = new Date(time); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const rows = chartData.rows.map(row => {
+      const dayKey = localDay(Number(row.timestamp));
+      let at: number | undefined;
+      for (const point of collectionDays) { if (point.date > dayKey) break; at = point.total; }
+      return at === undefined ? row : { ...row, collection: at * pokemon.fx.rate };
+    });
+    const series = chartData.series.map(item => item.key === 'total' ? { ...item, label: 'Logged value' } : item);
+    series.push({ key: 'collection', label: 'Card collection', color: slotColor(series.length, dark) });
+    return { ...chartData, rows, series };
+  }, [chartData, isPokemon, collectionDays, pokemon.fx.rate, dark]);
+  const collectionNow = isPokemon && pokemon.cards ? { value: pokemon.cards.reduce((sum, card) => sum + (pokemon.values[card.id] ?? 0), 0) * pokemon.fx.rate, priced: pokemon.cards.filter(card => pokemon.values[card.id] !== null).length, count: pokemon.cards.length } : null;
+  const chartLatest = (chartView.rows.at(-1) || {}) as Record<string, number>;
 
 
   const selectedSummary = selectedCategory === 'All'
@@ -1273,12 +1295,12 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
               </div>
             </div>
             <p className="mb-3 text-xs text-slate-600 dark:text-white/55">{selectedSummary.description}</p>
-            {!portfolioHidden && chartData.series.length > 1 && (
-              <div className="mb-3"><SeriesChips series={chartData.series} latest={chartLatest} hidden={hiddenParts} onToggle={toggleHiddenPart} format={value => formatMoney(value, baseCurrency)} /></div>
+            {!portfolioHidden && chartView.series.length > 1 && (
+              <div className="mb-3"><SeriesChips series={chartView.series} latest={chartLatest} hidden={hiddenParts} onToggle={toggleHiddenPart} format={value => formatMoney(value, baseCurrency)} /></div>
             )}
             <div className={`relative h-[260px] sm:h-[300px] w-full overflow-x-auto overscroll-x-contain rounded-xl ${portfolioHidden ? 'invisible' : ''}`} role="region" aria-label="Scrollable investment chart">
               <div className="h-full transition-[width] duration-200" style={{ width: `${chartZoom * 100}%`, minWidth: '100%' }}>
-                <SeriesChart id="portfolio" data={chartData.rows} xKey="timestamp" timeAxis series={chartData.series} hidden={hiddenParts} dark={dark}
+                <SeriesChart id="portfolio" data={chartView.rows} xKey="timestamp" timeAxis series={chartView.series} hidden={hiddenParts} dark={dark}
                   format={value => formatMoney(value, baseCurrency)} axisFormat={moneyFormatters(baseCurrency).axis}
                   tickFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { hour: 'numeric', minute: '2-digit' } : rangeMode === 'MAX' || rangeMode.endsWith('Y') ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })}
                   labelFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} />
@@ -1297,7 +1319,9 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
               </p>
               <p>{selectedInvestments.length} holdings</p>
               {chartZoom > 1 && <p className="w-full sm:w-auto">Swipe sideways to inspect the enlarged chart.</p>}
+              {collectionNow && <p className="w-full">Card collection: the card tracker's value of your cards ({collectionNow.priced} of {collectionNow.count} priced{!portfolioHidden && portfolioValue > 0 && collectionNow.value > 0 ? `, ${Math.round(collectionNow.value / portfolioValue * 100)}% of your logged value` : ''}), at each day's market price.{collectionDays.length < 2 ? ' Its line fills in as daily prices are saved.' : ''}</p>}
             </div>
+
           </div>
         </div>
       </div>

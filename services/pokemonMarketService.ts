@@ -19,13 +19,37 @@ export function marketIdentityKey(card: PokemonTrackedCard): string {
   return JSON.stringify([card.language, card.catalogSetId, card.catalogId, card.set, card.number, card.name, card.englishSpeciesName, card.rarity]);
 }
 export const marketSnapshotKey = (card: PokemonTrackedCard) => `subtrack_pokemon_market_v1:${marketIdentityKey(card)}`;
-// The newest saved quote for the grade you own, from the snapshots PokemonMarketPanel keeps on this device.
-export function cachedOwnedQuote(card: PokemonTrackedCard): PokemonMarketQuote | null {
+// Free-source snapshots kept on this device: newest first, the latest one per day, up to 90 days.
+export function readMarketSnapshots(card: PokemonTrackedCard): PokemonMarketResult[] {
   try {
-    const snapshots = JSON.parse(localStorage.getItem(marketSnapshotKey(card)) || '[]');
-    const quotes: PokemonMarketQuote[] = Array.isArray(snapshots) && Array.isArray(snapshots[0]?.quotes) ? snapshots[0].quotes : [];
-    return quotes.find(quote => quote.grade === card.grade && quote.amount > 0) || null;
-  } catch { return null; }
+    const parsed = JSON.parse(localStorage.getItem(marketSnapshotKey(card)) || '[]');
+    return Array.isArray(parsed) ? parsed.filter(p => p && typeof p.fetchedAt === 'string' && Array.isArray(p.quotes) && Array.isArray(p.messages)) : [];
+  } catch { return []; }
+}
+// Adds a fetch to the history. A fetch with no quotes never replaces a day that had some. Throws if
+// the device cannot store it.
+export function saveMarketSnapshot(card: PokemonTrackedCard, result: PokemonMarketResult): PokemonMarketResult[] {
+  const current = readMarketSnapshots(card);
+  if (!result.quotes.length && current[0]?.quotes.length) return current;
+  const next = [result, ...current.filter(s => s.fetchedAt.slice(0, 10) !== result.fetchedAt.slice(0, 10))].slice(0, 90);
+  localStorage.setItem(marketSnapshotKey(card), JSON.stringify(next));
+  return next;
+}
+export const freeMarketDue = (card: PokemonTrackedCard, maxAgeMs = 12 * 60 * 60 * 1000) => {
+  const latest = readMarketSnapshots(card)[0];
+  return !latest || Date.now() - Date.parse(latest.fetchedAt) > maxAgeMs;
+};
+const ownedQuote = (card: PokemonTrackedCard, quotes: PokemonMarketQuote[]) => quotes.find(quote => quote.grade === card.grade && quote.amount > 0) || null;
+// The newest saved quote for the grade you own.
+export function cachedOwnedQuote(card: PokemonTrackedCard): PokemonMarketQuote | null {
+  return ownedQuote(card, readMarketSnapshots(card)[0]?.quotes || []);
+}
+// The owned grade's free-source price per day, oldest first, in the source's currency.
+export function freeMarketPoints(card: PokemonTrackedCard): Array<{ day: string; amount: number; currency: string; source: string }> {
+  return readMarketSnapshots(card).flatMap(snapshot => {
+    const quote = ownedQuote(card, snapshot.quotes);
+    return quote ? [{ day: snapshot.fetchedAt.slice(0, 10), amount: quote.amount, currency: quote.currency, source: quote.source }] : [];
+  }).reverse();
 }
 export async function fetchPokemonMarket(card: PokemonTrackedCard, signal?: AbortSignal): Promise<PokemonMarketResult> {
   const response = await fetch('/api/pokemon/market', {

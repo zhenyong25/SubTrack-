@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, ExternalLink, ImagePlus, Loader2, RotateCcw, X } from 'lucide-react';
+import { Award, ExternalLink, ImagePlus, Loader2, Minus, RotateCcw, TrendingDown, TrendingUp, X } from 'lucide-react';
+import type { PriceTrend } from '../services/pptPriceService';
 import { SLAB_PHOTO_SLOTS, slabPhoto, type PokemonTrackedCard, type SlabPhoto, type SlabPhotoSlot } from '../services/pokemonCardService';
 import { PHOTO_TYPES, photoStorageAvailable, uploadSlabPhoto } from '../services/pokemonPhotoService';
 
@@ -84,7 +85,16 @@ export function SlabPhotoFields({ card, urls, onUploaded, onRemove }: {
 }
 
 // One tile in the collection grid.
-export const CardTile: React.FC<{ card: PokemonTrackedCard; urls: Record<string, string>; price: string | null; onOpen: () => void }> = ({ card, urls, price, onOpen }) => {
+const TREND_STYLE = { up: ['text-emerald-600 dark:text-emerald-400', TrendingUp, '+'], down: ['text-red-500', TrendingDown, ''], flat: ['text-secondary', Minus, ''] } as const;
+export const TrendBadge: React.FC<{ trend: PriceTrend | null | undefined }> = ({ trend }) => {
+  if (!trend) return null;
+  const [color, Icon, sign] = TREND_STYLE[trend.direction];
+  const label = trend.direction === 'flat' ? 'Unchanged' : `${sign}${(trend.pct * 100).toFixed(1)}%`;
+  return <span className={`inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold tabular-nums ${color}`} title={`${label} since ${trend.since}`}>
+    <Icon size={12} aria-hidden />{label}<span className="font-semibold text-secondary">· {trend.days}d</span>
+  </span>;
+};
+export const CardTile: React.FC<{ card: PokemonTrackedCard; urls: Record<string, string>; price: string | null; trend?: PriceTrend | null; onOpen: () => void }> = ({ card, urls, price, trend, onOpen }) => {
   const image = coverImage(card, urls);
   const own = slabPhoto(card, 'front');
   return <button type="button" onClick={onOpen} aria-label={`${card.name}, ${card.grade}`}
@@ -99,7 +109,10 @@ export const CardTile: React.FC<{ card: PokemonTrackedCard; urls: Record<string,
       <p className="line-clamp-2 text-sm font-bold leading-snug text-textMain">{card.name}</p>
       <p className="truncate text-[11px] text-secondary">{[card.set, card.number && `#${card.number}`].filter(Boolean).join(' · ')}</p>
       <div className="mt-auto flex items-end justify-between gap-2 pt-2">
-        <span className={`whitespace-nowrap text-sm font-extrabold tabular-nums ${price ? 'text-textMain' : 'text-secondary font-semibold text-xs'}`}>{price || 'No price yet'}</span>
+        <span className="flex min-w-0 flex-col">
+          <span className={`whitespace-nowrap text-sm font-extrabold tabular-nums ${price ? 'text-textMain' : 'text-secondary font-semibold text-xs'}`}>{price || 'No price yet'}</span>
+          {price && <TrendBadge trend={trend} />}
+        </span>
         {card.certificate && <span className="truncate text-[10px] text-secondary">#{card.certificate}</span>}
       </div>
     </div>

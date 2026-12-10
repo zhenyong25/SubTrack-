@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ExternalLink, Loader2, Search, TrendingDown, TrendingUp } from 'lucide-react';
 import type { PokemonTrackedCard, PptMatch } from '../services/pokemonCardService';
+import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import { cachedPptPrices, fetchPptPrices, matchPptCard, matchPptCardById, parsePptId, pptLanguage, type PptCandidate, type PptPoint, type PptPrices } from '../services/pptPriceService';
 
 export interface Fx { currency: string; rate: number; live: boolean } // units of `currency` per USD
@@ -9,6 +10,29 @@ export const formatMoney = (usd: number, fx: Fx) => {
   try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: fx.currency, maximumFractionDigits: usd * fx.rate >= 1000 ? 0 : 2 }).format(usd * fx.rate); }
   catch { return `${(usd * fx.rate).toFixed(2)} ${fx.currency}`; }
 };
+// A quote in any currency, shown in your currency. `rates` holds live units-per-USD for other
+// currencies (useUsdRates); without one the app's fixed table is used.
+export const quoteToUsd = (amount: number, currency: string, fx: Fx, rates: Record<string, number> = {}) => {
+  const code = currency.toUpperCase();
+  const perUsd = code === 'USD' ? 1 : code === fx.currency ? fx.rate : rates[code] ?? fallbackRate(code).rate;
+  return amount / perUsd;
+};
+export const formatQuote = (amount: number, currency: string, fx: Fx, rates?: Record<string, number>) => formatMoney(quoteToUsd(amount, currency, fx, rates), fx);
+export const formatOriginal = (amount: number, currency: string) => {
+  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 2 }).format(amount); }
+  catch { return `${amount.toFixed(2)} ${currency}`; }
+};
+export function useUsdRates(currencies: string[]) {
+  const [rates, setRates] = useState<Record<string, number>>({});
+  const wanted = [...new Set(currencies.map(c => c.toUpperCase()))].filter(c => c !== 'USD').sort().join(',');
+  useEffect(() => {
+    let active = true;
+    Promise.all(wanted.split(',').filter(Boolean).map(async code => [code, (await fetchUsdRate(code)).rate] as const))
+      .then(list => { if (active) setRates(Object.fromEntries(list)); });
+    return () => { active = false; };
+  }, [wanted]);
+  return rates;
+}
 // Axis labels: already converted amounts, whole units, e.g. "SGD 54" / "$1.2K".
 const compactMoney = (amount: number, currency: string) => {
   try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, notation: amount >= 10000 ? 'compact' : 'standard', maximumFractionDigits: amount >= 100 ? 0 : 1 }).format(amount); }

@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, ExternalLink, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, LayoutGrid, Library, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { CARD_GRADES, latestPokemonPrices, safeMarketUrl, type PokemonTrackedCard, type PokemonPrice } from '../services/pokemonCardService';
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
 import { removeSlabPhotos, slabPhotoUrls } from '../services/pokemonPhotoService';
-import { cachedOwnedQuote } from '../services/pokemonMarketService';
-import { cachedPptPrices, fetchPptPrices, latestOwnedPoint } from '../services/pptPriceService';
+import { fetchPokemonMarket, freeMarketDue, saveMarketSnapshot } from '../services/pokemonMarketService';
+import { cachedPptPrices, fetchPptPrices, latestOwnedPoint, priceTrend } from '../services/pptPriceService';
 import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import PokemonPptPrices, { formatMoney, type Fx } from './PokemonPptPrices';
 import PokemonCardPicker from './PokemonCardPicker';
+import { PokemonSetsView } from './PokemonSetsView';
+import { PokemonSetDetail } from './PokemonSetDetail';
+import { announcePokemonCards, useCardValuation } from './usePokemonCollectionValue';
+import { SET_LANGUAGES, languageShort, setGroupKey, type SetInfo } from '../services/pokemonSetInfo';
 import PokemonMarketPanel from './PokemonMarketPanel';
 import { PokemonCollectionCharts } from './PokemonCollectionCharts';
 import { CardTile, GradeBadge, Modal, SlabPhotoFields, SlabViewer, psaCertUrl } from './PokemonSlabPhotos';
@@ -21,7 +25,8 @@ const blankCard = (): PokemonTrackedCard => ({ id: crypto.randomUUID(), name: ''
 const gradeValue = (grade: string) => grade === 'Raw' ? 0 : Number(grade.replace('PSA ', ''));
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => <label className="grid gap-1 text-xs font-bold text-secondary">{label}{children}</label>;
 const FILTERS = [{ id: 'All', label: 'All' }, { id: 'PSA', label: 'Slabs' }, { id: 'Raw', label: 'Raw' }];
-const SORTS = [{ id: 'added', label: 'Recently added' }, { id: 'name', label: 'Name' }, { id: 'grade', label: 'Grade' }];
+const SORTS = [{ id: 'added', label: 'Recently added' }, { id: 'name', label: 'Name' }, { id: 'grade', label: 'Grade' }, { id: 'value', label: 'Value' }];
+const SET_SORTS = [{ id: 'release', label: 'Newest set' }, { id: 'progress', label: 'Most complete' }, { id: 'value', label: 'Value' }, { id: 'name', label: 'Name' }];
 
 export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: string }) {
   const [store, setStore] = useState<Awaited<ReturnType<typeof openPokemonCardStore>> | null>(null);
@@ -34,6 +39,14 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const [sort, setSort] = useState('added');
+  const [view, setView] = useState<'cards' | 'sets'>('cards');
+  const [setsSort, setSetsSort] = useState('release');
+  const [language, setLanguage] = useState('All');
+  const [chosenSet, setChosenSet] = useState('All');
+  const [setsLanguage, setSetsLanguage] = useState('');
+  const [ownedOnly, setOwnedOnly] = useState(false);
+  const [openSet, setOpenSet] = useState<{ language: string; info: SetInfo } | null>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
   const [showRecorded, setShowRecorded] = useState(false);
   const [priceTick, setPriceTick] = useState(0); // re-read tile prices after the market panel fetches
   const [urls, setUrls] = useState<Record<string, string>>({}); // photo path -> signed link or local preview
@@ -52,6 +65,16 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     const today = new Date().toISOString().slice(0, 10);
     const due = cards.filter(card => card.ppt && cachedPptPrices(card)?.cachedOn !== today).slice(0, 10);
     void (async () => { for (const card of due) { try { await fetchPptPrices(card); setPriceTick(n => n + 1); } catch { break; } } })();
+    // Raw cards without a PokemonPriceTracker price are valued from the free sources: refresh any
+    // older than 12 hours, one at a time, at most 25 per visit. Each day's price is kept on this device.
+    // (Not aborted on cleanup: this runs once per visit, and a dev double-run would otherwise cancel it.)
+    const freeDue = cards.filter(card => card.grade === 'Raw' && !latestOwnedPoint(card) && card.name && freeMarketDue(card)).slice(0, 25);
+    void (async () => {
+      for (const card of freeDue) {
+        try { saveMarketSnapshot(card, await fetchPokemonMarket(card)); setPriceTick(n => n + 1); }
+        catch { /* skip this card; the next visit retries */ }
+      }
+    })();
   }, [store]);
 
   // Sign links for photos not shown yet. Signed links last an hour - longer than a typical visit.
@@ -84,6 +107,19 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save cards.'); return false; }
     finally { setBusy(false); }
   }
+  // + on a set page: add a raw copy at once. Adds queue up so quick taps never overwrite each other,
+  // and each new card gets its free-source price straight away.
+  const cardsRef = useRef(cards); cardsRef.current = cards;
+  const addQueue = useRef(Promise.resolve());
+  function quickAdd(card: PokemonTrackedCard) {
+    addQueue.current = addQueue.current.then(async () => {
+      if (!store) return;
+      const next = [...cardsRef.current, card];
+      try { const message = await store.save(next); cardsRef.current = next; setCards(next); setNotice(message); }
+      catch (e) { setError(e instanceof Error ? e.message : 'Could not save the card.'); return; }
+      fetchPokemonMarket(card).then(result => { saveMarketSnapshot(card, result); setPriceTick(n => n + 1); }).catch(() => {});
+    });
+  }
   async function remove(card: PokemonTrackedCard) {
     if (!window.confirm(`Delete ${card.name} and its price history?`)) return;
     if (await persist(cards.filter(c => c.id !== card.id))) { void removeSlabPhotos((card.photos || []).map(photo => photo.path)); setOpenId(null); }
@@ -93,21 +129,51 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     const a = document.createElement('a'); a.href = url; a.download = `pokemon-cards-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const visible = useMemo(() => {
+  // Value per card in USD for tiles, totals and charts: PokemonPriceTracker for the owned grade,
+  // else the free sources (raw cards mostly), converted at live rates where available.
+  const { valued, values } = useCardValuation(cards, fx, priceTick);
+  // Let the collection-value chart in Investments follow along.
+  useEffect(() => { if (store) announcePokemonCards(cards); }, [store, cards, priceTick]);
+  const trends = useMemo(() => Object.fromEntries(cards.map(card => [card.id, priceTrend(valued[card.id].points, card.grade)])), [cards, valued]);
+  const prices = useMemo(() => Object.fromEntries(cards.map(card => [card.id, values[card.id] !== null ? formatMoney(values[card.id]!, fx) : null])), [cards, values, fx]);
+
+  // Filters: search, grade and language apply to both views; the set filter narrows the card grid
+  // (the Sets view is the way to pick one).
+  const languages = useMemo(() => [...new Set(cards.map(card => card.language).filter(Boolean))].sort(), [cards]);
+  const currentLanguage = language === 'All' || languages.includes(language) ? language : 'All';
+  // The Sets view always shows one language: the main printings plus any you own, defaulting to
+  // the language most of your cards are in.
+  const setsTabs = useMemo(() => SET_LANGUAGES.filter(name => ['English', 'Japanese', 'Simplified Chinese', 'Traditional Chinese'].includes(name) || languages.includes(name)), [languages]);
+  const mostOwned = useMemo(() => { const counts = new Map<string, number>(); cards.forEach(card => counts.set(card.language, (counts.get(card.language) || 0) + 1)); return [...counts].filter(([name]) => setsTabs.includes(name)).sort((a, b) => b[1] - a[1])[0]?.[0] || 'English'; }, [cards, setsTabs]);
+  const currentSetsLanguage = setsTabs.includes(setsLanguage) ? setsLanguage : currentLanguage !== 'All' && setsTabs.includes(currentLanguage) ? currentLanguage : mostOwned;
+  const tabLanguages = view === 'sets' ? setsTabs : ['All', ...languages];
+  const activeLanguage = view === 'sets' ? currentSetsLanguage : currentLanguage;
+  const byGrade = useMemo(() => cards.filter(card => filter === 'All' || (filter === 'PSA' ? card.grade !== 'Raw' : card.grade === 'Raw')), [cards, filter]);
+  const matching = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = cards.filter(card => `${card.name} ${card.set} ${card.number} ${card.language} ${card.certificate}`.toLowerCase().includes(q)
-      && (filter === 'All' || (filter === 'PSA' ? card.grade !== 'Raw' : card.grade === 'Raw')));
+    return cards.filter(card => `${card.name} ${card.englishSpeciesName || ''} ${card.set} ${card.number} ${card.language} ${card.certificate}`.toLowerCase().includes(q)
+      && (filter === 'All' || (filter === 'PSA' ? card.grade !== 'Raw' : card.grade === 'Raw'))
+      && (currentLanguage === 'All' || card.language === currentLanguage));
+  }, [cards, query, filter, currentLanguage]);
+  const setOptions = useMemo(() => {
+    const options = new Map<string, { key: string; label: string; count: number }>();
+    cards.filter(card => currentLanguage === 'All' || card.language === currentLanguage).forEach(card => {
+      const key = setGroupKey(card);
+      const option = options.get(key) || { key, label: `${card.set || 'Unknown set'}${currentLanguage === 'All' && languages.length > 1 ? ` (${languageShort(card.language)})` : ''}`, count: 0 };
+      option.count += 1; options.set(key, option);
+    });
+    return [...options.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [cards, currentLanguage, languages.length]);
+  const currentSet = chosenSet === 'All' || setOptions.some(option => option.key === chosenSet) ? chosenSet : 'All';
+  const visible = useMemo(() => {
+    const list = matching.filter(card => currentSet === 'All' || setGroupKey(card) === currentSet);
     if (sort === 'name') return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    if (sort === 'value') return [...list].sort((a, b) => (values[b.id] ?? -1) - (values[a.id] ?? -1));
     if (sort === 'grade') return [...list].sort((a, b) => gradeValue(b.grade) - gradeValue(a.grade));
     return [...list].reverse(); // cards are appended as they are added
-  }, [cards, query, filter, sort]);
-  // Live value per card in USD (PokemonPriceTracker), for tiles and totals.
-  const values = useMemo(() => Object.fromEntries(cards.map(card => [card.id, latestOwnedPoint(card)?.amount ?? null])), [cards, priceTick]);
-  const prices = useMemo(() => Object.fromEntries(cards.map(card => {
-    if (values[card.id] !== null) return [card.id, formatMoney(values[card.id]!, fx)];
-    const quote = cachedOwnedQuote(card);
-    return [card.id, quote ? money(quote.amount, quote.currency) : null];
-  })), [cards, values, fx]);
+  }, [matching, currentSet, sort, values]);
+  const filtersActive = Boolean(query.trim()) || filter !== 'All' || currentLanguage !== 'All' || currentSet !== 'All';
+  const clearFilters = () => { setQuery(''); setFilter('All'); setLanguage('All'); setChosenSet('All'); };
   const slabs = cards.filter(card => card.grade !== 'Raw');
   const total = (list: PokemonTrackedCard[]) => list.reduce((sum, card) => sum + (values[card.id] ?? 0), 0);
   const slabTotal = total(slabs);
@@ -145,26 +211,55 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
       </div>
     </div>}
 
-    <PokemonCollectionCharts cards={cards} values={values} fx={fx} priceTick={priceTick} />
+    <PokemonCollectionCharts cards={cards} values={values} fx={fx} pointsFor={card => valued[card.id]?.points || []} />
 
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="relative min-w-[180px] flex-1">
-        <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary" />
-        <input className={`${input} pl-8`} aria-label="Search your cards" placeholder="Search name, set, number or cert" value={query} onChange={e => setQuery(e.target.value)} />
+    <div ref={toolbar} className="space-y-3 rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex shrink-0 gap-1 self-start rounded-xl border border-border bg-background p-1" role="group" aria-label="View">
+          {([['cards', 'Cards', LayoutGrid], ['sets', 'Sets', Library]] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id); setOpenSet(null); }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${view === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}><Icon size={13} />{label}</button>)}
+        </div>
+        {tabLanguages.length > 1 && <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 sm:justify-end [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Language">
+          {tabLanguages.map(name => { const active = name === activeLanguage; return <button key={name} type="button" role="tab" aria-selected={active}
+            onClick={() => { if (view === 'sets') { setSetsLanguage(name); setOpenSet(null); } else { setLanguage(name); setChosenSet('All'); } }}
+            className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-bold transition ${active ? 'bg-primary text-white shadow-sm' : 'bg-background text-secondary hover:text-textMain'}`}>{name === 'All' ? 'All languages' : name}</button>; })}
+        </div>}
       </div>
-      <div className="flex gap-1 rounded-xl border border-border bg-background p-1" role="group" aria-label="Show">
-        {FILTERS.map(option => <button key={option.id} type="button" aria-pressed={filter === option.id} onClick={() => setFilter(option.id)}
-          className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${filter === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{option.label}</button>)}
-      </div>
-      <select className={`${input} !w-auto text-xs font-semibold`} aria-label="Sort cards" value={sort} onChange={e => setSort(e.target.value)}>
-        {SORTS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-      </select>
+      {!(view === 'sets' && openSet) && <div className="flex flex-wrap items-center gap-3">
+        <div className="relative min-w-[220px] flex-1">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary" />
+          <input className={`${input} pl-8`} aria-label={view === 'sets' ? 'Search sets' : 'Search your cards'} placeholder={view === 'sets' ? 'Search sets or your cards in them' : 'Search name, set, number or cert'} value={query} onChange={e => setQuery(e.target.value)} />
+        </div>
+        <div className="flex gap-1 rounded-xl border border-border bg-background p-1" role="group" aria-label="Grade">
+          {FILTERS.map(option => <button key={option.id} type="button" aria-pressed={filter === option.id} onClick={() => setFilter(option.id)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${filter === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{option.label}</button>)}
+        </div>
+        {view === 'sets' && <div className="flex gap-1 rounded-xl border border-border bg-background p-1" role="group" aria-label="Which sets">
+          {([[false, 'All sets'], [true, 'My sets']] as const).map(([value, label]) => <button key={label} type="button" aria-pressed={ownedOnly === value} onClick={() => setOwnedOnly(value)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${ownedOnly === value ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{label}</button>)}
+        </div>}
+        {view === 'cards' && setOptions.length > 1 && <select className={`${input} !w-auto max-w-[16rem] truncate text-xs font-semibold`} aria-label="Filter by set" value={currentSet} onChange={e => setChosenSet(e.target.value)}>
+          <option value="All">All sets ({setOptions.length})</option>
+          {setOptions.map(option => <option key={option.key} value={option.key}>{option.label} · {option.count}</option>)}
+        </select>}
+        <select className={`${input} !w-auto text-xs font-semibold`} aria-label={view === 'sets' ? 'Sort sets' : 'Sort cards'} value={view === 'sets' ? setsSort : sort} onChange={e => view === 'sets' ? setSetsSort(e.target.value) : setSort(e.target.value)}>
+          {(view === 'sets' ? SET_SORTS : SORTS).map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </select>
+      </div>}
+      {view === 'cards' && <div className="flex items-center justify-between gap-2 text-xs text-secondary">
+        <span>{visible.length === cards.length ? `${cards.length} cards` : `${visible.length} of ${cards.length} cards`}</span>
+        {filtersActive && <button type="button" className="font-bold text-primary" onClick={clearFilters}>Clear filters</button>}
+      </div>}
     </div>
 
     {error && !draft && <p role="alert" className="text-sm text-red-500">{error}</p>}
 
-    {visible.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-      {visible.map(card => <CardTile key={card.id} card={card} urls={urls} price={prices[card.id]} onOpen={() => setOpenId(card.id)} />)}
+    {view === 'sets' && openSet ? <PokemonSetDetail key={`${openSet.language}|${openSet.info.id}`} language={openSet.language} info={openSet.info} cards={cards} values={values} fx={fx}
+      onBack={() => setOpenSet(null)} onQuickAdd={quickAdd} onOpenCard={id => setOpenId(id)} onAddWithDetails={card => openForm(card)} />
+    : view === 'sets' ? <PokemonSetsView cards={byGrade} values={values} fx={fx} language={activeLanguage} query={query} sort={setsSort} ownedOnly={ownedOnly}
+      onOpenSet={info => { setOpenSet({ language: activeLanguage, info }); window.scrollTo({ top: Math.max(0, (toolbar.current?.getBoundingClientRect().top ?? 0) + window.scrollY - 16), behavior: 'smooth' }); }} />
+    : visible.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+      {visible.map(card => <CardTile key={card.id} card={card} urls={urls} price={prices[card.id]} trend={trends[card.id]} onOpen={() => setOpenId(card.id)} />)}
     </div> : <div className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-secondary">
       {cards.length ? 'No cards match.' : <>Your collection is empty. <button type="button" className="font-bold text-primary" onClick={() => openForm(blankCard())}>Add your first card</button></>}
     </div>}
@@ -207,7 +302,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
             onMatch={match => persist(cards.map(c => c.id === open.id ? { ...c, ppt: match || undefined } : c))} />
           <details className="rounded-2xl border border-border">
             <summary className="cursor-pointer select-none px-4 py-3 text-xs font-bold text-secondary">Other free sources</summary>
-            <div className="px-2 pb-2"><PokemonMarketPanel key={open.id} card={open} /></div>
+            <div className="px-2 pb-2"><PokemonMarketPanel key={open.id} card={open} fx={fx} onPrices={() => setPriceTick(n => n + 1)} /></div>
           </details>
           <RecordedPrices card={open} open={showRecorded} onToggle={() => setShowRecorded(value => !value)} busy={busy}
             onDelete={id => { if (window.confirm('Delete this price observation?')) void persist(cards.map(c => c.id === open.id ? { ...c, prices: c.prices.filter(item => item.id !== id) } : c)); }} />

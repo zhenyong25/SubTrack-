@@ -10,12 +10,13 @@ export interface ChineseCatalogCard {
 export interface ChineseCatalogSet {
   id: string; name: string; cardCount: { total: number; official: number };
   cards: ChineseCatalogCard[]; sourceUrl: string;
+  releaseDate?: string; cover?: string; // the product's sale date and cover image
 }
 interface SourceCard {
   id: number; name: string; image?: string;
   details?: { collectionNumber?: string; cardName?: string; rarityText?: string; pokedexCode?: string };
 }
-interface SourceSet { id: number; commodityCode: string; name: string; cards: SourceCard[] }
+interface SourceSet { id: number; commodityCode: string; name: string; cards: SourceCard[]; salesDate?: string; image?: string }
 export function parseChineseCatalog(data: unknown): Map<string, ChineseCatalogSet> {
   if (!data || typeof data !== 'object' || !Array.isArray((data as { collections?: unknown }).collections)) throw new Error('The Chinese card catalog returned an invalid list.');
   const result = new Map<string, ChineseCatalogSet>();
@@ -40,7 +41,10 @@ export function parseChineseCatalog(data: unknown): Map<string, ChineseCatalogSe
     const prior = result.get(id);
     const unique = new Map([...(prior?.cards || []), ...cards].map(card => [card.id, card]));
     const merged = [...unique.values()];
-    result.set(id, { id, name: collection.name, cards: merged, cardCount: { total: merged.length, official: 0 }, sourceUrl: CHINESE_CATALOG_SOURCE });
+    const date = typeof collection.salesDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(collection.salesDate) ? collection.salesDate : undefined;
+    const cover = typeof collection.image === 'string' && /^img\/\d+\/[\w-]+\.(png|jpe?g|webp)$/.test(collection.image) ? `${imageBase}${collection.image}` : undefined;
+    result.set(id, { id, name: collection.name, cards: merged, cardCount: { total: merged.length, official: 0 }, sourceUrl: CHINESE_CATALOG_SOURCE,
+      releaseDate: [prior?.releaseDate, date].filter(Boolean).sort()[0], cover: prior?.cover || cover || merged.find(card => card.imageUrl)?.imageUrl });
   }
   return result;
 }
