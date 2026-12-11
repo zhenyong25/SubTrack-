@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import type { PokemonTrackedCard } from '../services/pokemonCardService';
-import { fetchSetIndex, fetchSetInfo, setGroupKey, type SetInfo } from '../services/pokemonSetInfo';
+import { fetchSetIndex, fetchSetInfo, hasNoCardList, setGroupKey, type SetInfo } from '../services/pokemonSetInfo';
 import { formatMoney, type Fx } from './PokemonPptPrices';
 
 // Investments > Pokémon > Sets: every set in one language, newest first. Sets you own cards from
@@ -53,10 +53,11 @@ const SetTile: React.FC<{ info: SetInfo; group?: SetGroup; fx: Fx; onOpen: () =>
   const total = info.total;
   const share = group && total ? Math.min(1, group.owned / total) : null;
   const date = releaseLabel(info.releaseDate);
-  return <button type="button" onClick={onOpen} aria-label={`${info.name}: ${group?.owned ?? 0}${total ? ` of ${total}` : ''} cards collected, open set`}
+  return <button type="button" onClick={onOpen} aria-label={`${info.name}: ${group?.owned ?? 0}${total ? ` of ${total}` : ''} cards collected${hasNoCardList(info) ? ', no card list yet' : ''}, open set`}
     className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface text-left transition hover:-translate-y-0.5 hover:border-primary hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
     <div className={`relative aspect-[2/1] transition ${group ? '' : 'opacity-55 grayscale group-hover:opacity-100 group-hover:grayscale-0'}`}>
       <SetPicture info={info} group={group} />
+      {hasNoCardList(info) && <span className="absolute left-2 top-2 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-slate-900">No card list</span>}
       {date && <span className="absolute right-2 top-2 rounded-full bg-slate-900/70 px-2 py-0.5 text-[10px] font-semibold text-white">{date}</span>}
       {share !== null && <div className="absolute inset-x-0 bottom-0 h-4 bg-white/70" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={group!.owned} aria-label="Set progress">
         <div className="h-full bg-primary" style={{ width: `${Math.max(share * 100, 2)}%` }} />
@@ -114,7 +115,7 @@ export const PokemonSetsView: React.FC<{
     if (sort === 'name') return shown.sort((a, b) => a.info.name.localeCompare(b.info.name));
     if (sort === 'value') return shown.sort((a, b) => (b.group?.value || 0) - (a.group?.value || 0) || (b.group?.owned || 0) - (a.group?.owned || 0));
     if (sort === 'progress') return shown.sort((a, b) => progress(b) - progress(a));
-    return shown.sort((a, b) => (b.info.releaseDate || '').localeCompare(a.info.releaseDate || ''));
+    return shown.sort((a, b) => (b.info.releaseDate || b.info.sortDate || '').localeCompare(a.info.releaseDate || a.info.sortDate || ''));
   }, [ready, groups, unlisted, extra, query, ownedOnly, sort]);
 
   if (!ready) return <div className="flex items-center justify-center gap-2 rounded-2xl border border-border p-10 text-sm text-secondary"><Loader2 size={16} className="animate-spin" />{language === 'Simplified Chinese' ? 'Loading Chinese sets. The first download may take a minute…' : 'Loading sets…'}</div>;

@@ -5,6 +5,8 @@ import { CHINESE_CATALOG_SOURCE } from '../services/chinesePokemonCatalog';
 
 const input = 'w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-textMain disabled:opacity-50';
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => <label className="grid gap-1 text-xs font-bold text-secondary">{label}{children}</label>;
+const noCardList = (set: CatalogSet) => set.available === 0;
+const setCount = (set: CatalogSet) => noCardList(set) ? 'No card list' : cardsLabel(set.available ?? set.cardCount.total);
 const cardsLabel = (count: number) => `${count} ${count === 1 ? 'card' : 'cards'}`;
 interface Props { card: PokemonTrackedCard; onChange: (patch: Partial<PokemonTrackedCard>) => void }
 const PokemonCardPicker: React.FC<Props> = ({ card, onChange }) => {
@@ -84,7 +86,7 @@ const PokemonCardPicker: React.FC<Props> = ({ card, onChange }) => {
         ? <div className="flex items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2">
           <div className="min-w-0 flex-1"><p className="text-xs font-bold text-secondary">Set</p><p className="truncate text-sm font-bold text-textMain">{selectedSet.name}</p></div>
           <span className="shrink-0 rounded-md bg-background px-1.5 py-0.5 font-mono text-[11px] text-secondary">{selectedSet.id}</span>
-          <span className="shrink-0 text-xs text-secondary">{cardsLabel(selectedSet.cardCount.total)}</span>
+          <span className="shrink-0 text-xs text-secondary">{setCount(selectedSet)}</span>
           <button type="button" className="shrink-0 text-xs font-bold text-primary" onClick={() => setBrowsingSets(true)}>Change</button>
         </div>
         : <div className="grid gap-1">
@@ -100,7 +102,7 @@ const PokemonCardPicker: React.FC<Props> = ({ card, onChange }) => {
               return <button key={s.id} type="button" data-set-id={s.id} aria-pressed={active} className={`flex w-full items-center gap-3 border-b border-border px-3 py-2 text-left text-sm last:border-b-0 hover:bg-primary/10 focus:bg-primary/10 focus:outline-none ${active ? 'bg-primary/10 font-bold text-primary' : 'text-textMain'}`} onClick={() => chooseSet(s)}>
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
                 <span className="shrink-0 rounded-md bg-border/50 px-1.5 py-0.5 font-mono text-[11px] font-normal text-secondary">{s.id}</span>
-                <span className="w-16 shrink-0 text-right text-xs font-normal text-secondary">{cardsLabel(s.cardCount.total)}</span>
+                <span className={`w-20 shrink-0 text-right text-xs ${noCardList(s) ? 'font-bold text-amber-600 dark:text-amber-400' : 'font-normal text-secondary'}`}>{setCount(s)}</span>
               </button>;
             })}
           </div>
@@ -113,7 +115,7 @@ const PokemonCardPicker: React.FC<Props> = ({ card, onChange }) => {
       {card.imageUrl && <img key={card.imageUrl} src={card.imageUrl} alt={card.name} className="h-28 w-20 object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} />}
       <div className="flex-1"><Field label={manual || missingCardList ? 'Card name' : 'Card name (from catalog)'}><input required readOnly={!manual && !missingCardList} className={input} maxLength={160} value={card.name} placeholder={manual || missingCardList ? 'Enter card name' : 'Select a set and find your card'} onChange={e => onChange({ name: e.target.value })} /></Field>{card.englishSpeciesName && <p className="mt-1 text-sm font-bold">English Pokémon name: {card.englishSpeciesName}</p>}{card.catalogId && <p className="mt-1 text-xs text-secondary">#{card.number} · {card.set} · {card.language}{card.rarity && ` · ${card.rarity}`}</p>}</div>
     </div>
-    {!manual && <p className="text-xs text-secondary">{language === 'zh-cn' ? <>Chinese card data from Pokémon Shanghai via <a className="underline" href={CHINESE_CATALOG_SOURCE} target="_blank" rel="noopener noreferrer">PTCG-CHS-Datasets</a>.</> : <>Catalog by <a className="underline" href="https://tcgdex.dev" target="_blank" rel="noopener noreferrer">TCGdex</a>.</>} Language coverage varies; some sets or cards may be missing.</p>}
+    {!manual && <p className="text-xs text-secondary">{language === 'zh-cn' ? <>Chinese card data from Pokémon Shanghai via <a className="underline" href={CHINESE_CATALOG_SOURCE} target="_blank" rel="noopener noreferrer">PTCG-CHS-Datasets</a>.</> : <>Catalog by <a className="underline" href="https://tcgdex.dev" target="_blank" rel="noopener noreferrer">TCGdex</a>{(language === 'ja' || language === 'zh-tw') && <> and the <a className="underline" href={language === 'ja' ? 'https://www.pokemon-card.com/card-search/' : 'https://asia.pokemon-card.com/tw/card-search/'} target="_blank" rel="noopener noreferrer">official card database</a></>}.</>} Language coverage varies; some sets or cards may be missing.</p>}
   </div>;
 };
 export default PokemonCardPicker;

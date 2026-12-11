@@ -67,7 +67,8 @@
     "test:agents": "node scripts/test-city-agents.mjs",
     "test:receivables": "node scripts/test-receivables.mjs",
     "test:cardmarket": "node scripts/test-card-market.mjs",
-    "build:pokemon-sets": "node scripts/build-pokemon-set-index.mjs"
+    "build:pokemon-sets": "node scripts/build-pokemon-set-index.mjs && npm run build:pokemon-cards",
+    "build:pokemon-cards": "node scripts/build-pokemon-card-lists.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.30.0",

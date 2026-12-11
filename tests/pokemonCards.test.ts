@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { latestPokemonPrices, safeMarketUrl, mergePokemonCards, type PokemonPrice, type PokemonTrackedCard } from '../services/pokemonCardService';
-import { searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
+import { searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, mergeSetIndex, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
 import { parseChineseCatalog, CHINESE_CATALOG_URL } from '../services/chinesePokemonCatalog';
 
 const price = (id: string, changes: Partial<PokemonPrice> = {}): PokemonPrice => ({ id, source: 'PriceCharting', grade: 'Raw', amount: 100, currency: 'USD', kind: 'Market estimate', date: '2026-10-01', url: '', ...changes });
@@ -48,6 +48,7 @@ test('catalog requests scope sets and card lists to the selected language and ca
   const urls: string[] = [];
   globalThis.fetch = (async url => {
     urls.push(String(url));
+    if (String(url).startsWith('/pokemon-sets/')) return new Response('', { status: 404 }); // works without the built index
     return new Response(JSON.stringify(String(url).endsWith('/sets') ? [{ id: 'SV2a', name: '151', cardCount: { total: 210, official: 165 } }] : { id: 'SV2a', name: '151', cards: catalog }), { status: 200 });
   }) as typeof fetch;
   try {
@@ -55,7 +56,28 @@ test('catalog requests scope sets and card lists to the selected language and ca
     const detail = await fetchPokemonSet('ja', sets[0].id);
     assert.equal(detail.cards.length, 3);
     await fetchPokemonSets('ja');
-    assert.deepEqual(urls, ['https://api.tcgdex.net/v2/ja/sets', 'https://api.tcgdex.net/v2/ja/sets/SV2a']);
+    assert.deepEqual(urls.filter(url => url.startsWith('https:')), ['https://api.tcgdex.net/v2/ja/sets', 'https://api.tcgdex.net/v2/ja/sets/SV2a']);
+  } finally { globalThis.fetch = originalFetch; }
+});
+test('the set index marks empty sets, adds missing ones and drops misfiled ones', () => {
+  const tcgdex = [['S6a', 69], ['ADV2', 53], ['CS1a', 101], ['new1', 80]].map(([id, total]) => ({ id: String(id), name: String(id), cardCount: { total: Number(total), official: Number(total) } }));
+  const index = [{ id: 'S6a', name: 'S6a', cards: 87, local: true }, { id: 'ADV2', name: 'ADV2', cards: 0 }, { id: 'M7', name: 'M7', cards: 78, local: true }];
+  const sets = mergeSetIndex(tcgdex, index, 'ja');
+  assert.deepEqual(sets.map(set => [set.id, set.available, set.cardCount.total]), [['S6a', 87, 87], ['ADV2', 0, 53], ['new1', undefined, 80], ['M7', 78, 78]]);
+  assert.equal(mergeSetIndex(tcgdex, [], 'ja').length, 4); // no index, nothing hidden
+});
+test('a set saved in the app is read from there, with official card images', async () => {
+  const originalFetch = globalThis.fetch;
+  const imageUrl = 'https://asia.pokemon-card.com/tw/card-img/tw00009771.png';
+  globalThis.fetch = (async url => {
+    const path = String(url);
+    if (path === '/pokemon-sets/zh-tw.json') return new Response(JSON.stringify({ sets: [{ id: 'SM5+', name: 'SM5+', cards: 1, local: true }] }));
+    if (path === '/pokemon-cards/zh-tw/SM5p.json') return new Response(JSON.stringify({ id: 'SM5+', name: 'SM5+', cardCount: { total: 1, official: 50 }, cards: [{ id: 'SM5+-001', localId: '001', name: '毒薔薇', imageUrl }] }));
+    throw new Error(`unexpected request ${path}`);
+  }) as typeof fetch;
+  try {
+    const detail = await fetchPokemonSet('zh-tw', 'SM5+');
+    assert.equal(cardThumbnail(detail.cards[0]), imageUrl);
   } finally { globalThis.fetch = originalFetch; }
 });
 test('failed catalog calls can be retried instead of caching the error', async () => {

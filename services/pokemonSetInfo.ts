@@ -1,11 +1,13 @@
 import type { PokemonTrackedCard } from './pokemonCardService';
-import { POKEMON_LANGUAGES, fetchPokemonSet } from './pokemonCatalogService';
+import { POKEMON_LANGUAGES, fetchBuiltSetIndex, fetchPokemonSet } from './pokemonCatalogService';
 import { fetchChineseCatalog } from './chinesePokemonCatalog';
 
 // Sets for the Sets view: every set in a language, with its logo or a cover card, release date
 // and card count. TCGdex languages come from public/pokemon-sets/<code>.json (built by
-// scripts/build-pokemon-set-index.mjs); Simplified Chinese from its dataset in the browser.
-export interface SetInfo { id: string; name: string; logo?: string; banner?: string; cover?: string; releaseDate?: string; total?: number }
+// scripts/build-pokemon-set-index.mjs and build-pokemon-card-lists.mjs); Simplified Chinese from its dataset in the browser.
+export interface SetInfo { id: string; name: string; logo?: string; banner?: string; cover?: string; releaseDate?: string; total?: number; cards?: number; sortDate?: string }
+// No card list anywhere yet: cards of this set can only be entered by hand.
+export const hasNoCardList = (info: Pick<SetInfo, 'cards'>) => info.cards === 0;
 
 // Cards from the same printing language and set belong together. Catalog cards group by set code;
 // manually entered ones by the set name they were given.
@@ -24,9 +26,8 @@ export function fetchSetIndex(language: string): Promise<SetInfo[]> {
   if (!indexes.has(code)) {
     const load = code === 'zh-cn'
       ? fetchChineseCatalog().then(catalog => [...catalog.values()].map(set => ({ id: set.id, name: set.name, cover: set.cover, releaseDate: set.releaseDate, total: set.cardCount.total || undefined })))
-      : fetch(`/pokemon-sets/${code}.json`).then(response => { if (!response.ok) throw new Error('The set list is unavailable.'); return response.json(); })
-        .then(data => Array.isArray(data?.sets) ? data.sets as SetInfo[] : []);
-    const sorted = load.then(sets => [...sets].sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || '') || a.name.localeCompare(b.name)));
+      : fetchBuiltSetIndex(code) as Promise<SetInfo[]>;
+    const sorted = load.then(sets => [...sets].sort((a, b) => (b.releaseDate || b.sortDate || '').localeCompare(a.releaseDate || a.sortDate || '') || a.name.localeCompare(b.name)));
     sorted.catch(() => indexes.delete(code)); // let a later visit retry
     indexes.set(code, sorted);
   }

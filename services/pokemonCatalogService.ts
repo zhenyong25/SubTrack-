@@ -11,6 +11,7 @@ export interface CatalogSet {
   logo?: string; releaseDate?: string; // TCGdex only
   verifiedPrintings?: number;
   cardListUnavailable?: boolean;
+  available?: number; // cards actually listed; unknown when absent
   referenceUrl?: string;
   sourceUrl?: string;
 }
@@ -24,6 +25,44 @@ async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
   cache.set(path, data);
   return data;
 }
+// The built set index (scripts/build-pokemon-set-index.mjs, then build-pokemon-card-lists.mjs):
+// `cards` is how many cards the set's list holds, `local` marks a list saved in public/pokemon-cards
+// because TCGdex has none (or only part of it).
+export interface SetIndexEntry { id: string; name: string; logo?: string; banner?: string; cover?: string; releaseDate?: string; sortDate?: string; total?: number; cards?: number; local?: boolean }
+const indexes = new Map<string, Promise<SetIndexEntry[]>>();
+export function fetchBuiltSetIndex(code: string): Promise<SetIndexEntry[]> {
+  if (!indexes.has(code)) {
+    const load = fetch(`/pokemon-sets/${encodeURIComponent(code)}.json`).then(response => { if (!response.ok) throw new Error('The set list is unavailable.'); return response.json(); })
+      .then(data => Array.isArray(data?.sets) ? data.sets as SetIndexEntry[] : []);
+    load.catch(() => indexes.delete(code)); // let a later visit retry
+    indexes.set(code, load);
+  }
+  return indexes.get(code)!;
+}
+// TCGdex's sets with what the index knows: how many cards each really lists, and the sets only the
+// index has. TCGdex also files empty Simplified Chinese products (CS…) under Japanese and
+// Traditional Chinese; those are left out.
+export function mergeSetIndex(sets: CatalogSet[], index: SetIndexEntry[], language: string): CatalogSet[] {
+  const byId = new Map(index.map(entry => [entry.id, entry]));
+  const listed = sets.filter(set => !((language === 'ja' || language === 'zh-tw') && index.length && /^CS[\dA]/.test(set.id) && !byId.has(set.id)));
+  const ids = new Set(listed.map(set => set.id));
+  const added = index.filter(entry => entry.local && !ids.has(entry.id)).map(entry => ({ id: entry.id, name: entry.name, cardCount: { total: entry.cards || 0, official: 0 }, available: entry.cards }));
+  return [...listed.map(set => {
+    const entry = byId.get(set.id);
+    if (!entry) return set;
+    return { ...set, name: entry.name || set.name, available: entry.cards, cardCount: entry.local ? { ...set.cardCount, total: entry.cards || 0 } : set.cardCount };
+  }), ...added];
+}
+async function fetchLocalSet(language: string, setId: string, signal?: AbortSignal): Promise<CatalogSetDetail> {
+  const path = `/pokemon-cards/${encodeURIComponent(language)}/${encodeURIComponent(setId.replace(/\+/g, 'p'))}.json`;
+  if (cache.has(path)) return cache.get(path) as CatalogSetDetail;
+  const response = await fetch(path, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error('This set\'s card list is unavailable. Retry or use manual entry.');
+  const data = await response.json();
+  if (!Array.isArray(data?.cards)) throw new Error('This set has no card list available. Try manual entry.');
+  cache.set(path, data);
+  return data;
+}
 export async function fetchPokemonSets(language: string, signal?: AbortSignal): Promise<CatalogSet[]> {
   if (language === 'zh-cn') {
     const catalog = await fetchChineseCatalog(signal);
@@ -31,7 +70,8 @@ export async function fetchPokemonSets(language: string, signal?: AbortSignal): 
   }
   const data = await request<CatalogSet[]>(`${encodeURIComponent(language)}/sets`, signal);
   if (!Array.isArray(data)) throw new Error('The catalog returned an invalid set list.');
-  return data;
+  // The index only adds to the list, so the picker works without it.
+  return mergeSetIndex(data, await fetchBuiltSetIndex(language).catch(() => []), language);
 }
 export async function fetchPokemonSet(language: string, setId: string, signal?: AbortSignal): Promise<CatalogSetDetail> {
   if (language === 'zh-cn') {
@@ -39,6 +79,8 @@ export async function fetchPokemonSet(language: string, setId: string, signal?: 
     if (!set) throw new Error('This set is not in the Chinese catalog. Check the printed product code.');
     return set;
   }
+  const entry = (await fetchBuiltSetIndex(language).catch(() => [])).find(set => set.id === setId);
+  if (entry?.local) return fetchLocalSet(language, setId, signal);
   const data = await request<CatalogSetDetail>(`${encodeURIComponent(language)}/sets/${encodeURIComponent(setId)}`, signal);
   if (!Array.isArray(data.cards)) throw new Error('This set has no card list available. Try manual entry.');
   return data;
@@ -71,8 +113,9 @@ export function searchCatalogCards(cards: CatalogCard[], query: string): Catalog
 export function catalogImageUrl(image?: string): string | undefined {
   return image?.startsWith('https://assets.tcgdex.net/') ? `${image}/low.webp` : undefined;
 }
+const CARD_IMAGE_SOURCES = ['https://raw.githubusercontent.com/duanxr/PTCG-CHS-Datasets/main/img/', 'https://www.pokemon-card.com/assets/images/card_images/', 'https://asia.pokemon-card.com/tw/card-img/'];
 export function cardThumbnail(card: CatalogCard): string | undefined {
-  return card.imageUrl?.startsWith('https://raw.githubusercontent.com/duanxr/PTCG-CHS-Datasets/main/img/') ? card.imageUrl : catalogImageUrl(card.image);
+  return CARD_IMAGE_SOURCES.some(source => card.imageUrl?.startsWith(source)) ? card.imageUrl : catalogImageUrl(card.image);
 }
 const speciesNames = new Map<number, string>();
 export async function fetchEnglishSpeciesName(number: number, signal?: AbortSignal): Promise<string | undefined> {

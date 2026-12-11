@@ -5,6 +5,8 @@ on:
     branches:
       - main
   pull_request:
+  # Started by refresh-pokemon-cards.yml: commits made by a workflow don't trigger this one.
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
@@ -36,7 +38,7 @@ jobs:
         run: npm run build
 
       - name: Validate Cloudflare config
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "Missing secret CLOUDFLARE_ACCOUNT_ID"
@@ -48,7 +50,7 @@ jobs:
           fi
 
       - name: Deploy to Cloudflare Workers
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
