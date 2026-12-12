@@ -133,7 +133,7 @@ Feature migrations live in the root as `supabase_*.sql`. They are incremental mi
 | Loans and receivables | [Loan schema](supabase_loans_schema.sql), [money owed to me](docs/receivables.md) |
 | Savings and insurance | [Savings setup](docs/savings-goals.md), [insurance setup](docs/insurance.md) |
 | Tax records and NOAs | [Tax schema](supabase_tax_schema.sql); NOA files use the existing private `account-statements` bucket under the signed-in user's `tax/` folder. |
-| Crypto, Pokémon, and poker | [Crypto schema](supabase_crypto_schema.sql), [Pokémon setup](docs/pokemon-cards.md), [Pokémon extras](supabase_pokemon_extras_schema.sql), [poker schema](supabase_poker_schema.sql) |
+| Crypto, Pokémon, and poker | [Crypto schema](supabase_crypto_schema.sql), [Pokémon setup](docs/pokemon-cards.md), [Pokémon extras](supabase_pokemon_extras_schema.sql), [poker schema](supabase_poker_schema.sql), [poker hand histories](supabase_poker_hands_schema.sql) |
 | My City | [City setup and behavior](docs/finance-world.md), [save schema](supabase_city_game_schema.sql) |
 | Tags and notifications | [Search/tags](docs/global-search.md), [notification schema](supabase_notifications_schema.sql), [push subscriptions](supabase_push_subscriptions_schema.sql) |
 

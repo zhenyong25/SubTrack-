@@ -28,7 +28,10 @@ export const rangeStart = (range: PokerRange, today: string): string | undefined
   return date.toISOString().slice(0, 10);
 };
 
+// All time means every row, so it always matches the bankroll (even a row dated after today,
+// for example from a time-zone shift). The other ranges end today.
 export const inRange = (date: string, range: PokerRange, today: string) => {
+  if (range === 'all') return true;
   const start = rangeStart(range, today);
   const day = dayOf(date);
   return (!start || day >= start) && day <= today;

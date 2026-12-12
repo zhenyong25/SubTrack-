@@ -1,6 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, Pencil, Plus, Trash2, Trophy, Wallet, X, Coins } from 'lucide-react';
+import { ArrowRight, ArrowUpDown, BarChart3, CalendarDays, Hand, LayoutDashboard, ListOrdered, Pencil, RefreshCw, Plus, Search, SlidersHorizontal, Trash2, Trophy, Upload, Wallet, X, Coins, Club, Crosshair, Crown, Diamond, Flame, Gem, Heart, Layers, Moon, Rocket, Spade, Sun, Zap } from 'lucide-react';
+import PokerAnalysisView from './PokerAnalysisView';
+import PokerHandsView from './PokerHandsView';
+import PokerCashAnalysisView from './PokerCashAnalysisView';
+import CashSessionSyncDialog from './CashSessionSyncDialog';
+import { isHandSession } from '../services/pokerCashAnalysis';
+import PokerImportDialog from './PokerImportDialog';
 import { CURRENCIES } from '../types';
 import type { PokerCashSession, PokerMttBankrollEventType, PokerMttBankrollTransaction, PokerMttTournament } from '../types';
 import { fallbackRate, fetchUsdRate, type FxRate } from '../services/fxService';
@@ -33,9 +39,12 @@ export interface PokerPanelProps {
   sessions: PokerCashSession[];
   bankroll: PokerMttBankrollTransaction[];
   onSaveTournament: (tournament: PokerMttTournament) => void;
+  onImportTournaments?: (tournaments: PokerMttTournament[]) => void;
+  onNotify?: (message: string) => void;
   onDeleteTournament: (tournamentId: string) => void;
   onSaveSession: (session: PokerCashSession) => void;
   onDeleteSession: (sessionId: string) => void;
+  onSyncSessions?: (sessions: PokerCashSession[], removeIds: string[]) => void | Promise<void>;
   onSaveBankrollEvent: (event: PokerMttBankrollTransaction) => void;
   onDeleteBankrollEvent: (eventId: string) => void;
   baseCurrency?: string; // the default currency deposits are sent in
@@ -43,14 +52,21 @@ export interface PokerPanelProps {
 
 
 type View = 'overview' | 'tournaments' | 'cash' | 'bankroll';
+type SubView = 'results' | 'analysis' | 'hands';
 type FormKind = 'tournament' | 'cash' | 'bankroll';
 
-const VIEWS: { id: View; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'tournaments', label: 'Tournaments' },
-  { id: 'cash', label: 'Cash games' },
-  { id: 'bankroll', label: 'Bankroll' },
+const VIEWS: { id: View; label: string; Icon: React.ElementType }[] = [
+  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+  { id: 'tournaments', label: 'Tournaments', Icon: Trophy },
+  { id: 'cash', label: 'Cash games', Icon: Coins },
+  { id: 'bankroll', label: 'Bankroll', Icon: Wallet },
 ];
+// Tournaments and Cash games each open on their logged results, with the imported-file
+// analysis and the hand-history review as sub-tabs.
+const SUB_VIEWS: Record<'tournaments' | 'cash', { id: SubView; label: string; Icon: React.ElementType }[]> = {
+  tournaments: [{ id: 'results', label: 'Results', Icon: ListOrdered }, { id: 'analysis', label: 'Analysis', Icon: BarChart3 }, { id: 'hands', label: 'Hands', Icon: Hand }],
+  cash: [{ id: 'results', label: 'Sessions', Icon: CalendarDays }, { id: 'analysis', label: 'Analysis', Icon: BarChart3 }, { id: 'hands', label: 'Hands', Icon: Hand }],
+};
 const RANGES: PokerRange[] = ['all', 'ytd', '90d', '30d'];
 const PERIODS: { id: PokerPeriod; label: string }[] = [{ id: 'week', label: 'Weekly' }, { id: 'month', label: 'Monthly' }, { id: 'year', label: 'Yearly' }];
 const RESULTS = [{ id: 'all', label: 'All results' }, { id: 'winning', label: 'Winning' }, { id: 'losing', label: 'Losing' }, { id: 'even', label: 'Break-even' }];
@@ -90,7 +106,7 @@ const Stat: React.FC<{ label: string; value: string; note?: string; valueTone?: 
   </div>
 );
 
-const Segmented = <T extends string>({ options, value, onChange, label }: { options: { id: T; label: string }[]; value: T; onChange: (value: T) => void; label: string }) => (
+const Segmented = <T extends string>({ options, value, onChange, label }: { options: { id: T; label: string; Icon?: React.ElementType }[]; value: T; onChange: (value: T) => void; label: string }) => (
   <div role="group" aria-label={label} className="flex flex-wrap gap-1 rounded-xl bg-background p-1">
     {options.map(option => (
       <button
@@ -98,9 +114,21 @@ const Segmented = <T extends string>({ options, value, onChange, label }: { opti
         type="button"
         aria-pressed={value === option.id}
         onClick={() => onChange(option.id)}
-        className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${value === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}
+        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${value === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}
       >
-        {option.label}
+        {option.Icon && <option.Icon size={13} aria-hidden className="shrink-0" />}{option.label}
+      </button>
+    ))}
+  </div>
+);
+
+// The second level under Tournaments and Cash games: underlined tabs, lighter than the main switch.
+const SubTabs = <T extends string>({ options, value, onChange, label }: { options: { id: T; label: string; Icon?: React.ElementType }[]; value: T; onChange: (value: T) => void; label: string }) => (
+  <div role="group" aria-label={label} className="flex gap-5 border-b border-border">
+    {options.map(option => (
+      <button key={option.id} type="button" aria-pressed={value === option.id} onClick={() => onChange(option.id)}
+        className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-0.5 pb-2 text-sm font-bold transition-colors ${value === option.id ? 'border-primary text-primary' : 'border-transparent text-secondary hover:text-textMain'}`}>
+        {option.Icon && <option.Icon size={14} aria-hidden className="shrink-0" />}{option.label}
       </button>
     ))}
   </div>
@@ -127,6 +155,72 @@ const IconButton: React.FC<{ label: string; onClick: () => void; children: React
   </button>
 );
 
+// Each tournament gets a logo: the icon comes from words in its name (turbo, deepstack, sunday...),
+// the colour from its name without the buy-in, so "Daily Monster Stack" and "Daily Monster Stack $5"
+// share one logo and different series look different.
+const TOURNAMENT_ICONS: { match: RegExp; Icon: React.ElementType }[] = [
+  { match: /\b(turbo|hyper|speed|rapid|blitz)\b/, Icon: Zap },
+  { match: /\b(deep ?stack|monster|stack|big stack)\b/, Icon: Layers },
+  { match: /\b(main event|championship|high roller|millions|major|series)\b/, Icon: Crown },
+  { match: /\b(sunday|saturday|weekend|weekly)\b/, Icon: Sun },
+  { match: /\b(night|midnight|late|owl)\b/, Icon: Moon },
+  { match: /\b(daily|day)\b/, Icon: CalendarDays },
+  { match: /\b(satellite|qualifier|ticket|step)\b/, Icon: Rocket },
+  { match: /\b(freeroll|free)\b/, Icon: Gem },
+  { match: /\b(hot|fire|flame|heat)\b/, Icon: Flame },
+  { match: /\b(bounty|bounties|knockout|ko|pko|hunters?|progressive)\b/, Icon: Crosshair },
+];
+const SUIT_ICONS: React.ElementType[] = [Spade, Club, Diamond, Heart];
+const LOGO_TONES = [
+  'bg-violet-500/15 text-violet-600 dark:text-violet-300',
+  'bg-sky-500/15 text-sky-600 dark:text-sky-300',
+  'bg-amber-500/15 text-amber-600 dark:text-amber-300',
+  'bg-rose-500/15 text-rose-600 dark:text-rose-300',
+  'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+  'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300',
+  'bg-orange-500/15 text-orange-600 dark:text-orange-300',
+  'bg-teal-500/15 text-teal-600 dark:text-teal-300',
+  'bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-300',
+];
+const tournamentSeries = (name: string) => name.toLowerCase().replace(/[$€£¥]\s*\d[\d,.]*|\d[\d,.]*\s*(usd|\$)/g, ' ').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+const hashText = (text: string) => [...text].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7);
+const TournamentLogo: React.FC<{ name: string }> = ({ name }) => {
+  const series = tournamentSeries(name);
+  const hash = hashText(series || name);
+  const Icon = TOURNAMENT_ICONS.find(entry => entry.match.test(series))?.Icon || SUIT_ICONS[hash % SUIT_ICONS.length];
+  return (
+    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${LOGO_TONES[hash % LOGO_TONES.length]}`} aria-hidden>
+      <Icon size={18} strokeWidth={2.25} />
+    </span>
+  );
+};
+// Cash sessions: the icon follows the game (Hold'em a spade, Omaha a diamond...), the colour the
+// game and venue together, and sessions built from hand histories show a hand.
+const GAME_ICONS: { match: RegExp; Icon: React.ElementType }[] = [
+  { match: /\b(omaha|plo|plo\d|big o)\b/, Icon: Diamond },
+  { match: /\b(short ?deck|6\+|six plus)\b/, Icon: Club },
+  { match: /\b(mixed|horse|dealer s choice|stud|razz|draw)\b/, Icon: Heart },
+  { match: /\b(hold ?em|holdem|nlh|nl|lhe|texas)\b/, Icon: Spade },
+  { match: /\b(spin|jackpot|lottery)\b/, Icon: Gem },
+  { match: /\b(fast|zoom|rush|fold|turbo)\b/, Icon: Zap },
+];
+const SessionLogo: React.FC<{ game?: string; venue?: string; fromHands?: boolean }> = ({ game = '', venue = '', fromHands }) => {
+  const text = tournamentSeries(`${game} ${venue}`);
+  const hash = hashText(text || 'cash');
+  const Icon = fromHands && !game ? Hand : GAME_ICONS.find(entry => entry.match.test(tournamentSeries(game)))?.Icon || Coins;
+  return (
+    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${LOGO_TONES[hash % LOGO_TONES.length]}`} aria-hidden>
+      <Icon size={18} strokeWidth={2.25} />
+    </span>
+  );
+};
+// Gold, silver and bronze for the podium; any other cash gets a plain emerald trophy.
+const PODIUM: Record<number, { label: string; className: string }> = {
+  1: { label: '1st', className: 'bg-yellow-400/20 text-yellow-600 dark:text-yellow-300' },
+  2: { label: '2nd', className: 'bg-slate-300/25 text-slate-600 dark:text-slate-200' },
+  3: { label: '3rd', className: 'bg-orange-700/20 text-orange-700 dark:text-orange-300' },
+};
+
 const EmptyState: React.FC<{ text: string; action: string; onAction: () => void }> = ({ text, action, onAction }) => (
   <div className="rounded-xl bg-background p-6 text-center">
     <p className="text-xs text-secondary">{text}</p>
@@ -138,9 +232,14 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
   const { tournaments, sessions, bankroll } = props;
   const today = todayLocal();
   const [view, setView] = useState<View>('overview');
+  const [subView, setSubView] = useState<Record<'tournaments' | 'cash', SubView>>({ tournaments: 'results', cash: 'results' });
+  const [cashFocus, setCashFocus] = useState<string | undefined>();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [range, setRange] = useState<PokerRange>('all');
   const [period, setPeriod] = useState<PokerPeriod>('month');
   const [form, setForm] = useState<{ kind: FormKind; id?: string } | null>(null);
+  const [importing, setImporting] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [chartMode, setChartMode] = useState<'cumulative' | 'period'>('cumulative');
@@ -187,6 +286,7 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
   const rateFor = (currency: string) => (currency === 'USD' ? { rate: 1, live: true } : rates[currency] || fallbackRate(currency));
   const homeRate = home ? rateFor(home) : undefined;
 
+  const inRangeDate = useCallback((date: string) => inRange(date, range, today), [range, today]);
   const rangedTournaments = useMemo(() => tournaments.filter(t => inRange(t.tournamentDate, range, today)), [tournaments, range, today]);
   const rangedSessions = useMemo(() => sessions.filter(s => inRange(s.sessionDate, range, today)), [sessions, range, today]);
   const filteredTournaments = useMemo(() => filterPokerTournaments(tournaments, range, today, tournamentFilters), [tournaments, range, today, tournamentFilters]);
@@ -329,11 +429,52 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
     </button>
   );
 
+  const importButton = props.onImportTournaments && (
+    <button type="button" onClick={() => setImporting(true)} className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-bold text-textMain hover:border-primary/50">
+      <Upload size={14} />Import GG
+    </button>
+  );
+
   const showMore = (total: number) => total > LIST_LIMIT && (
     <button type="button" onClick={() => setShowAll(value => !value)} className="mt-3 w-full rounded-xl border border-border py-2 text-xs font-bold text-secondary hover:text-textMain">
       {showAll ? 'Show fewer' : `Show all ${total}`}
     </button>
   );
+  // One row: range, search, a Filters button that opens the rarer filters, sort, then actions.
+  type ToolbarSelect = { label: string; value: string; neutral: string; options: { id: string; label: string }[]; onChange: (value: string) => void };
+  const filterToolbar = (config: { search: { label: string; value: string; onChange: (value: string) => void }; selects: ToolbarSelect[]; sort: { label: string; value: string; onChange: (value: string) => void }; onReset: () => void; actions: React.ReactNode }) => {
+    const active = config.selects.filter(item => item.value !== item.neutral).length;
+    const compactSelect = (item: { label: string; value: string; options: { id: string; label: string }[]; onChange: (value: string) => void }, highlight = false) => (
+      <select aria-label={item.label} title={item.label} value={item.value} onChange={event => item.onChange(event.target.value)}
+        className={`min-w-0 rounded-lg border bg-background px-2 py-1.5 text-xs font-semibold text-textMain ${highlight ? 'border-primary/60' : 'border-border'}`}>
+        {item.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+      </select>
+    );
+    return (
+      <div className="poker-full-width space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {rangeFilter}
+          <label className="relative min-w-0 flex-1 sm:max-w-[15rem]">
+            <span className="sr-only">{config.search.label}</span>
+            <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-secondary" aria-hidden />
+            <input aria-label={config.search.label} type="search" value={config.search.value} onChange={event => config.search.onChange(event.target.value)} placeholder="Search name, notes, date…" className="w-full rounded-lg border border-border bg-background py-1.5 pl-7 pr-2 text-xs text-textMain placeholder:text-secondary" />
+          </label>
+          <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${filtersOpen || active ? 'border-primary/60 text-primary' : 'border-border text-secondary hover:text-textMain'}`}>
+            <SlidersHorizontal size={13} aria-hidden />Filters{active > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-white">{active}</span>}
+          </button>
+          <span className="inline-flex items-center gap-1 text-secondary"><ArrowUpDown size={13} aria-hidden />{compactSelect({ ...config.sort, options: SORTS })}</span>
+          {(active > 0 || config.search.value) && <button type="button" onClick={config.onReset} className="text-xs font-semibold text-secondary hover:text-textMain">Reset</button>}
+          <div className="ml-auto flex flex-wrap items-center gap-2">{config.actions}</div>
+        </div>
+        {filtersOpen && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-background p-2" role="group" aria-label="Filters">
+            {config.selects.map(item => <React.Fragment key={item.label}>{compactSelect(item, item.value !== item.neutral)}</React.Fragment>)}
+          </div>
+        )}
+      </div>
+    );
+  };
   const filterSelect = (label: string, value: string, options: { id: string; label: string }[], onChange: (value: string) => void) => <label className="min-w-0 space-y-1 text-[10px] font-semibold text-secondary">{label}<select aria-label={label} value={value} onChange={event => onChange(event.target.value)} className="block w-full min-w-0 rounded-lg border border-border bg-background p-2 text-xs text-textMain">{options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>;
   const searchInput = (label: string, value: string, onChange: (value: string) => void) => <label className="min-w-0 space-y-1 text-[10px] font-semibold text-secondary">{label}<input aria-label={label} type="search" value={value} onChange={event => onChange(event.target.value)} placeholder="Name, notes, date…" className="block w-full min-w-0 rounded-lg border border-border bg-background p-2 text-xs text-textMain" /></label>;
 
@@ -455,22 +596,26 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
   );
 
   const sortedTournaments = filteredTournaments;
+  const tournamentCashes = sortedTournaments.filter(isInTheMoney).length;
   const tournamentsView = (
     <div className="poker-two-column" data-poker-view="tournaments">
-      <div className="poker-full-width flex flex-wrap items-center justify-between gap-2">
-        {rangeFilter}
-        <div className="flex items-center gap-3"><button type="button" onClick={() => setTournamentFilters({ search: '', result: 'all', sort: 'newest', format: 'all', buyIn: 'all' })} className="text-xs font-semibold text-secondary">Reset filters</button>{addButton('tournament', 'Log tournament')}</div>
-      </div>
-      <div className="poker-full-width grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-        {searchInput('Search tournaments', tournamentFilters.search, search => setTournamentFilters(current => ({ ...current, search })))}
-        {filterSelect('Tournament result', tournamentFilters.result, [...RESULTS, { id: 'itm', label: 'In the money' }, { id: 'missed', label: 'No end reward' }], result => setTournamentFilters(current => ({ ...current, result: result as PokerFilters['result'] })))}
-        {filterSelect('Tournament format', tournamentFilters.format || 'all', [{ id: 'all', label: 'All formats' }, { id: 'bounty', label: 'Bounty / knockout' }, { id: 'regular', label: 'Regular' }], format => setTournamentFilters(current => ({ ...current, format: format as PokerFilters['format'] })))}
-        {filterSelect('Buy-in per entry', tournamentFilters.buyIn || 'all', [{ id: 'all', label: 'All buy-ins' }, { id: 'micro', label: '$5 or less' }, { id: 'low', label: 'Over $5 to $20' }, { id: 'higher', label: 'Over $20' }], buyIn => setTournamentFilters(current => ({ ...current, buyIn: buyIn as PokerFilters['buyIn'] })))}
-        {filterSelect('Sort tournaments', tournamentFilters.sort, SORTS, sort => setTournamentFilters(current => ({ ...current, sort: sort as PokerFilters['sort'] })))}
-      </div>
+      {filterToolbar({
+        search: { label: 'Search tournaments', value: tournamentFilters.search, onChange: search => setTournamentFilters(current => ({ ...current, search })) },
+        selects: [
+          { label: 'Tournament result', value: tournamentFilters.result, neutral: 'all', options: [...RESULTS, { id: 'itm', label: 'In the money' }, { id: 'missed', label: 'No end reward' }], onChange: result => setTournamentFilters(current => ({ ...current, result: result as PokerFilters['result'] })) },
+          { label: 'Tournament format', value: tournamentFilters.format || 'all', neutral: 'all', options: [{ id: 'all', label: 'All formats' }, { id: 'bounty', label: 'Bounty / knockout' }, { id: 'regular', label: 'Regular' }], onChange: format => setTournamentFilters(current => ({ ...current, format: format as PokerFilters['format'] })) },
+          { label: 'Buy-in per entry', value: tournamentFilters.buyIn || 'all', neutral: 'all', options: [{ id: 'all', label: 'All buy-ins' }, { id: 'micro', label: '$5 or less' }, { id: 'low', label: 'Over $5 to $20' }, { id: 'higher', label: 'Over $20' }], onChange: buyIn => setTournamentFilters(current => ({ ...current, buyIn: buyIn as PokerFilters['buyIn'] })) },
+        ],
+        sort: { label: 'Sort tournaments', value: tournamentFilters.sort, onChange: sort => setTournamentFilters(current => ({ ...current, sort: sort as PokerFilters['sort'] })) },
+        onReset: () => setTournamentFilters({ search: '', result: 'all', sort: 'newest', format: 'all', buyIn: 'all' }),
+        actions: <>{importButton}{addButton('tournament', 'Log tournament')}</>,
+      })}
       <div className="poker-analysis space-y-3">{tournamentTiles}{profitChart}</div>
       <div className={`${BOX} poker-log`}>
-        <h4 className="text-sm font-bold text-textMain">Tournament log <span className="ml-1 text-xs font-normal text-secondary">{sortedTournaments.length} / {rangedTournaments.length}</span></h4>
+        <div className="flex flex-wrap items-center gap-2">
+          <h4 className="flex items-center gap-1.5 text-sm font-bold text-textMain"><Trophy size={16} className="text-yellow-500" aria-hidden />Tournament log <span className="ml-1 text-xs font-normal text-secondary">{sortedTournaments.length} / {rangedTournaments.length}</span></h4>
+          {tournamentCashes > 0 && <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-yellow-400/15 px-2 py-0.5 text-[10px] font-bold text-yellow-600 dark:text-yellow-300" title="Tournaments in this list where you finished in the money"><Trophy size={11} aria-hidden />{tournamentCashes.toLocaleString()} cashed</span>}
+        </div>
         <p className="mt-0.5 text-xs text-secondary">A reward means you finished in the money. Bounties are counted in winnings, not ITM.</p>
         {sortedTournaments.length === 0 ? (
           <div className="mt-3"><EmptyState text={tournaments.length ? 'No tournaments match this selection.' : 'No tournaments logged yet.'} action="Log tournament" onAction={() => openForm('tournament')} /></div>
@@ -478,13 +623,19 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
           <ul className="poker-log-list mt-3 divide-y divide-border">
             {(showAll ? sortedTournaments : sortedTournaments.slice(0, LIST_LIMIT)).map(t => {
               const profit = tournamentProfit(t);
+              const podium = t.placement ? PODIUM[t.placement] : undefined;
               return (
                 <li key={t.id} className="flex items-center gap-3 py-3">
+                  <TournamentLogo name={t.tournamentName} />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="truncate text-sm font-bold text-textMain">{t.tournamentName}</p>
                       {(t.isBounty || t.bountyUsd > 0) && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400">Bounty</span>}
-                      {isInTheMoney(t) && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">ITM{t.placement ? ` · #${t.placement}` : ''}</span>}
+                      {isInTheMoney(t) && (
+                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${podium ? podium.className : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'}`}>
+                          <Trophy size={10} aria-hidden />{podium ? podium.label : `ITM${t.placement ? ` · #${t.placement}` : ''}`}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-secondary">
                       {shortDate(t.tournamentDate)} · {t.entries > 1 ? `${t.entries} × ${usd(buyInPerEntry(t))} = ${usd(t.buyInUsd)}` : `${usd(t.buyInUsd)} buy-in`}
@@ -510,20 +661,24 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
   const sortedSessions = filteredSessions;
   const cashView = (
     <div className="poker-two-column" data-poker-view="cash">
-      <div className="poker-full-width flex flex-wrap items-center justify-between gap-2">
-        {rangeFilter}
-        <div className="flex items-center gap-3"><button type="button" onClick={() => setCashFilters({ search: '', result: 'all', sort: 'newest', game: '', venue: '' })} className="text-xs font-semibold text-secondary">Reset filters</button>{addButton('cash', 'Log session')}</div>
-      </div>
-      <div className="poker-full-width grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-        {searchInput('Search cash sessions', cashFilters.search, search => setCashFilters(current => ({ ...current, search })))}
-        {filterSelect('Cash-game result', cashFilters.result, RESULTS, result => setCashFilters(current => ({ ...current, result: result as PokerFilters['result'] })))}
-        {filterSelect('Cash game', cashFilters.game || '', [{ id: '', label: 'All games' }, ...[...new Set<string>(sessions.map((row: PokerCashSession) => row.game).filter((value: string | undefined): value is string => Boolean(value)))].sort().map(game => ({ id: game, label: game }))], game => setCashFilters(current => ({ ...current, game })))}
-        {filterSelect('Cash venue', cashFilters.venue || '', [{ id: '', label: 'All venues' }, ...[...new Set<string>(sessions.map((row: PokerCashSession) => row.venue).filter((value: string | undefined): value is string => Boolean(value)))].sort().map(venue => ({ id: venue, label: venue }))], venue => setCashFilters(current => ({ ...current, venue })))}
-        {filterSelect('Sort cash sessions', cashFilters.sort, SORTS, sort => setCashFilters(current => ({ ...current, sort: sort as PokerFilters['sort'] })))}
-      </div>
+      {filterToolbar({
+        search: { label: 'Search cash sessions', value: cashFilters.search, onChange: search => setCashFilters(current => ({ ...current, search })) },
+        selects: [
+          { label: 'Cash-game result', value: cashFilters.result, neutral: 'all', options: RESULTS, onChange: result => setCashFilters(current => ({ ...current, result: result as PokerFilters['result'] })) },
+          { label: 'Cash game', value: cashFilters.game || '', neutral: '', options: [{ id: '', label: 'All games' }, ...[...new Set<string>(sessions.map((row: PokerCashSession) => row.game).filter((value: string | undefined): value is string => Boolean(value)))].sort().map(game => ({ id: game, label: game }))], onChange: game => setCashFilters(current => ({ ...current, game })) },
+          { label: 'Cash venue', value: cashFilters.venue || '', neutral: '', options: [{ id: '', label: 'All venues' }, ...[...new Set<string>(sessions.map((row: PokerCashSession) => row.venue).filter((value: string | undefined): value is string => Boolean(value)))].sort().map(venue => ({ id: venue, label: venue }))], onChange: venue => setCashFilters(current => ({ ...current, venue })) },
+        ],
+        sort: { label: 'Sort cash sessions', value: cashFilters.sort, onChange: sort => setCashFilters(current => ({ ...current, sort: sort as PokerFilters['sort'] })) },
+        onReset: () => setCashFilters({ search: '', result: 'all', sort: 'newest', game: '', venue: '' }),
+        actions: <>{props.onSyncSessions && (
+          <button type="button" onClick={() => setSyncing(true)} className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-bold text-textMain hover:border-primary/50">
+            <RefreshCw size={14} />Sessions from hands
+          </button>
+        )}{addButton('cash', 'Log session')}</>,
+      })}
       <div className="poker-analysis space-y-3">{cashTiles}{profitChart}</div>
       <div className={`${BOX} poker-log`}>
-        <h4 className="text-sm font-bold text-textMain">Session log <span className="ml-1 text-xs font-normal text-secondary">{sortedSessions.length} / {rangedSessions.length}</span></h4>
+        <h4 className="flex items-center gap-1.5 text-sm font-bold text-textMain"><Coins size={16} className="text-sky-500" aria-hidden />Session log <span className="ml-1 text-xs font-normal text-secondary">{sortedSessions.length} / {rangedSessions.length}</span></h4>
         <p className="mt-0.5 text-xs text-secondary">Total bought in for the session (rebuys included) and what you left with.</p>
         {sortedSessions.length === 0 ? (
           <div className="mt-3"><EmptyState text={sessions.length ? 'No sessions match this selection.' : 'No cash sessions logged yet.'} action="Log session" onAction={() => openForm('cash')} /></div>
@@ -534,8 +689,12 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
               const title = [s.game, s.venue].filter(Boolean).join(' · ') || 'Cash session';
               return (
                 <li key={s.id} className="flex items-center gap-3 py-3">
+                  <SessionLogo game={s.game} venue={s.venue} fromHands={isHandSession(s)} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-textMain">{title}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-sm font-bold text-textMain">{title}</p>
+                      {isHandSession(s) && <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary" title="Built from your imported hand histories"><Hand size={10} aria-hidden />From hands</span>}
+                    </div>
                     <p className="mt-0.5 text-[11px] text-secondary">
                       {shortDate(s.sessionDate)} · in {usd(s.buyInUsd)} · out {usd(s.cashOutUsd)}{s.durationHours ? ` · ${s.durationHours}h` : ''}
                     </p>
@@ -790,10 +949,19 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
         <Segmented label="Poker view" options={VIEWS} value={view} onChange={switchView} />
       </div>
       {view === 'overview' && overview}
-      {view === 'tournaments' && tournamentsView}
-      {view === 'cash' && cashView}
+      {(view === 'tournaments' || view === 'cash') && (
+        <SubTabs label={view === 'tournaments' ? 'Tournament view' : 'Cash game view'} options={SUB_VIEWS[view]} value={subView[view]} onChange={next => { setSubView(current => ({ ...current, [view]: next })); if (view === 'cash') setCashFocus(undefined); }} />
+      )}
+      {view === 'tournaments' && subView.tournaments === 'results' && tournamentsView}
+      {view === 'tournaments' && subView.tournaments === 'analysis' && <PokerAnalysisView tournaments={rangedTournaments} rangeFilter={rangeFilter} dark={dark} onImport={props.onImportTournaments ? () => setImporting(true) : undefined} />}
+      {view === 'tournaments' && subView.tournaments === 'hands' && <PokerHandsView game="mtt" tournaments={tournaments} rangeFilter={rangeFilter} inRange={inRangeDate} onNotify={props.onNotify} dark={dark} />}
+      {view === 'cash' && subView.cash === 'results' && cashView}
+      {view === 'cash' && subView.cash === 'analysis' && <PokerCashAnalysisView logged={rangedSessions} onBuildSessions={props.onSyncSessions ? () => setSyncing(true) : undefined} rangeFilter={rangeFilter} inRange={inRangeDate} onNotify={props.onNotify} dark={dark} onReviewSession={id => { setCashFocus(id); setSubView(current => ({ ...current, cash: 'hands' })); }} />}
+      {view === 'cash' && subView.cash === 'hands' && <PokerHandsView game="cash" tournaments={tournaments} rangeFilter={rangeFilter} inRange={inRangeDate} onNotify={props.onNotify} dark={dark} focusSession={cashFocus} />}
       {view === 'bankroll' && bankrollView}
       {modal}
+      {syncing && props.onSyncSessions && <CashSessionSyncDialog sessions={sessions} onSync={props.onSyncSessions} onClose={() => setSyncing(false)} />}
+      {importing && props.onImportTournaments && <PokerImportDialog existing={tournaments} onImport={props.onImportTournaments} onClose={() => setImporting(false)} />}
     </section>
   );
 };

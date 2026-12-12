@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import type { Session } from '@supabase/supabase-js';
 import { cloudSync } from './services/cloudSyncService';
 import { muteAnnouncements, onDataChanged, setSyncAccount } from './services/crossTabSync';
-import { PiggyBank, Search, CheckCircle, Plus, Landmark, TrendingUp, Wallet, HandCoins, CandlestickChart, Building2 } from 'lucide-react';
+import { PiggyBank, Search, CheckCircle, Plus, Landmark, TrendingUp, Wallet, HandCoins, Building2 } from 'lucide-react';
 import FinanceWorld from './components/FinanceWorld';
 import AuthScreen from './components/AuthScreen';
 import Dashboard from './components/Dashboard';
@@ -22,7 +22,6 @@ import CardsTab from './components/CardsTab';
 import IncomeTab from './components/IncomeTab';
 import ExpenseTab from './components/ExpenseTab';
 import InvestmentTab from './components/InvestmentTab';
-import TradeTab from './components/TradeTab';
 import { deleteAccountStatement, deleteInvestmentHolding, deleteInvestmentTransaction, deletePaymentCard, downloadAccountStatement, uploadAccountStatement } from './services/appDataService';
 import CashFlowTab from './components/CashFlowTab';
 import DebtsTab from './components/DebtsTab';
@@ -43,7 +42,6 @@ enum Tab {
   Expenses = 'Expenses',
   Income = 'Income',
   Investment = 'Investment',
-  Trade = 'Trade',
   CashFlow = 'CashFlow',
   Debts = 'Debts',
   Goals = 'Goals',
@@ -936,6 +934,25 @@ function App() {
     else showToast(`${exists ? 'Updated' : 'Logged'} ${tournament.tournamentName}`);
   };
 
+  // Bulk import (GG tournament summaries): one save and one message for the whole batch. Entries
+  // with an existing id are hand-logged tournaments the import linked; they replace the old copy.
+  const handleImportPokerTournaments = async (input: PokerMttTournament[]) => {
+    if (input.length === 0) return;
+    const investmentId = input.some(item => !item.investmentId) ? await ensurePokerHoldingId() : '';
+    const incoming = new Map(input.map(item => [item.id, item.investmentId ? item : { ...item, investmentId }]));
+    const linked = pokerMttTournaments.filter(item => incoming.has(item.id)).length;
+    const kept = pokerMttTournaments.map(item => incoming.get(item.id) || item);
+    const added = [...incoming.values()].filter(item => !pokerMttTournaments.some(existing => existing.id === item.id));
+    const updated = [...kept, ...added];
+    setPokerMttTournaments(updated);
+    const failure = await savePokerMttTournaments(updated);
+    if (failure) reportSyncFailure(failure);
+    else {
+      const message = [added.length && `imported ${added.length} tournament${added.length === 1 ? '' : 's'}`, linked && `linked ${linked} you'd logged`].filter(Boolean).join(', ');
+      showToast(message.charAt(0).toUpperCase() + message.slice(1));
+    }
+  };
+
   const handleDeletePokerTournament = async (tournamentId: string) => {
     const updated = pokerMttTournaments.filter(item => item.id !== tournamentId);
     setPokerMttTournaments(updated);
@@ -952,6 +969,27 @@ function App() {
     const failure = await savePokerCashSessions(updated);
     if (failure) reportSyncFailure(failure);
     else showToast(exists ? 'Session updated.' : 'Session logged.');
+  };
+
+  // Cash sessions built from imported hand histories: add or update them, and remove the
+  // ones the person chose to replace (stale hand-built sessions, or ones logged by hand).
+  const handleSyncPokerSessions = async (incoming: PokerCashSession[], removeIds: string[]) => {
+    if (incoming.length === 0 && removeIds.length === 0) return;
+    const investmentId = incoming.some(item => !item.investmentId) ? await ensurePokerHoldingId() : '';
+    const byId = new Map(incoming.map(item => [item.id, item.investmentId ? item : { ...item, investmentId }]));
+    const removed = new Set(removeIds);
+    const kept = pokerCashSessions.filter(item => !removed.has(item.id)).map(item => byId.get(item.id) || item);
+    const added = [...byId.values()].filter(item => !pokerCashSessions.some(existing => existing.id === item.id));
+    const updated = [...kept, ...added];
+    setPokerCashSessions(updated);
+    let failure = await savePokerCashSessions(updated);
+    for (const id of removeIds) failure = (await deletePokerCashSession(id, updated)) || failure;
+    if (failure) reportSyncFailure(failure);
+    else {
+      const changed = incoming.length - added.length;
+      const message = [added.length && `added ${added.length} session${added.length === 1 ? '' : 's'} from your hands`, changed && `updated ${changed}`, removeIds.length && `removed ${removeIds.length}`].filter(Boolean).join(', ');
+      showToast(message.charAt(0).toUpperCase() + message.slice(1));
+    }
   };
 
   const handleDeletePokerSession = async (sessionId: string) => {
@@ -989,6 +1027,17 @@ function App() {
     const failure = await saveCryptoSources(updated);
     if (failure) reportSyncFailure(failure);
     else showToast(exists ? `Updated ${source.label}` : `Added ${source.label} - scanning…`);
+  };
+
+  // Several sources at once (e.g. the amounts invested for every wallet), saved in one write.
+  const handleSaveCryptoSources = async (changed: CryptoSource[]) => {
+    if (!changed.length) return;
+    const byId = new Map(changed.map(source => [source.id, source]));
+    const updated = cryptoSources.map(item => byId.get(item.id) || item);
+    setCryptoSources(updated);
+    const failure = await saveCryptoSources(updated);
+    if (failure) reportSyncFailure(failure);
+    else showToast(`Saved the amount invested for ${changed.length} wallet${changed.length === 1 ? '' : 's'} and exchange${changed.length === 1 ? '' : 's'}`);
   };
 
   const handleDeleteCryptoSource = async (sourceId: string) => {
@@ -1429,16 +1478,10 @@ function App() {
             />
         )}
 
-        {activeTab === Tab.Trade && (
-            <TradeTab
-                holdingSymbols={portfolioHoldings.filter(holding => holding.kind === 'Stocks' && holding.symbol).map(holding => holding.symbol!)}
-                onNotify={showToast}
-            />
-        )}
-
         {activeTab === Tab.Investment && (
         <InvestmentTab
                 baseCurrency={userProfile.currency}
+                onNotify={showToast}
                 investments={portfolioHoldings}
                 accounts={investmentAccounts}
                 onSaveAccount={handleSaveInvestmentAccount}
@@ -1457,15 +1500,18 @@ function App() {
                     sessions: pokerCashSessions,
                     bankroll: pokerMttBankrollTransactions,
                     onSaveTournament: handleSavePokerTournament,
+                    onImportTournaments: handleImportPokerTournaments,
                     onDeleteTournament: handleDeletePokerTournament,
                     onSaveSession: handleSavePokerSession,
                     onDeleteSession: handleDeletePokerSession,
+                    onSyncSessions: handleSyncPokerSessions,
                     onSaveBankrollEvent: handleSavePokerBankrollEvent,
                     onDeleteBankrollEvent: handleDeletePokerBankrollEvent,
                 }}
                 crypto={{
                     sources: cryptoSources,
                     onSaveSource: handleSaveCryptoSource,
+                    onSaveSources: handleSaveCryptoSources,
                     onDeleteSource: handleDeleteCryptoSource,
                 }}
             />
@@ -1610,22 +1656,6 @@ function App() {
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12l5-5 4 4 9-9" /><path d="M21 7v5h-5" /></svg>
           </div>
           <span className="app-nav-label">Investments</span>
-        </button>
-        <button
-          aria-label="Trade (beta)"
-          aria-current={activeTab === Tab.Trade ? 'page' : undefined}
-          onClick={() => setActiveTab(Tab.Trade)}
-          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Trade ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
-        >
-          <div className={`relative p-1 rounded-lg ${activeTab === Tab.Trade ? 'bg-primary/10' : 'bg-transparent'}`}>
-            <CandlestickChart size={20} />
-            {/* Icon-only nav (phones): a small beta mark; the desktop label carries its own pill. */}
-            <span className="absolute -right-1.5 -top-1 rounded-full bg-amber-500 px-1 text-[8px] font-black leading-[12px] text-white lg:hidden" aria-hidden="true">β</span>
-          </div>
-          <span className="app-nav-label">
-            Trade
-            <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 py-px align-middle text-[9px] font-black uppercase tracking-wide text-white">Beta</span>
-          </span>
         </button>
         <button
           aria-label="Net worth"
