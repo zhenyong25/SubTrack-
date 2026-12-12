@@ -5,6 +5,7 @@ import CryptoCoinIcon, { CoinLogos } from './CryptoCoinIcon';
 import type { CryptoSource, CryptoTransaction, CryptoTransactionType } from '../types';
 import { historyCoverage, historySyncedAt, loadCryptoTransactions, saveCryptoTransactions, syncExchangeHistory, type SyncProgress } from '../services/cryptoHistoryService';
 import { dedupeSpotImports, parseBinanceSpotReport, readSpotReport, spotReportOffset } from '../services/binanceSpotImport';
+import { parseHtxTradeReport } from '../services/htxTradeImport';
 import { cryptoFlows, fiatCashInUsd, fiatFlows, fiatMovements, withdrawalAddress } from '../services/cryptoHistorySummary';
 import { historyFxKey, historyUsdRates } from '../services/cryptoHistoryFx';
 import { pastPriceId, pastPricesFor } from '../services/cryptoPastPrices';
@@ -75,6 +76,7 @@ const CryptoHistoryDialog: React.FC<Props> = ({ source, heldAssets, valueUsd, ow
   const isBinance = !source.exchange || source.exchange === 'binance';
   const exchangeName = source.exchange ? EXCHANGES[source.exchange].name : 'the exchange';
   const isCoinbase = source.exchange === 'coinbase';
+  const isHtx = source.exchange === 'htx';
   const [items, setItems] = useState<CryptoTransaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState<SyncProgress | null>(null);
@@ -85,7 +87,8 @@ const CryptoHistoryDialog: React.FC<Props> = ({ source, heldAssets, valueUsd, ow
   const [coverage, setCoverage] = useState(() => historyCoverage(source.id));
   const [pair, setPair] = useState('');
   const [spotFile, setSpotFile] = useState<File>();
-  const [reportOffset, setReportOffset] = useState('+00:00');
+  // HTX exports show Beijing time (UTC+8) unless the time column says otherwise.
+  const [reportOffset, setReportOffset] = useState(source.exchange === 'htx' ? '+08:00' : '+00:00');
   const [importing, setImporting] = useState(false);
   const [assetSearch, setAssetSearch] = useState('');
   const matchPair = pair.trim().toUpperCase().match(/^([A-Z0-9]{1,16})\s*\/\s*([A-Z0-9]{1,16})$/);
@@ -144,7 +147,8 @@ const CryptoHistoryDialog: React.FC<Props> = ({ source, heldAssets, valueUsd, ow
     setImporting(true);
     setNotice(null);
     try {
-      const parsed = parseBinanceSpotReport(await readSpotReport(spotFile), source.id, reportOffset);
+      const csvs = await readSpotReport(spotFile);
+      const parsed = isHtx ? parseHtxTradeReport(csvs, source.id, reportOffset) : parseBinanceSpotReport(csvs, source.id, reportOffset);
       const known = new Set(items.map(item => item.id));
       const merged = new Map([...items, ...parsed].map(item => [item.id, item]));
       const additions = dedupeSpotImports([...merged.values()]).filter(item => !known.has(item.id));
@@ -313,7 +317,7 @@ const CryptoHistoryDialog: React.FC<Props> = ({ source, heldAssets, valueUsd, ow
             {!syncedAt && !syncing && <p className="text-[11px] text-secondary">{isBinance ? 'The first sync reads everything back to 2017 and takes a few minutes.' : isCoinbase ? 'The first sync reads every Coinbase account\'s full history - buys, sells, converts, sends, rewards and bank transfers.' : `The first sync reads every crypto deposit and withdrawal ${exchangeName} still keeps.`} Later syncs only read what's new.</p>}
           </div>
           {!isBinance && !isCoinbase && (
-            <p className="rounded-xl bg-background p-3 text-[11px] text-secondary">{exchangeName} shares crypto deposits and withdrawals through its API, which is what a return needs: money in and out of the account. It doesn't share card, bank or P2P purchases, so if you bought crypto there with cash, add what you paid to the amount invested yourself.</p>
+            <p className="rounded-xl bg-background p-3 text-[11px] text-secondary">{exchangeName} shares crypto deposits and withdrawals through its API, which is what a return needs: money in and out of the account. It doesn't share card, bank or P2P purchases, so if you bought crypto there with cash, add what you paid to the amount invested yourself.{isHtx ? ' Spot trades come from HTX\'s trade export: see Import HTX spot trades below.' : ''}</p>
           )}
           {progress && (
             <div className="rounded-xl border border-primary/20 bg-primary/5 p-3" role="status" aria-live="polite">
@@ -570,6 +574,37 @@ const CryptoHistoryDialog: React.FC<Props> = ({ source, heldAssets, valueUsd, ow
           )}
 
           {/* Filling gaps in the records */}
+          {isHtx && (
+            <details className="group rounded-2xl border border-border p-4 text-xs text-secondary" data-htx-import>
+              <summary className="flex cursor-pointer list-none items-center gap-2 font-bold text-textMain [&::-webkit-details-marker]:hidden">
+                <ChevronRight size={14} className="shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+                <Upload size={14} className="shrink-0 text-primary" aria-hidden="true" />Import HTX spot trades · {items.filter(item => item.type === 'trade').length} trades
+              </summary>
+              <p className="mt-2">HTX's API only shares the last 120 days of trades, so older spot and margin trades come from its export:</p>
+              <ol className="mt-1 list-inside list-decimal space-y-0.5">
+                <li>On htx.com, open <span className="font-semibold text-textMain">Orders → Spot &amp; Margin</span> (Order History or Details) and choose <span className="font-semibold text-textMain">Export</span>. This covers the last four months.</li>
+                <li>For older trades, use the same page's option to apply for your <span className="font-semibold text-textMain">full history</span>; HTX prepares it and sends a file to download.</li>
+                <li>Pick the trade file here (CSV, or a ZIP of CSVs; save an Excel file as CSV first). English and Chinese exports both work.</li>
+              </ol>
+              <a href="https://www.htx.com/" target="_blank" rel="noreferrer" className="mt-1 inline-block font-semibold text-primary underline">Open htx.com</a>
+              <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
+                <label className="grid min-w-0 gap-1">HTX trade export (CSV or ZIP)
+                  <input type="file" accept=".csv,.zip,.txt" disabled={syncing || importing}
+                    className="max-w-full rounded-lg border border-dashed border-border bg-background p-1.5 text-textMain file:mr-2 file:rounded-md file:border-0 file:bg-surface file:px-2 file:py-1 file:text-xs file:font-bold file:text-textMain"
+                    onChange={event => setSpotFile(event.target.files?.[0])} />
+                </label>
+                <label className="grid gap-1">Times are in UTC
+                  <input value={reportOffset} onChange={event => setReportOffset(event.target.value)} disabled={importing}
+                    className="w-24 rounded-lg border border-border bg-background px-2 py-1.5 text-textMain" />
+                </label>
+              </div>
+              <button type="button" disabled={!spotFile || loading || importing || syncing} onClick={() => void importSpot()}
+                className="mt-3 flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 font-bold text-white disabled:opacity-50">
+                {importing ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}{importing ? 'Importing…' : 'Import HTX trades'}
+              </button>
+              <p className="mt-2">Importing the same file twice adds nothing new. Deposits and withdrawals still come from Sync.</p>
+            </details>
+          )}
           {isBinance && (
             <div className="grid gap-3 md:grid-cols-2">
               <details className="group rounded-2xl border border-border p-4 text-xs text-secondary">

@@ -41,7 +41,7 @@ export function spotReportOffset(filename: string) {
 }
 
 export async function readSpotReport(file: File) {
-  if (file.size > FILE_LIMIT) throw new Error('Choose a Binance CSV or ZIP smaller than 2 MB.');
+  if (file.size > FILE_LIMIT) throw new Error('Choose a CSV or ZIP smaller than 2 MB.');
   if (!/\.zip$/i.test(file.name)) return [await file.text()];
   const { unzipSync, strFromU8 } = await import('fflate');
   let size = 0;

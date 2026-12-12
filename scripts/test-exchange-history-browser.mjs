@@ -152,6 +152,20 @@ createRoot(document.getElementById('root')).render(<CryptoHistoryDialog source={
   assert.equal(again[0].stopAt, 3, 'Later syncs stop at the newest record already read');
   await waitFor(`/\\$480\\.00 held here \\+ \\$0\\.00 out − \\$500\\.00 in/.test(document.querySelector('[data-crypto-flows]')?.textContent || '')`);
   await screenshot('htx-1280');
+  await evaluate(`(() => {
+    const details = document.querySelector('[data-htx-import]');
+    details.open = true;
+    const input = details.querySelector('input[type=file]');
+    const csv = 'Time,Pair,Side,Price,Amount,Total,Fee,Order ID\\n2021-11-11 10:20:30,btcusdt,buy-limit,64000,0.01,640,0.00002,111\\n2021/11/12 09:05,DOGE/USDT,Sell,0.25,1000,250,0.5,112\\n';
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([csv], 'htx-trades.csv', { type: 'text/csv' }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(`![...document.querySelectorAll('[data-htx-import] button')].find(b => /Import HTX trades/.test(b.textContent))?.disabled`);
+  await evaluate(`[...document.querySelectorAll('[data-htx-import] button')].find(b => /Import HTX trades/.test(b.textContent)).click()`);
+  await waitFor(`/Imported 2 spot fills/.test(document.body.textContent)`);
+  await screenshot('htx-import-1280');
   assert.deepEqual(exceptions, [], 'No runtime errors');
   console.log(`PASS: KuCoin and HTX history sync (paging, week fallback, id cursor) and their return. Screenshots: ${output}/`);
 } finally {
