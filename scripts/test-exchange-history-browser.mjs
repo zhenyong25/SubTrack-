@@ -156,7 +156,7 @@ createRoot(document.getElementById('root')).render(<CryptoHistoryDialog source={
     const details = document.querySelector('[data-htx-import]');
     details.open = true;
     const input = details.querySelector('input[type=file]');
-    const csv = 'Time,Pair,Side,Price,Amount,Total,Fee,Order ID\\n2021-11-11 10:20:30,btcusdt,buy-limit,64000,0.01,640,0.00002,111\\n2021/11/12 09:05,DOGE/USDT,Sell,0.25,1000,250,0.5,112\\n';
+    const csv = 'Time,Pair,Side,Price,Amount,Total,Fee,Order ID\\n2021-11-11 10:20:30,btcusdt,buy-limit,64000,0.01,640,0.00002,111\\n2021/11/12 09:05,BTC/USDT,Sell,66000,0.01,660,0.5,112\\n';
     const transfer = new DataTransfer();
     transfer.items.add(new File([csv], 'htx-trades.csv', { type: 'text/csv' }));
     input.files = transfer.files;
@@ -166,6 +166,23 @@ createRoot(document.getElementById('root')).render(<CryptoHistoryDialog source={
   await evaluate(`[...document.querySelectorAll('[data-htx-import] button')].find(b => /Import HTX trades/.test(b.textContent)).click()`);
   await waitFor(`/Imported 2 spot fills/.test(document.body.textContent)`);
   await screenshot('htx-import-1280');
+  // Trading performance: the imported 2021 trades show under All, not in the last 30 days.
+  await waitFor(`!!document.querySelector('[data-exchange-performance]')`);
+  await waitFor(`/No trades closed in this period/.test(document.querySelector('[data-exchange-performance]').textContent)`);
+  await evaluate(`[...document.querySelectorAll('[data-exchange-performance] [aria-label=Period] button')].find(b => b.textContent === 'All').click()`);
+  await waitFor(`/Trading preference/.test(document.querySelector('[data-exchange-performance]').textContent)`);
+  const performance = await evaluate(`(() => { const s = document.querySelector('[data-exchange-performance]'); s.scrollIntoView(); return { text: s.textContent, bars: s.querySelectorAll('.recharts-bar-rectangle').length, ring: s.querySelectorAll('.recharts-pie-sector').length }; })()`);
+  assert.match(performance.text, /Win rate/);
+  assert.match(performance.text, /Last traded/);
+  assert.match(performance.text, /BTC\s*100%/, 'the coin traded shows in the preference ring');
+  assert.match(performance.text, /Winning \/ losing\s*1\s*\/\s*0/, 'the round trip won');
+  assert.ok(performance.ring >= 1, 'the preference ring is drawn');
+  await screenshot('htx-performance-1280');
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await new Promise(r => setTimeout(r, 400));
+  const overflow = await evaluate(`(() => { const s = document.querySelector('[data-exchange-performance]'); s.scrollIntoView(); return s.scrollWidth - s.clientWidth; })()`);
+  assert.ok(overflow <= 1, `The performance section fits a phone (overflow ${overflow}px)`);
+  await screenshot('htx-performance-390');
   assert.deepEqual(exceptions, [], 'No runtime errors');
   console.log(`PASS: KuCoin and HTX history sync (paging, week fallback, id cursor) and their return. Screenshots: ${output}/`);
 } finally {

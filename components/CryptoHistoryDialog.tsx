@@ -14,6 +14,8 @@ import { EXCHANGES } from '../services/cryptoExchangeService';
 import { dailyUsdPrices, FIAT, type DailyPriceOf } from '../services/cryptoDailyPrices';
 import { dayOf, gainTimeline, heldAssets as assetsHeldOverTime, timelineDays } from '../services/cryptoHistoryTimeline';
 import { averageCostPnl, pnlPriceAssets } from '../services/cryptoPnl';
+import { buildTradeBook } from '../services/cryptoTrades';
+import ExchangePerformance from './ExchangePerformance';
 import { SeriesChart, SeriesChips, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartSeries } from './SeriesChart';
 
 // An exchange account's transaction history: sync it from the exchange, browse it, export it, and
@@ -40,6 +42,7 @@ const TYPE_TONE: Partial<Record<CryptoTransactionType, string>> = {
   reward: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
 };
 const PAGE = 100;
+const TRADE_TYPES = new Set<CryptoTransactionType>(['buy', 'sell', 'trade', 'convert', 'futures-trade']);
 
 const amount = (value?: string) => {
   const number = Number(value);
@@ -250,6 +253,9 @@ const CryptoHistoryDialog: React.FC<Props> = ({ source, heldAssets, valueUsd, ow
   }, [daily, items, loadingFx, pricing, today, cashMovements, countSentIn, crypto.moves, fx, valueUsd]);
   // Profit and loss per coin, by average cost.
   const pnl = useMemo(() => (daily && daily.items === items ? averageCostPnl(items, daily.priceOf, today) : undefined), [daily, items, today]);
+  // Closed trades, for the trading performance overview (the same rules as the Trades tab).
+  const tradeBook = useMemo(() => (daily && daily.items === items ? buildTradeBook([{ sourceId: source.id, items }], daily.priceOf, today) : undefined), [daily, items, today, source.id]);
+  const lastTradeAt = useMemo(() => items.filter(item => TRADE_TYPES.has(item.type)).reduce<string | undefined>((latest, item) => (!latest || item.time > latest ? item.time : latest), undefined), [items]);
   const [showAllCoins, setShowAllCoins] = useState(false);
   const [range, setRange] = useState<'3m' | '1y' | 'all'>('all');
   const dark = useDarkMode();
@@ -498,6 +504,9 @@ const CryptoHistoryDialog: React.FC<Props> = ({ source, heldAssets, valueUsd, ow
               </div>
             </div>
           )}
+
+          {/* Trading performance: win rate, P/L ratio, return and the coins traded most */}
+          {items.length > 0 && tradeBook && <ExchangePerformance trades={tradeBook.trades} lastTradeAt={lastTradeAt} futures={items.some(item => item.type === 'futures-trade')} />}
 
           {/* Earnings and losses per coin */}
           {items.length > 0 && (
