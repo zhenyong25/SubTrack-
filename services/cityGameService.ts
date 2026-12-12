@@ -5,6 +5,7 @@
 
 import type { Expense, Income, SavingsEntry } from '../types';
 import { EXPANSION_BUILDINGS, type BuildingAppearance } from './cityBuildingExpansion';
+import { residentInterest } from './cityResidents';
 import { parseAccountantReport, type AccountantReport } from './cityAccountantService';
 import { FIX_REWARD, fixedSince, parseAgentRecords, type AgentId, type AgentRecord, type AgentReport } from './cityAgents';
 import { parseWorld, QUEST_REWARDS, worldStats, worldWeek, type QuestId } from './financeWorldService';
@@ -471,6 +472,7 @@ export const canPlace = (state: CityState, typeId: string, x: number, z: number,
 // The economy
 
 export interface BuildingStatus {
+  neighbourhood?: { interests: string[]; percent: number };
   road: boolean;
   serviced: number; // 0-1: share of power and water it gets
   rate: number; // coins per hour now
@@ -493,6 +495,8 @@ export interface CityStats {
   status: Map<string, BuildingStatus>; // by building id, plus 'hall'
 }
 
+export const utilitySaving = (level: number) => level >= 5 ? 20 : level === 4 ? 10 : 0;
+
 export const cityStats = (state: CityState, now: number): CityStats => {
   const roads = new Set(state.roads);
   const scale = (value: number | undefined, level: number) => (value || 0) * LEVEL_MULTIPLIER[level];
@@ -506,8 +510,9 @@ export const cityStats = (state: CityState, now: number): CityStats => {
     const type = getBuilding(building.type)!;
     powerSupply += scale(type.powerSupply, building.level);
     waterSupply += scale(type.waterSupply, building.level);
-    powerDemand += scale(type.power, building.level);
-    waterDemand += scale(type.water, building.level);
+    const efficiency = 1 - utilitySaving(building.level) / 100;
+    powerDemand += scale(type.power, building.level) * efficiency;
+    waterDemand += scale(type.water, building.level) * efficiency;
   });
   const powerRatio = powerDemand === 0 ? 1 : Math.min(1, powerSupply / powerDemand);
   const waterRatio = waterDemand === 0 ? 1 : Math.min(1, waterSupply / waterDemand);
@@ -534,6 +539,29 @@ export const cityStats = (state: CityState, now: number): CityStats => {
   const happinessBonus = 0.75 + happiness / 200;
 
   const status = new Map<string, BuildingStatus>();
+  // Measure proximity from the nearest plot edges. Index open venues only once.
+  const venues = new Map<number, string>();
+  for (const building of state.buildings) {
+    const type = getBuilding(building.type)!;
+    if (type.residents || !connected.get(building.id) || serviced(type) <= 0) continue;
+    for (const [x, z] of footprint(building.x, building.z, type.size)) venues.set(tileIndex(x, z), type.id);
+  }
+  const neighbourhood = (home: PlacedBuilding, size: number, residents: number) => {
+    const nearby = new Set<string>();
+    for (let x = Math.max(0, home.x - 3); x < Math.min(MAP, home.x + size + 3); x++) {
+      for (let z = Math.max(0, home.z - 3); z < Math.min(MAP, home.z + size + 3); z++) {
+        const venue = venues.get(tileIndex(x, z));
+        if (venue) nearby.add(venue);
+      }
+    }
+    const interests = new Set<string>();
+    for (let slot = 0; slot < Math.min(8, residents); slot++) {
+      const hobby = residentInterest(home.id, slot);
+      if (hobby.places.some(place => nearby.has(place))) interests.add(hobby.label);
+    }
+    const percent = home.level >= 3 ? Math.min(3, interests.size) * 5 : 0;
+    return { interests: [...interests], percent };
+  };
   status.set('hall', { road: true, serviced: 1, rate: HALL.income * happinessBonus, residents: 0, staff: 0, jobs: 0 });
   let noRoad = 0;
   state.buildings.forEach(building => {
@@ -543,7 +571,10 @@ export const cityStats = (state: CityState, now: number): CityStats => {
     const factor = road ? serviced(type) : 0;
     const rate = scale(type.income, building.level) * factor * ((type.jobs || 0) > 0 && type.category !== 'utilities' ? staffing : 1) * happinessBonus;
     const jobsHere = scale(type.jobs, building.level);
-    status.set(building.id, { road, serviced: factor, rate, residents: Math.round(scale(type.residents, building.level)), staff: Math.round(jobsHere * factor * staffing), jobs: Math.round(jobsHere) });
+    const housed = Math.round(scale(type.residents, building.level));
+    const local = housed ? neighbourhood(building, type.size, housed) : undefined;
+    status.set(building.id, { road, serviced: factor, rate: rate * (1 + (local?.percent || 0) / 100), residents: housed,
+      staff: Math.round(jobsHere * factor * staffing), jobs: Math.round(jobsHere), ...(local && { neighbourhood: local }) });
   });
   const incomePerHour = [...status.values()].reduce((sum, item) => sum + item.rate, 0);
   const byId = new Map(state.buildings.map(b => [b.id, b]));
@@ -627,6 +658,12 @@ export const build = (state: CityState, typeId: string, x: number, z: number, no
   const cleared = harvest(state, footprint(x, z, type.size).map(([tx, tz]) => tileIndex(tx, tz)));
   return { state: markBuilt(touch({ ...cleared, coins: cleared.coins - type.cost, xp: cleared.xp + Math.ceil(type.cost / 4), buildings: [...cleared.buildings, { id, type: typeId, x, z, level: 1, collectedAt: now, ...(isQuarter(rotation) ? { rotation } : {}) }] }, now, today)) };
 };
+
+export function upgradePreview(state: CityState, building: PlacedBuilding, now: number) {
+  if (building.level >= MAX_BUILDING_LEVEL) return null;
+  return cityStats({ ...state, buildings: state.buildings.map(item => item.id === building.id
+    ? { ...item, level: item.level + 1 } : item) }, now);
+}
 
 export const upgradeCost = (building: PlacedBuilding) => {
   const type = getBuilding(building.type)!;
@@ -953,6 +990,15 @@ export const JOB_ROLES: Record<string, string[]> = {
   creditunion: ['Debt Advisor', 'Loans clerk', 'Cashier'],
 };
 
+const CATEGORY_ROLES: Partial<Record<BuildingCategory, string[]>> = {
+  farming: ['Grower', 'Farmhand', 'Farm manager'], fishing: ['Fishery worker', 'Equipment technician', 'Supervisor'],
+  harbour: ['Dockhand', 'Marine technician', 'Harbour supervisor'], highrise: ['Concierge', 'Caretaker', 'Building manager'],
+  shopping: ['Sales assistant', 'Cashier', 'Store manager'], dining: ['Server', 'Cook', 'Head chef'],
+  recreation: ['Coach', 'Attendant', 'Facilities manager'], culture: ['Guide', 'Events coordinator', 'Director'],
+  transport: ['Dispatcher', 'Operator', 'Station manager'], civic: ['Receptionist', 'Coordinator', 'Administrator'],
+  science: ['Technician', 'Researcher', 'Team lead'],
+};
+
 const nameHash = (text: string) => [...text].reduce((h, char) => Math.imul(h ^ char.charCodeAt(0), 16777619) >>> 0, 2166136261);
 export const personName = (seed: string) => {
   const h = nameHash(seed);
@@ -961,7 +1007,8 @@ export const personName = (seed: string) => {
 
 // Who works at a building: one name and role per filled job. The first role is the most common.
 export const staffRoster = (buildingId: string, type: string, staff: number) => {
-  const roles = JOB_ROLES[type] || ['Staff'];
+  const category = getBuilding(type)?.category;
+  const roles = JOB_ROLES[type] || (category && CATEGORY_ROLES[category]) || ['Assistant', 'Coordinator', 'Manager'];
   return Array.from({ length: staff }, (_, i) => ({
     name: personName(`${buildingId}:staff:${i}`),
     role: i === 0 && staff > 3 ? roles[roles.length - 1] : roles[(i * 7) % Math.max(1, roles.length - (staff > 3 ? 1 : 0))],

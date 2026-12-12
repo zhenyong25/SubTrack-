@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Home, Minus, Moon, Plus, RotateCcw, RotateCw, Sun } from 'lucide-react';
 import {
@@ -126,7 +127,7 @@ const CityScene3D: React.FC<Props> = props => {
     const controls = new MapControls(camera, canvas);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 3;
+    controls.minDistance = 1.65;
     controls.maxDistance = 95;
     controls.maxPolarAngle = 1.3;
     controls.target.set(0, 0, 0);
@@ -445,8 +446,18 @@ const CityScene3D: React.FC<Props> = props => {
     // ---------------------------------------------------------------- scenery trees
     let treeMeshes: THREE.InstancedMesh[] = [];
     const trunkGeometry = new THREE.CylinderGeometry(0.025, 0.04, 0.3, 8).translate(0, 0.15, 0);
-    const crownGeometry = new THREE.IcosahedronGeometry(0.2, 2).translate(0, 0.42, 0);
-    const pineGeometry = new THREE.ConeGeometry(0.17, 0.55, 16).translate(0, 0.5, 0);
+    // Bake each canopy once. All woodland still uses just two foliage draws.
+    const canopy = (...parts: THREE.BufferGeometry[]) => {
+      const geometry = mergeGeometries(parts, false)!;
+      parts.forEach(part => part.dispose());
+      return geometry;
+    };
+    const crownGeometry = canopy(
+      new THREE.IcosahedronGeometry(0.157, 1).translate(0, 0.49, 0),
+      new THREE.IcosahedronGeometry(0.132, 1).translate(0.075, 0.39, 0.036),
+      new THREE.IcosahedronGeometry(0.137, 1).translate(-0.075, 0.37, -0.029));
+    const pineGeometry = canopy(...[0, 1, 2].map(i => new THREE.ConeGeometry(0.18 - i * 0.034, 0.31, 10)
+      .translate(0, 0.36 + i * 0.132, 0)));
     const trunkMaterial = std('#7a5638', { roughness: 0.9 });
     const leafMaterial = new THREE.MeshStandardMaterial({ roughness: 0.85 });
     const buildTrees = (city: CityState, roads: Set<number>) => {
@@ -470,10 +481,10 @@ const CityScene3D: React.FC<Props> = props => {
       spots.forEach((spot, i) => {
         dummy.position.set(spot.x - HALF, groundAt(groundHeights, spot.x, spot.z), spot.z - HALF);
         dummy.rotation.set(0, spot.tint * 6, 0);
-        dummy.scale.setScalar(spot.s);
+        dummy.scale.set(spot.s, spot.s * (0.92 + spot.tint * 0.22), spot.s);
         dummy.updateMatrix();
         trunks.setMatrixAt(i, dummy.matrix);
-        color.setHSL(0.25 + spot.tint * 0.08, 0.45, 0.28 + spot.tint * 0.12);
+        color.setHSL((spot.pine ? 0.34 : 0.22) + spot.tint * 0.095, 0.52, 0.22 + spot.tint * 0.135);
         if (spot.pine) { pines.setMatrixAt(pc, dummy.matrix); pines.setColorAt(pc, color); pc += 1; }
         else { crowns.setMatrixAt(c, dummy.matrix); crowns.setColorAt(c, color); c += 1; }
       });
@@ -982,7 +993,7 @@ const CityScene3D: React.FC<Props> = props => {
         ]);
       }
       weather.update(dt, motion, controls.target, isNight);
-      traffic.setDrivingConditions(weather.speed, weather.risk);
+      traffic.setDrivingConditions(weather.speed);
       sun.intensity = (isNight ? 0.55 : 2.4) * (1 - weather.cover * 0.78) + weather.flash * 0.8;
       hemisphere.intensity = (isNight ? 0.9 : 0.45) * (1 - weather.cover * 0.45) + weather.flash * 0.2;
       scene.environmentIntensity = (isNight ? 0.35 : 0.38) * (1 - weather.cover * 0.55);
@@ -1194,7 +1205,7 @@ const CityScene3D: React.FC<Props> = props => {
   return (
     <div className="city-game relative overflow-hidden rounded-2xl">
       <div ref={host} className="city-canvas" data-testid="city-3d" />
-      <div className="absolute left-3 top-3 max-w-[150px] text-xs text-white">
+      <div className="city-weather absolute left-3 top-3 max-w-[150px] text-xs text-white">
         <select aria-label="City weather" value={weatherChoice} onChange={e => setWeatherChoice(e.target.value as WeatherChoice)} className="max-w-full rounded-lg border border-slate-600 bg-slate-950/85 px-2 py-2 text-xs text-white">
           {(Object.keys(WEATHER_LABELS) as WeatherChoice[]).map(choice => <option key={choice} value={choice}>{choice === 'auto' ? `Auto · ${weatherName}` : WEATHER_LABELS[choice]}</option>)}
         </select>
@@ -1209,7 +1220,7 @@ const CityScene3D: React.FC<Props> = props => {
           <button type="button" disabled={!boatPosition.current} onClick={() => { const p = boatPosition.current; if (p) engine.current?.focus(p.x, p.z); }} className="mt-1 font-bold text-cyan-300 disabled:hidden">Show working boat</button>
         </div>
       )}
-      <div className="absolute right-3 top-3 flex gap-1">
+      <div className="city-camera absolute right-3 top-3 flex gap-1">
         <button type="button" aria-label="Rotate left" onClick={() => engine.current?.rotate(-0.4)} className="island-pad-button"><RotateCcw size={15} /></button>
         <button type="button" aria-label="Rotate right" onClick={() => engine.current?.rotate(0.4)} className="island-pad-button"><RotateCw size={15} /></button>
         <button type="button" aria-label="Back to the Town Hall" onClick={() => engine.current?.focus(HALL.x + 1, HALL.z + 1)} className="island-pad-button"><Home size={15} /></button>

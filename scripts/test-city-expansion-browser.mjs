@@ -1,7 +1,10 @@
 import { build } from 'esbuild';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import postcss from 'postcss';
+import tailwindcss from 'tailwindcss';
+import autoprefixer from 'autoprefixer';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -9,6 +12,7 @@ const executable = process.env.CHROME_PATH || ['C:/Program Files/Google/Chrome/A
 if (!executable) throw new Error('Set CHROME_PATH to Chromium.');
 const directory = mkdtempSync(path.join(tmpdir(), 'subtrack-city-expansion-'));
 let browser, socket, server;
+const residentsMode = process.argv.includes('--residents');
 const gallery = process.argv.includes('--gallery');
 const recreation = process.argv.includes('--recreation');
 const movement = process.argv.includes('--movement');
@@ -31,8 +35,8 @@ const graphicsFlags = process.env.CITY_BROWSER_GPU === 'hardware'
   : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 try {
   const replayDefinitions = { '__CITY_REPLAY__': replayPath ? JSON.stringify(JSON.parse(readFileSync(replayPath, 'utf8'))) : 'null' };
-  const bundle = await build({ entryPoints: [incidentsMode ? 'tests/city-incidents-browser-fixture.tsx' : ambienceMode ? 'tests/city-ambience-browser-fixture.tsx' : gallery ? 'tests/city-building-gallery.ts' : rotationMode ? 'tests/city-rotation-browser-fixture.tsx' : windowsMode ? 'tests/city-windows-browser-fixture.tsx' : stopsMode ? 'tests/city-stops-browser-fixture.tsx' : upgradesMode ? 'tests/city-upgrades-browser-fixture.tsx' : terrainMode ? 'tests/city-terrain-browser-fixture.tsx' : aviationMode ? 'tests/city-aviation-browser-fixture.tsx' : roadsideMode ? 'tests/city-roadside-browser-fixture.tsx' : animalsMode ? 'tests/city-animals-browser-fixture.tsx' : vehicles ? 'tests/city-vehicles-browser-fixture.tsx' : boats ? 'tests/city-boats-browser-fixture.tsx' : activities ? 'tests/city-activities-browser-fixture.tsx' : movement ? 'tests/city-movement-browser-fixture.tsx' : recreation ? 'tests/city-recreation-browser-fixture.tsx' : 'tests/city-expansion-browser-fixture.tsx'], bundle: true, write: false, format: 'iife', define: { ...replayDefinitions, 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' } });
-  const css = readFileSync(path.join('dist/assets', readdirSync('dist/assets').find(f => f.startsWith('index-') && f.endsWith('.css'))));
+  const bundle = await build({ entryPoints: [residentsMode ? 'tests/city-residents-browser-fixture.tsx' : incidentsMode ? 'tests/city-incidents-browser-fixture.tsx' : ambienceMode ? 'tests/city-ambience-browser-fixture.tsx' : gallery ? 'tests/city-building-gallery.ts' : rotationMode ? 'tests/city-rotation-browser-fixture.tsx' : windowsMode ? 'tests/city-windows-browser-fixture.tsx' : stopsMode ? 'tests/city-stops-browser-fixture.tsx' : upgradesMode ? 'tests/city-upgrades-browser-fixture.tsx' : terrainMode ? 'tests/city-terrain-browser-fixture.tsx' : aviationMode ? 'tests/city-aviation-browser-fixture.tsx' : roadsideMode ? 'tests/city-roadside-browser-fixture.tsx' : animalsMode ? 'tests/city-animals-browser-fixture.tsx' : vehicles ? 'tests/city-vehicles-browser-fixture.tsx' : boats ? 'tests/city-boats-browser-fixture.tsx' : activities ? 'tests/city-activities-browser-fixture.tsx' : movement ? 'tests/city-movement-browser-fixture.tsx' : recreation ? 'tests/city-recreation-browser-fixture.tsx' : 'tests/city-expansion-browser-fixture.tsx'], bundle: true, write: false, format: 'iife', define: { ...replayDefinitions, 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' } });
+  const { css } = await postcss([tailwindcss(), autoprefixer()]).process(readFileSync('styles.css', 'utf8'), { from: 'styles.css' });
   server = createServer((req, res) => {
     if (req.url === '/app.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles[0].contents); }
     else if (req.url === '/styles.css') { res.setHeader('Content-Type', 'text/css'); res.end(css); }
@@ -67,9 +71,11 @@ try {
     const setup = await send('Debugger.evaluateOnCallFrame', { callFrameId: pausedFrame.callFrameId, expression: `(() => {
       const cars = traffic.cars; if (cars.length < 2) throw new Error('Not enough test cars');
       traffic.cars = cars.slice(0, 2); traffic.setCount = () => {};
-      Object.assign(traffic.cars[0], { from: 5351, to: 5451, previous: 5251, next: 5551, after: 5651, t: .1, speed: 1, model: 'sedan', dwell: 0, skid: 1.5, target: undefined });
+      Object.assign(traffic.cars[0], { from: 5351, to: 5451, previous: 5251, next: 5551, after: 5651, t: .1, speed: 1, model: 'sedan', dwell: 0, target: undefined });
       Object.assign(traffic.cars[1], { from: 5351, to: 5451, previous: 5251, next: 5551, after: 5651, t: .8, speed: .7, model: 'hatchback', dwell: 200, target: undefined });
-      incidents.previous = []; weather.setChoice('sunny'); return true;
+      incidents.previous = traffic.fleetVehicles;
+      traffic.cars[0].t = .42;
+      weather.setChoice('sunny'); return true;
     })()`, returnByValue: true });
     assert.equal(setup.exceptionDetails, undefined, JSON.stringify(setup.exceptionDetails));
     await send('Debugger.removeBreakpoint', { breakpointId: bp.breakpointId }); await send('Debugger.resume'); await send('Debugger.disable');
@@ -109,7 +115,17 @@ try {
   assert.ok(result?.startsWith('PASS:'), `${result}; ${errors.join('; ')}`);
   assert.deepEqual(errors, []);
   mkdirSync('artifacts/city-expansion', { recursive: true });
-  if (roadsideMode) {
+  if (residentsMode) {
+    assert.equal(await evaluate('document.querySelectorAll("li svg").length'), 8);
+    await evaluate('document.querySelector("details").open = true');
+    for (const width of [1440, 390]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: width === 390 });
+      await evaluate('document.getElementById("result").style.whiteSpace = "pre-wrap"');
+      assert.ok(await evaluate('document.documentElement.scrollWidth <= ' + width));
+      writeFileSync(`artifacts/city-expansion/residents-${width}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    }
+    console.log(result);
+  } else if (roadsideMode) {
     await evaluate(`document.querySelector('button[aria-label="Switch to day"]')?.click()`);
     for (let zoom = 0; zoom < 7; zoom++) await evaluate(`document.querySelector('button[aria-label="Zoom in"]').click()`);
     for (const model of ['bus', 'taxi', 'garbage']) {
@@ -135,13 +151,30 @@ try {
     for (let i = 0; i < 3; i++) await evaluate(`document.querySelector('button[aria-label="Zoom out"]').click()`);
     for (const mode of ['sunny', 'cloudy', 'rain', 'thunderstorm']) {
       await evaluate(`(() => { const select = document.querySelector('select[aria-label="City weather"]'); select.value = '${mode}'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-      await new Promise(resolve => setTimeout(resolve, 3500));
+      // Weather blends on the simulation clock. Software WebGL can take
+      // considerably longer than real time to draw the first seconds of rain.
+      await evaluate(`new Promise(resolve => {
+        let frames = 0;
+        const check = () => {
+          const data = document.querySelector('canvas').dataset;
+          if (++frames >= 120 || data.weather === '${mode}' && (['sunny','cloudy'].includes(data.weather) || Number(data.rainDrops) > 1000)) resolve(true);
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      })`);
       assert.equal(await evaluate(`document.querySelector('canvas').dataset.weather`), mode);
       if (mode === 'rain' || mode === 'thunderstorm') assert.ok(Number(await evaluate(`document.querySelector('canvas').dataset.rainDrops`)) > 1000);
       writeFileSync(`artifacts/city-expansion/weather-${mode}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
-    let lightning = false;
-    for (let i = 0; i < 350; i++) { if (Number(await evaluate(`document.querySelector('canvas').dataset.lightning`)) > 0) { lightning = true; break; } await new Promise(resolve => setTimeout(resolve, 100)); }
+    const lightning = await evaluate(`new Promise(resolve => {
+      let frames = 0;
+      const check = () => {
+        if (Number(document.querySelector('canvas').dataset.lightning) > 0) resolve(true);
+        else if (++frames > 3600) resolve(false);
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    })`);
     assert.ok(lightning, 'Thunderstorm produces visible lightning');
     await evaluate(`document.getElementById('pause-incidents').click()`); await new Promise(resolve => setTimeout(resolve, 300));
     const frozen = await evaluate(`JSON.stringify(document.querySelector('canvas').dataset)`);
@@ -183,13 +216,15 @@ try {
     assert.deepEqual(errors, []);
     console.log(result + ' Day/night, pause, mobile layout and demolition passed.');
   } else if (gallery) {
-    for (const category of ['farming', 'harbour', 'fishing', 'highrise', 'shopping', 'dining', 'recreation', 'culture', 'transport', 'civic', 'science', 'nature']) {
-      await evaluate(`window.renderBuildingGallery(${JSON.stringify(category)})`);
+    await evaluate('window.renderBuildingGallery("upgrades")');
+    writeFileSync('artifacts/city-expansion/upgrade-levels.png', Buffer.from((await send('Page.captureScreenshot', { format: 'png', clip: { x: 20, y: 0, width: 1400, height: 672, scale: 1 } })).data, 'base64'));
+    for (const level of [1, 5]) for (const category of ['original0', 'original1', 'original2', 'farming', 'harbour', 'fishing', 'highrise', 'shopping', 'dining', 'recreation', 'culture', 'transport', 'civic', 'science', 'nature']) {
+      await evaluate(`window.renderBuildingGallery(${JSON.stringify(category)}, ${level})`);
       await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      writeFileSync(`artifacts/city-expansion/models-${category}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 1440, height: 690, scale: 1 } })).data, 'base64'));
+      writeFileSync(`artifacts/city-expansion/models-${level === 1 ? '' : 'max-'}${category}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 1440, height: 690, scale: 1 } })).data, 'base64'));
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: gallery rendered all 120 individual models across 12 category sheets.');
+    console.log('PASS: gallery rendered the complete catalogue at levels 1 and 5.');
   } else if (rotationMode) {
     await evaluate(`document.querySelector('button[aria-label="Switch to day"]')?.click()`);
     for (let i = 0; i < 6; i++) await evaluate(`document.querySelector('button[aria-label="Zoom in"]').click()`);
@@ -225,18 +260,15 @@ try {
     console.log(result + ' Screenshots in artifacts/city-expansion/stops-*.png.');
   } else if (upgradesMode) {
     await evaluate(`document.querySelector('button[aria-label="Switch to day"]')?.click()`);
-    for (let i = 0; i < 5; i++) await evaluate(`document.querySelector('button[aria-label="Zoom in"]').click()`);
-    for (const view of ['cottages', 'offices']) {
-      await evaluate(`document.getElementById('view-${view}').click()`);
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      writeFileSync(`artifacts/city-expansion/upgrades-${view}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
-    }
-    // And from the street side, where the planters, lamps and statues are.
-    for (let i = 0; i < 4; i++) { await evaluate(`document.querySelector('button[aria-label="Rotate left"]').click()`); await new Promise(resolve => setTimeout(resolve, 600)); }
-    for (const view of ['cottages', 'offices']) {
-      await evaluate(`document.getElementById('view-${view}').click()`);
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      writeFileSync(`artifacts/city-expansion/upgrades-${view}-front.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    for (const side of ['', '-front']) {
+      if (side) for (let i = 0; i < 8; i++) await evaluate(`document.querySelector('button[aria-label="Rotate left"]').click()`);
+      for (const view of ['cottages', 'offices']) {
+        const zoom = view === 'cottages' ? 'in' : 'out';
+        for (let i = 0; i < 5; i++) await evaluate(`document.querySelector('button[aria-label="Zoom ${zoom}"]').click()`);
+        await evaluate(`document.getElementById('view-${view}').click()`);
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        writeFileSync(`artifacts/city-expansion/upgrades-${view}${side}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+      }
     }
     assert.deepEqual(errors, []);
     console.log(result + ' Screenshots in artifacts/city-expansion/upgrades-*.png.');
@@ -380,6 +412,37 @@ try {
     console.log(result + ' Pause/resume and recreation demolition passed.');
   } else {
   writeFileSync('artifacts/city-expansion/desktop.png', Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  const checkMap = async (width, height) => {
+    const frames = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    await evaluate(`(() => {
+      const button = document.querySelector('.city-expand');
+      button.scrollIntoView({ block: 'center' });
+      window.originalMap = document.querySelector('.city-canvas canvas');
+      window.originalY = scrollY;
+      button.click();
+    })()`);
+    await frames();
+    const bounds = () => evaluate(`(() => {
+      const r = document.querySelector('.city-canvas canvas').getBoundingClientRect();
+      return [r.left, r.top, r.width, r.height];
+    })()`);
+    assert.deepEqual(await bounds(), [0, 0, width, height], 'Only the city map fills the viewport');
+    assert.ok(await evaluate(`document.querySelector('.city-building-catalogue').closest('[inert]') !== null`));
+    assert.ok(await evaluate(`document.querySelector('.city-camera').getBoundingClientRect().right < document.querySelector('.city-expand').getBoundingClientRect().left`));
+    writeFileSync(`artifacts/city-expansion/map-full-${width}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    if (width === 390) await evaluate(`document.querySelector('[aria-label="Exit full page"]').click()`);
+    else {
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    }
+    await frames();
+    assert.ok((await bounds())[2] < width);
+    assert.ok(await evaluate(`window.originalMap === document.querySelector('.city-canvas canvas') &&
+      Math.abs(scrollY - window.originalY) < 2 && !document.querySelector('.city-building-catalogue').closest('[inert]') &&
+      !!document.querySelector('[aria-label="Done"]')`), 'Restore the same map, scroll position and active tool');
+    assert.deepEqual(errors, []);
+  };
+  await checkMap(1440, 1000);
   await evaluate(`document.querySelector('.city-building-catalogue').closest('section').scrollIntoView()`);
   writeFileSync('artifacts/city-expansion/catalogue.png', Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -387,7 +450,8 @@ try {
   await evaluate(`document.getElementById('result').style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%'`);
   assert.ok(await evaluate('document.documentElement.scrollWidth <= 390'), 'mobile layout overflows horizontally: ' + JSON.stringify(await evaluate(`[...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > 391).slice(0,8).map(e => ({tag:e.tagName, class:e.className, width:e.getBoundingClientRect().width}))`)));
   writeFileSync('artifacts/city-expansion/mobile.png', Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
-  console.log(result + ' Desktop and mobile layouts passed.');
+  await checkMap(390, 844);
+  console.log(result + ' Desktop and mobile layouts, full page map and restore passed.');
   }
 } finally {
   socket?.close(); browser?.kill(); server?.close();

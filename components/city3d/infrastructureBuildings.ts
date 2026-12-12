@@ -23,10 +23,12 @@ export const infrastructureBuildings: Record<string, BuildingRecipe> = {
   busdepot: k => {
     // A vaulted three-bay bus hall with a livery sign, and an asphalt yard of marked bays.
     k.plot('#9ea8a6'); k.path(0, 0.2, 0.86, 0.5, '#7f898a');
-    k.block(0.84, 0.24, 0.32, 0, -0.27, '#c8cec6', 1);
+    const hallHeight = 0.24 + (k.level - 1) * 0.115;
+    k.block(0.84, hallHeight, 0.32, 0, -0.27, '#c8cec6', k.level);
+    if (k.level >= 4) k.canopy(0, -0.025, 0.84, 0.16, 0.29, '#266e85');
     k.sign(0, 0.215, -0.1, 0.34, '#d9a13c');
     for (const [i, x] of [-0.27, 0, 0.27].entries()) {
-      k.arch(0.27, 0.36, 0.09, x, 0.28, -0.27, '#86a19f');
+      k.arch(0.27, 0.36, 0.09, x, 0.04 + hallHeight, -0.27, '#86a19f');
       k.box(0.2, 0.17, 0.012, x, 0.04, -0.105, '#3c4a50');
       for (let s = 0; s < 4; s++) k.box(0.2, 0.004, 0.014, x, 0.06 + s * 0.04, -0.104, '#55656b');
       k.coach(x, 0.21, ['#cf6a58', '#4f8fbf', '#79a86c'][i], 0.38);

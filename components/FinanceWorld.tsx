@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Maximize2, Minimize2,
   Anchor, ArrowRight, Building2, BusFront, RotateCw, Check, Cloud, CloudOff, Coins, Droplets, Factory, Fish, Gift, Hammer, HeartPulse, House, Lamp, Landmark, LayoutGrid, Leaf, Lock, Map as MapIcon, Microscope, Move, Palette, Route, Shovel, Smile, Sparkles, Star, Store, Trash2, TrendingUp, Users, Utensils, Wheat, X, Zap,
 } from 'lucide-react';
 import type { Expense, Income, Loan, LoanPayment, Subscription } from '../types';
@@ -9,7 +10,7 @@ import { weeklyWorldActivity, worldWeek, type QuestId } from '../services/financ
 import {
   ALL_DONE_BONUS, BUILDINGS, HALL, LIGHT_COST, STOP_KINDS, TIER_UNLOCK, addStop, removeStop, type StopKind, MAP, MAX_BUILDING_LEVEL, ROAD_KINDS, ROAD_KIND_IDS, TIMBER_COINS, WEEKLY_REWARDS, roadKindAt, type RoadKind,
   addLights, build, buildRoads, buyChunk, clearTrees, chunkCost, cityStats, claimMission, claimWeekly, collect, dailyMissions, demolish, demolishRefund, financeActivity, getBuilding,
-  household, levelProgress, maxChunks, recordAgentReport, staffRoster, move, rotate, frontQuarter, occupancy, pendingCoins, removeLight, removeRoad, terrainMap, tileIndex, treesAt, upgrade, upgradeCost,
+  levelProgress, maxChunks, recordAgentReport, staffRoster, move, rotate, frontQuarter, occupancy, pendingCoins, removeLight, removeRoad, terrainMap, tileIndex, treesAt, upgrade, upgradeCost,
   currentStreak, levelForXp, streakBonus,
   type BuildingCategory, type CityState, type Mission,
 } from '../services/cityGameService';
@@ -17,6 +18,7 @@ import { achievements, awaySummary, claimAchievement, currentEvent, resolveEvent
 import { AchievementsPanel, Celebration, CoinBurst, EventCard, LiveCoins, StreakCard, WelcomeBack } from './CityFun';
 import { loadCity, saveCityToCloud, writeLocal, type CloudStatus } from '../services/cityGameStore';
 import type { SceneFocus, SceneMode } from './CityScene3D';
+import { CityNeighbours, CityUpgradePreview } from './CityNeighbours';
 import CityAccountantOffice from './CityAccountantOffice';
 import CityAgentOffice from './CityAgentOffice';
 import { AGENTS, agentFor, agentForBuilding, type AgentId, type AgentInput } from '../services/cityAgents';
@@ -100,6 +102,49 @@ const CityMap2D: React.FC<{ city: CityState; size: number; onPick: (x: number, z
       }} />
   );
 };
+
+function CityMapFrame({ children }: { children: React.ReactNode }) {
+  const map = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [inlineHeight, setInlineHeight] = useState<number>();
+  const expanded = inlineHeight !== undefined;
+  React.useLayoutEffect(() => {
+    if (!expanded) return;
+    // Keep keyboard navigation inside the map while the app behind it is hidden.
+    const background: HTMLElement[] = [];
+    for (let node = map.current; node?.parentElement && node !== document.body; node = node.parentElement) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling instanceof HTMLElement && sibling !== node && !sibling.inert) {
+          sibling.inert = true;
+          background.push(sibling);
+        }
+      }
+    }
+    toggle.current?.focus({ preventScroll: true });
+    return () => { for (const element of background) element.inert = false; };
+  }, [expanded]);
+
+  const label = expanded ? 'Exit full page' : 'Expand map to full page';
+  return <div style={{ height: inlineHeight }}>
+    <div ref={map} role={expanded ? 'dialog' : 'region'} aria-modal={expanded || undefined} aria-label="City map"
+      className="city-map-frame relative overflow-hidden rounded-3xl border border-teal-500/20 bg-[#9fd8e6] shadow-lg"
+      onKeyDown={event => {
+        if (expanded && event.key === 'Escape') {
+          event.stopPropagation();
+          setInlineHeight(undefined);
+          toggle.current?.focus({ preventScroll: true });
+        }
+      }}>
+      {children}
+      <button ref={toggle} type="button" aria-expanded={expanded} aria-label={label} title={label}
+        className="city-expand island-pad-button"
+        onClick={() => setInlineHeight(expanded ? undefined : map.current!.getBoundingClientRect().height)}>
+        {expanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+        <span>{expanded ? 'Exit' : 'Expand'}</span>
+      </button>
+    </div>
+  </div>;
+}
 
 const FinanceWorld: React.FC<Props> = ({ owner, expenses, incomes, subscriptions, loans, loanPayments, onOpen }) => {
   const [city, setCity] = useState<CityState | null>(null);
@@ -363,10 +408,12 @@ const FinanceWorld: React.FC<Props> = ({ owner, expenses, incomes, subscriptions
             commit(result.state, result.fixed ? `${advisor.agent.role}: ${result.fixed} issue${result.fixed === 1 ? '' : 's'} fixed · +${result.fixed * 40} coins` : undefined);
           }} />;
       })()}
-      <CityAccountantOffice key={owner} open={accountantOpen} expenses={expenses} today={today} report={city.accountantReport}
-        onClose={() => setAccountantOpen(false)} onWorking={setAccountantWorking}
-        onOpenExpenses={() => { setAccountantOpen(false); onOpen('expenses'); }}
-        onReport={(accountantReport: AccountantReport) => { const current = cityRef.current; if (current) commit({ ...current, accountantReport, updatedAt: Date.now() }); }} />
+      <React.Fragment key={owner}>
+        <CityAccountantOffice open={accountantOpen} expenses={expenses} today={today} report={city.accountantReport}
+          onClose={() => setAccountantOpen(false)} onWorking={setAccountantWorking}
+          onOpenExpenses={() => { setAccountantOpen(false); onOpen('expenses'); }}
+          onReport={(accountantReport: AccountantReport) => { const current = cityRef.current; if (current) commit({ ...current, accountantReport, updatedAt: Date.now() }); }} />
+      </React.Fragment>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[.2em] text-emerald-500"><Building2 size={13} /> Build with good habits</p>
@@ -420,7 +467,7 @@ const FinanceWorld: React.FC<Props> = ({ owner, expenses, incomes, subscriptions
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,1fr)]">
         <div className="min-w-0 space-y-4">
-          <div className="relative overflow-hidden rounded-3xl border border-teal-500/20 bg-[#9fd8e6] shadow-lg">
+          <CityMapFrame>
             <React.Suspense fallback={<div className="flex h-[560px] items-center justify-center text-sm text-teal-900">Building your city…</div>}>
               <CityScene3D
                 paused={accountantOpen || !!agentOpen}
@@ -435,7 +482,7 @@ const FinanceWorld: React.FC<Props> = ({ owner, expenses, incomes, subscriptions
               />
             </React.Suspense>
             {mode.kind !== 'idle' && (
-              <div className="absolute left-3 top-14 flex max-w-[calc(100%-24px)] items-center gap-2 rounded-xl bg-slate-950/85 px-3 py-2 text-xs font-bold text-white backdrop-blur sm:top-3 sm:max-w-[calc(100%-200px)]">
+              <div className="absolute left-3 top-14 flex max-w-[calc(100%-24px)] items-center gap-2 rounded-xl bg-slate-950/85 px-3 py-2 text-xs font-bold text-white backdrop-blur">
                 <span>{modeText}</span>
                 {(mode.kind === 'place' || mode.kind === 'move') && <button type="button" onClick={turnPreview} aria-label="Turn building" title="Turn a quarter (R)" className="rounded-md bg-white/15 p-1"><RotateCw size={12} /></button>}
                 <button type="button" onClick={() => setMode({ kind: 'idle' })} aria-label="Done" className="rounded-md bg-white/15 p-1"><X size={12} /></button>
@@ -454,7 +501,7 @@ const FinanceWorld: React.FC<Props> = ({ owner, expenses, incomes, subscriptions
             {toast && (
               <p role="status" className={`absolute left-1/2 top-24 -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-bold shadow-lg ${toast.tone === 'good' ? 'bg-emerald-500 text-white' : 'bg-slate-950/90 text-white'}`}>{toast.text}</p>
             )}
-          </div>
+          </CityMapFrame>
 
           <section className={box}>
             <div className="flex flex-wrap items-center gap-2">
@@ -566,28 +613,13 @@ const FinanceWorld: React.FC<Props> = ({ owner, expenses, incomes, subscriptions
                   {!selectedStatus.road ? 'No road access - build a road next to it.' : selectedStatus.serviced < 1 ? `Running at ${Math.round(selectedStatus.serviced * 100)}% - short of power or water.` : `Running well · ${selectedStatus.rate.toFixed(1)} 🪙/h`}
                 </p>
               )}
-              {selected && selectedStatus && (selectedStatus.jobs > 0 || selectedStatus.residents > 0) && (() => {
-                const people = selectedStatus.jobs > 0
-                  ? staffRoster(selected.id, selected.type, selectedStatus.staff).map(person => `${person.name} · ${person.role}`)
-                  : household(selected.id, selectedStatus.residents);
-                return (
-                  <div className="mt-3 rounded-xl border border-border bg-background p-3">
-                    <div className="flex items-baseline justify-between text-[10px] font-bold uppercase text-secondary">
-                      <span>{selectedStatus.jobs > 0 ? 'Staff' : 'Household'}</span>
-                      <span>{selectedStatus.jobs > 0 ? `${selectedStatus.staff} of ${selectedStatus.jobs} jobs filled` : `${selectedStatus.residents} residents`}</span>
-                    </div>
-                    {people.length === 0
-                      ? <p className="mt-1.5 text-[11px] text-secondary">{selectedStatus.road ? 'No one to hire yet - build homes nearby.' : 'Nobody can get here without a road.'}</p>
-                      : <ul className="mt-1.5 grid grid-cols-1 gap-0.5 text-[11px] text-textMain sm:grid-cols-2 xl:grid-cols-1">{people.slice(0, 8).map((person, i) => <li key={i} className="truncate">👤 {person}</li>)}</ul>}
-                    {people.length > 8 && <p className="mt-1 text-[10px] text-secondary">+{people.length - 8} more</p>}
-                    {selectedStatus.jobs > 0 && people.length > 0 && <p className="mt-1.5 text-[10px] text-secondary">They live in your homes and walk here for their shifts, in uniform.</p>}
-                  </div>
-                );
-              })()}
+              {selected && selectedStatus && (selectedStatus.jobs > 0 || selectedStatus.residents > 0) &&
+                <CityNeighbours building={selected} status={selectedStatus} />}
               <div className="mt-3 flex items-center justify-between rounded-xl bg-background px-3 py-2 text-xs">
                 <span className="text-secondary">Ready to collect</span>
                 <span className="font-black text-amber-600 dark:text-amber-300">{pending[selected?.id || 'hall'] || 0} 🪙</span>
               </div>
+              {selected && <CityUpgradePreview city={city} building={selected} stats={stats} />}
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <button type="button" disabled={(pending[selected?.id || 'hall'] || 0) < 1} onClick={() => handleCollect(selected?.id || 'hall')} className="flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2 text-xs font-black text-amber-950 disabled:opacity-40"><Coins size={13} /> Collect</button>
                 {selected && (() => {

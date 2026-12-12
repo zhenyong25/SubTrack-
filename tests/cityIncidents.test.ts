@@ -52,7 +52,9 @@ test('pause freezes an active response and deleting its road cancels all holds a
 });
 
 test('the response clears a real road with vehicle spacing and junction rules enabled', () => {
-  const r = rig(true); (r.traffic as any).cars[0].skid = 1;
+  const r = rig(true); r.step();
+  // Inject contact between frames. Production traffic never skips braking.
+  (r.traffic as any).cars[0].t = 0.42;
   r.incidents.setBases([{ road: 5142, police: true, tow: false }, { road: 5148, police: false, tow: true }]);
   for (let i = 0; i < 4800 && !r.incidents.stats.cleared; i++) r.step();
   assert.equal(r.incidents.stats.accidents, 1);
@@ -60,10 +62,10 @@ test('the response clears a real road with vehicle spacing and junction rules en
   r.incidents.dispose(); r.traffic.dispose();
 });
 
-test('wrecks cannot be crossed by the traffic deadlock escape rule', () => {
+test('priority cannot take a vehicle through another vehicle, even in a deadlock', () => {
   const roads = new Set([5149, 5150, 5151]), streets = new StreetNetwork(world); streets.setRoads(roads);
   const a = vehicle(0, -0.6), b = vehicle(1, 0);
-  streets.setVehicles([a, b]); streets.released.set(0, 1); streets.solidVehicles.add(1);
+  streets.setVehicles([a, b]); streets.released.set(0, 1);
   assert.equal(streets.canDrive(0, a.position, new THREE.Vector3(-0.4, 0.03, 0), Math.PI / 2), false);
 });
 

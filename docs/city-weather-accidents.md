@@ -4,16 +4,14 @@ The weather selector at the top left of My City offers Automatic, Sunny, Cloudy,
 and Thunderstorm. Automatic weather moves through a sunny/cloudy/rain/storm/clearing
 cycle on the simulation clock. Clouds drift above the city; rain falls at an angle;
 storms darken the sky, reduce visibility and occasionally produce lightning. Lighting
-also follows the existing day/night switch. Rain slows road vehicles and increases the
-chance of an occasional braking skid. Reduced motion uses a static weather scene with
+also follows the existing day/night switch. Rain slows road vehicles. Reduced motion uses a static weather scene with
 no lightning flashes. Pausing freezes the whole scene.
 
 Vehicle accidents use swept, oriented vehicle bodies, including both vehicles' movement
 between frames. A newly overlapping moving pair becomes an accident; vehicles in adjacent
 lanes, stationary queues and newly spawned vehicles are not themselves accidents. Existing
-braking, pedestrian crossings and signals remain active. Rare braking mistakes can lead to
-actual contact, with greater risk in rain. The accident system is enabled by the city scene;
-standalone traffic simulations retain their default collision avoidance unless enabled.
+braking, pedestrian crossings and signals remain active. The game no longer forces random
+skids through stopped cars. Emergency response remains available for actual contact.
 
 An accident holds the actual vehicles in place, with slight body damage, hazard lamps and
 smoke. Police respond on the connected road network from a police station. Once they reach

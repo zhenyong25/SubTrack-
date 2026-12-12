@@ -1,6 +1,6 @@
 # My City building expansion
 
-The catalogue contains 145 buildable types: the 25 original types and 120 additions. All new types support the existing placement, upgrade (levels 1–3), move, demolition, income and save systems. Unlocks span city levels 1–15.
+The catalogue contains 146 buildable types, including the airport and 120 expansion buildings. All five building levels use the existing save format.
 
 | New category | Choices | Examples |
 | --- | ---: | --- |
@@ -25,7 +25,23 @@ Definitions are in `services/cityBuildingExpansion.ts`. The model dispatcher is 
 
 Validation: `npm run test:city` checks game rules, all 120 save round-trips, all upgrade stages and model geometry bounds. `npm run test:city:browser` checks categories, search, empty results, coastal guidance, placement selection, a live 3D scene and desktop/mobile layout. Screenshots go to `artifacts/city-expansion/`.
 
-`npm run test:city:browser -- --gallery` renders 12 model contact sheets, one per new category. Geometry fingerprint tests compare normalized vertices without materials, so colour or facade changes alone cannot pass as a different building design.
+`npm run test:city:browser -- --gallery` renders the entire catalogue at levels 1 and 5. Geometry tests compare vertices without materials, so a colour change alone cannot pass as a different building design.
+
+## Asset review
+
+The gallery covers 26 original types and 120 expansion types, viewed at levels 1 and 5.
+The geometry suite checks every intermediate level as well. Use the following checks when
+changing the procedural assets.
+
+| Asset group | Findings and changes | What to check in the scene |
+| --- | --- | --- |
+| Homes, offices and shops | The upper levels reused shapes. Homes gain larger living spaces and dormers, offices gain terraces and crowns, and shop counters develop into covered storefronts. | Rotate the camera to check the rear elevation and the doorway. |
+| Farms, factories, docks and utilities | Generic trim obscured the purpose of the upgrade. Silos, winches and power equipment now show what the building does. | Check the coastline, loading areas and access to jetties. |
+| Civic, sport, transit and green spaces | Shared wings, stands and arbours fit spare ground. Crowded sites such as the university, nursery, tennis club and depot have changes built into their models. | Keep courts, entrances and passenger paths usable. |
+| Residents and staff | The old colour selection gave everyone the same skin tone. Household members now keep their own features, clothing, interests and pace. | Compare portraits with the street models using `node scripts/test-city-expansion-browser.mjs --residents`. |
+| Roads, vehicles and trams | Tight turns and spacing let vehicles overlap. Curves, vehicle dimensions, brake lights and tram joints make stops and turns easier to follow. | Watch approaching queues, crossing pedestrians and slow frames. |
+| Scenery and facades | Layered trees and clearer glass, blinds and doors improve close views. | Check shadows, lit windows and foreground trees at both zoom limits. |
+| Aircraft, boats, wildlife, billboards and weather | Retained their existing designs. Their movement, scale and visibility depend on approach routes, free space and lighting. | Check roof clearance, moorings and sightlines after changing nearby buildings. |
 
 ## Resident recreation
 
@@ -128,22 +144,20 @@ The ground mesh heights come from `components/city3d/terrainShape.ts`. Validatio
 City levels now go to **30**. Each level past 15 takes a little longer than the one before.
 New titles run from Global city to Utopia prime, and more land plots open as you level up (up
 to 91 at level 30). The new levels open two more upgrade tiers for every building: **level 4
-at city level 16** and **level 5 at city level 22**. Income, residents, jobs and utility
-figures scale ×3.7 and ×5. The upgrade button tells you when a tier is still locked.
+at city level 16** and **level 5 at city level 22**. Base capacity scales ×3.7 and ×5.
+Power and water demand per unit of capacity falls by 10% at level 4 and 20% at level 5.
+The building panel previews the change to city totals, including staffing and utilities.
 
-Every upgrade changes how a building looks (`components/city3d/upgradeDressing.ts`). Each
-model's own level 2 and 3 designs are kept, and every building also gains:
+From level 3, homes earn 5% more per distinct interest among the first eight residents
+with a matching open venue within three tiles in each direction. The bonus caps at 15%.
+Moving or removing the venue updates future earnings. Multiple venues serving the same
+interest count once. No animation or visit is required to earn the bonus.
 
-| Level | Main block | Around it |
-| --- | --- | --- |
-| 2 | Stone plinth, cream cornice | Flower planters at the front; vents on a flat roof |
-| 3 | Bronze cornice and mid-height band | Street lamps by the entrance; rooftop solar panels (or a flagpole) |
-| 4 | Silver cornice, band and corner pilasters | Bunting between the lamps; a rooftop garden |
-| 5 | Glowing gold crown, pilasters and caps | A golden statue on a plinth; a beacon mast; gilded planters and lamps |
-
-Trims wrap the building's main walls (not a pitched roof, dome or tree) and stay inside the
-plot. Roof props avoid the helipad. A test checks that every building looks different at every
-level. Validation: `node scripts/test-city-game.mjs --upgrades` and
+Architecture can grow through all five levels. Cottages add rooms, offices gain planted
+terraces and sports facilities add seating and lighting. Where there is space,
+`components/city3d/upgradeDressing.ts` fits category-specific structures around existing
+buildings, leaving room at the entrance. Roof landing points follow the finished structure.
+Check all 730 combinations with `node scripts/test-city-game.mjs --upgrades` and
 `npm run test:city:upgrades:browser` (screenshots `artifacts/city-expansion/upgrades-*.png`).
 
 ## Turning buildings

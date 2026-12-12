@@ -32,6 +32,19 @@ export const urbanBuildings: Record<string, BuildingRecipe> = {
   sushibar: k => { k.plot('#b7b8a0'); k.block(0.57, 0.2, 0.4, 0, -0.15, '#b29c7d', 1); k.roof(0.68, 0.5, 0.14, 0, 0.24, -0.15, '#555c5c'); for (const x of [-0.24, 0.24]) k.box(0.024, 0.29, 0.024, x, 0.04, 0.23, '#ad7258'); k.box(0.59, 0.04, 0.06, 0, 0.33, 0.23, '#a96d53'); for (let i = 0; i < 5; i++) k.box(0.034, 0.07, 0.01, -0.15 + i * 0.075, 0.23, 0.26, '#d7c6a2'); },
   foodcourt: k => { k.plot('#cbbd9d'); for (let i = 0; i < 4; i++) stall(k, (i % 2 - 0.5) * 0.52, i < 2 ? -0.29 : 0.28, ['#c19164', '#7f9c8b', '#b27665', '#9d90a5'][i], 0.3); k.table(-0.12, 0); k.table(0.14, 0); k.box(0.65, 0.025, 0.02, 0, 0.38, 0, '#7f8370'); },
   brewpub: k => { k.plot('#c1ad90'); k.block(0.47, 0.33, 0.5, -0.17, -0.13, '#a87a5b', 2); k.roof(0.53, 0.55, 0.17, -0.17, 0.37, -0.13, '#656e64'); for (const z of [-0.24, -0.01]) { k.cyl(0.075, 0.32, 0.25, 0.04, z, '#ba9170'); k.dome(0.075, 0.25, 0.36, z, '#c09a76'); } k.table(-0.17, 0.3, true, '#b99d65'); k.cyl(0.045, 0.09, 0.28, 0.04, 0.3, '#96774f'); },
-  seafrontrestaurant: k => { k.plot('#b8b8a3'); k.block(0.75, 0.23, 0.3, 0, -0.25, '#a3bec2', 1, 0.1, true); k.box(0.83, 0.03, 0.37, 0, 0.33, -0.25, '#e0d9bd'); k.box(0.85, 0.06, 0.45, 0, 0.09, 0.19, '#ad9370'); for (const x of [-0.25, 0, 0.25]) k.table(x, 0.19, true, '#dfd3b5'); for (const x of [-0.38, 0.38]) k.cyl(0.016, 0.18, x, 0.04, 0.32, '#84745a'); },
+  seafrontrestaurant: k => {
+    k.plot('#b8b8a3');
+    k.block(0.75, 0.29, 0.3, 0, -0.25, '#a3bec2', 1, 0.04, true);
+    k.box(0.83, 0.03, 0.37, 0, 0.33, -0.25, '#e0d9bd');
+    k.box(0.85, 0.06, 0.45, 0, 0.09, 0.19, '#ad9370');
+    for (const x of [-0.25, 0, 0.25]) k.table(x, 0.19, true, x ? '#e17c54' : '#faf1cd');
+    for (const x of [-0.38, 0.38]) k.cyl(0.016, 0.18, x, 0.04, 0.32, '#84745a');
+    for (let floor = 1; floor < k.level; floor++) {
+      const y = 0.36 + (floor - 1) * 0.16, width = 0.76 - floor * 0.075;
+      k.block(width, 0.14, 0.26, 0, -0.25, '#418897', 1, y, true);
+      k.box(width + 0.065, 0.02, 0.36, 0, y + 0.14, -0.21, '#f3e7c4');
+      k.box(width, 0.035, 0.034, 0, y + 0.16, -0.055, '#5c934e');
+    }
+  },
   banquethall: k => { k.plot('#d0c3a7'); k.block(0.76, 0.29, 0.6, 0, -0.09, '#e0ceb0', 1); k.roof(0.85, 0.68, 0.24, 0, 0.33, -0.09, '#8e6f64'); k.block(0.27, 0.34, 0.15, 0, 0.25, '#d5bea0', 1); k.roof(0.35, 0.23, 0.14, 0, 0.38, 0.25, '#8e6f64'); k.stairs(0, 0.41, 0.43); for (const x of [-0.32, 0.32]) k.cyl(0.045, 0.11, x, 0.04, 0.33, '#baa688'); },
 };

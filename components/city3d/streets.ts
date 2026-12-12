@@ -39,7 +39,7 @@ const STOP_DISTANCE = VEHICLE_STOP_DISTANCE;
 const JUNCTION_ZONE = 0.72;
 // A walker this far across a road arm is beyond every car's side (lane centre + half a car + a
 // margin) and so no longer holds the signal, even before reaching the crowded kerb.
-const CLEAR_OF_LANES = LANE + 0.09 + 0.03;
+const CLEAR_OF_LANES = LANE + 0.125 + 0.03;
 export const WALK_SECONDS = 10;
 const keyAt = (x: number, z: number) => `${Math.floor(x)},${Math.floor(z)}`;
 const near = (a: THREE.Vector3, b: THREE.Vector3, radius: number) => Math.abs(a.x - b.x) < radius && Math.abs(a.z - b.z) < radius;
@@ -66,18 +66,15 @@ export class StreetNetwork {
   completedCrossings = 0;
   stoppedCars = 0;
   readonly blockedVehicles = new Map<number, { reason: string; by?: number; crossing?: number }>();
-  // Cars let through a deadlock ignore other cars and junction turns for a moment. Signals and
-  // pedestrians still stop them. Traffic decides who is released.
+  // Temporary priority can break a circular queue. Physical clearance is always required.
   readonly released = new Map<number, 1>();
-  // Wrecks remain physical barriers even while normal cars resolve a queue deadlock.
-  readonly solidVehicles = new Set<number>();
 
   constructor(readonly toWorld: ToWorld) {}
 
   setRoads(roads: Set<number>, entrances: number[] = []) {
     this.nodes.clear(); this.crossings.clear(); this.nodeBuckets.clear(); this.trees.clear(); this.journeys.clear();
     this.vehicles.clear(); this.vehicleBuckets.clear(); this.pedestrianBuckets.clear();
-    this.vehicleHeadings.clear();
+    this.vehicleHeadings.clear(); this.vehicleSizes.clear(); this.blockedVehicles.clear(); this.released.clear();
     this.roads = roads; this.crowd.clear();
     const graph = buildGraph(roads);
     // Leave enough room between stop zones for a car to clear one crossing before the next.
@@ -206,6 +203,24 @@ export class StreetNetwork {
   private onPavement(point: THREE.Vector3) {
     return [[0, 0], [0.032, 0], [-0.032, 0], [0, 0.032], [0, -0.032]].every(([x, z]) => surfaceHeight(this.roads, point.x + x, point.z + z) === PAVEMENT_SURFACE);
   }
+  // Long vehicles can swing over the inside edge of the pavement. Check both
+  // directions of travel, including a pedestrian stepping towards a stopped bus.
+  private vehicleAt(point: THREE.Vector3, margin: number) {
+    for (let x = Math.floor(point.x - 0.6); x <= point.x + 0.6; x++) {
+      for (let z = Math.floor(point.z - 0.6); z <= point.z + 0.6; z++) {
+        const ids = this.vehicleBuckets.get(x + ',' + z);
+        if (!ids) continue;
+        for (const id of ids) {
+          const p = this.vehicles.get(id)!, dx = point.x - p.x, dz = point.z - p.z;
+          if (dx * dx + dz * dz > 0.36) continue;
+          const size = this.vehicleSizes.get(id) ?? CAR_SIZE, heading = this.vehicleHeadings.get(id) ?? 0;
+          const sin = Math.sin(heading), cos = Math.cos(heading);
+          if (Math.abs(dx * cos - dz * sin) < Math.max(CAR_SIZE.side, size.side) + margin &&
+              Math.abs(dx * sin + dz * cos) < Math.max(CAR_SIZE.half, size.half) + margin) return p;
+        }
+      }
+    }
+  }
   stepResident(id: string | number, position: THREE.Vector3, target: THREE.Vector3, dt: number, speed = 0.32, property = true) {
     const journey = typeof id === 'string' ? this.journeys.get(id) : undefined;
     const margin = (point: THREE.Vector3) => [[0, 0], [0.032, 0], [-0.032, 0], [0, 0.032], [0, -0.032]].every(([x, z]) => {
@@ -222,6 +237,7 @@ export class StreetNetwork {
     // On the strip, or someone pushed off it who isn't straying further.
     const onStrip = (point: THREE.Vector3, from: THREE.Vector3, to: THREE.Vector3) => lineDistance(point, from, to) <= Math.max(0.12, lineDistance(position, from, to) + 0.0001);
     return this.crowd.move(id, position, target, dt, speed, point => {
+      if (this.vehicleAt(point, 0.025)) return false;
       const height = surfaceHeight(this.roads, point.x, point.z);
       if ((height === PAVEMENT_SURFACE || property && height === 0) && (!startSafe || margin(point))) return true;
       if (journey?.crossing != null) {
@@ -281,7 +297,8 @@ export class StreetNetwork {
         // Make room for someone stepping up from the crossing right beside us; otherwise they
         // stay on the road and the signal can never return to green.
         const stepping = [...crossing.active, ...[...this.journeys].filter(([, j]) => j.finishing?.road === crossing.road).map(([other]) => other)];
-        const arrival = stepping.map(other => this.crowd.positionOf(other)).find(p => p && p.distanceTo(position) < PERSONAL_SPACE * 2);
+        const arrival = this.vehicleAt(position, 0.085) ??
+          stepping.map(other => this.crowd.positionOf(other)).find(p => p && p.distanceTo(position) < PERSONAL_SPACE * 2);
         if (arrival && previous) {
           const away = position.clone().sub(arrival).setY(0);
           if (away.lengthSq() < 0.0001) away.copy(previous.position).sub(position).setY(0);
@@ -362,7 +379,8 @@ export class StreetNetwork {
       // Pedestrian-actuated: a waiting walker triggers a fixed 10 s walk signal, long enough to
       // see and for late arrivals to join. Clearance still waits for anyone on the road, since
       // walkers do not yield to cars; walkers back on the pavement are released in walk().
-      const greenTime = crossing.vehicleQueue.size > 1 ? 10 : 4;
+      // Allow a queue of long vehicles to finish turning before the next walk phase.
+      const greenTime = crossing.vehicleQueue.size > 1 ? 13 : 4;
       if (crossing.phase === 'cars' && crossing.elapsed >= greenTime && crossing.waiting.size) phase('amber');
       else if (crossing.phase === 'amber' && crossing.elapsed >= 1) phase('all-red');
       else if (crossing.phase === 'all-red' && crossing.elapsed >= 0.5 && ![...this.vehicles].some(([id, p]) => near(p, crossing.position, STOP_DISTANCE + this.reach(id)))) phase('walk');
@@ -395,7 +413,8 @@ export class StreetNetwork {
   // Whether a road tile is inside a junction box (signalled or not), where vehicles must not stop.
   boxAt(index: number) { const p = this.toWorld(index); return this.crossings.has(index) || this.junctions.some(j => j.tiles.some(t => t.distanceToSquared(p) < 0.01)); }
   private inJunction(j: Junction, p: THREE.Vector3, margin = 0) { return j.tiles.some(t => near(p, t, JUNCTION_ZONE + margin)); }
-  moveVehicle(id: number, position: THREE.Vector3, heading?: number) {
+  moveVehicle(id: number, position: THREE.Vector3, heading?: number, size?: VehicleSize) {
+    if (size) this.vehicleSizes.set(id, size);
     const previous = this.vehicles.get(id); if (previous) this.vehicleBuckets.get(keyAt(previous.x, previous.z))?.delete(id);
     const p = position.clone(), key = keyAt(p.x, p.z); this.vehicles.set(id, p);
     if (heading !== undefined) this.vehicleHeadings.set(id, heading);
@@ -424,6 +443,7 @@ export class StreetNetwork {
     const enter = (box: Crossing | Junction, centre: THREE.Vector3, inside: (p: THREE.Vector3, margin?: number) => boolean): [string, number | undefined] | null => {
       if (id >= 0 && !box.vehicleQueue.has(id)) box.vehicleQueue.set(id, this.seconds);
       if (id < 0) return null;
+      if (box.vehicle !== null && box.vehicle !== id) return ['junction', box.vehicle];
       if (released) { box.vehicle = id; return null; }
       // Don't block the box: wait outside until the exit beyond the junction has room, or a
       // queue reaching back from the next junction gridlocks both signals.
@@ -434,7 +454,6 @@ export class StreetNetwork {
       }
       // Reserve the junction before entering, so crossing vehicle streams cannot meet inside it
       // or gridlock each other while a pedestrian signal is waiting for clearance.
-      if (box.vehicle !== null && box.vehicle !== id) return ['junction', box.vehicle];
       const occupant = [...this.vehicles].find(([other, p]) => other !== id && inside(p));
       if (occupant) return ['junction', occupant[0]];
       // A car holding back because its exit is full gives up its turn, or it and the cars it
@@ -458,27 +477,25 @@ export class StreetNetwork {
       const key = keyAt(next.x + dx, next.z + dz);
       const travel = next.distanceTo(current), forwardX = Math.sin(heading), forwardZ = Math.cos(heading);
       for (const person of this.pedestrianBuckets.get(key) || []) {
-        // Cars never drive on the pavement; projecting a turning car's path straight ahead would
-        // otherwise stop it for people waiting on the far kerb.
-        if (surfaceHeight(this.roads, person.x, person.z) === PAVEMENT_SURFACE) continue;
         const px = person.x - current.x, pz = person.z - current.z;
         const forward = px * forwardX + pz * forwardZ, lateral = Math.abs(px * forwardZ - pz * forwardX);
         const nx = person.x - next.x, nz = person.z - next.z;
         const endForward = nx * forwardX + nz * forwardZ, endLateral = Math.abs(nx * forwardZ - nz * forwardX);
-        // 0.115 matches what counts as touching; people just clear of the lanes (0.12) don't stop cars.
-        // (Scaled for longer and wider vehicles.)
-        const side = size.side + 0.025, ends = size.half + 0.035;
-        if (lateral < side && forward > -ends && forward < travel + ends || endLateral < side && Math.abs(endForward) < ends) return stop('pedestrian');
+        // Check actual body clearance even on a kerb, where a turning vehicle
+        // can overhang. Project braking distance only for people on the road.
+        const side = Math.max(CAR_SIZE.side, size.side) + 0.029, ends = Math.max(CAR_SIZE.half, size.half) + 0.035;
+        if (endLateral < side && Math.abs(endForward) < ends ||
+            lateral < side && forward > -ends && forward < travel + ends &&
+            surfaceHeight(this.roads, person.x, person.z) !== PAVEMENT_SURFACE) return stop('pedestrian');
       }
       for (const other of this.vehicleBuckets.get(key) || []) {
         if (other === id) continue;
-        if (released && !this.solidVehicles.has(other)) continue;
         const p = this.vehicles.get(other)!;
         const otherHeading = this.vehicleHeadings.get(other) ?? heading;
         const dx = p.x - next.x, dz = p.z - next.z, longitudinal = dx * forwardX + dz * forwardZ, lateral = Math.abs(dx * forwardZ - dz * forwardX);
         const sameDirection = Math.cos(heading - otherHeading) > 0.9;
         const otherSize = this.vehicleSizes.get(other) ?? CAR_SIZE;
-        if (vehicleOverlap(next, heading, p, otherHeading, 0.005, size, otherSize) || sameDirection && longitudinal > 0 && longitudinal < size.half + otherSize.half + 0.05 && lateral < size.side + otherSize.side) return stop('vehicle', other);
+        if (vehicleOverlap(next, heading, p, otherHeading, 0.012, size, otherSize) || !released && sameDirection && longitudinal > 0 && longitudinal < size.half + otherSize.half + 0.055 && lateral < size.side + otherSize.side) return stop('vehicle', other);
       }
     }
     return true;

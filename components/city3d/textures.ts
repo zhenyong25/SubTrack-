@@ -181,9 +181,21 @@ export const createTextures = (): CityTextures => {
           ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
           const gradient = ctx.createLinearGradient(x, y, x + w, y + h);
           gradient.addColorStop(0, isDoor ? '#5b4636' : style.window);
-          gradient.addColorStop(1, isDoor ? '#3e2f24' : '#e9f6ff');
+          gradient.addColorStop(1, isDoor ? '#3e2f24' : style.glass ? '#3d637e' : '#50768a');
           ctx.fillStyle = gradient;
           ctx.fillRect(x, y, w, h);
+          if (isDoor) {
+            ctx.fillStyle = '#8db4bf';
+            ctx.fillRect(x + w * 0.14, y + h * 0.09, w * 0.72, h * 0.4);
+            ctx.fillStyle = '#f1b960';
+            ctx.fillRect(x + w * 0.78, y + h * 0.55, w * 0.08, h * 0.13);
+          } else {
+            // Sky reflections and blinds vary across the facade without
+            // changing the window mask used by the occupancy shader.
+            const blind = (row * 17 + col * 13 + (style.seed ?? 3)) % 7;
+            ctx.fillStyle = blind < 2 ? 'rgba(255,234,197,0.52)' : 'rgba(225,247,255,0.23)';
+            ctx.fillRect(x, y, w, h * (blind < 2 ? 0.46 : 0.16));
+          }
           if (!style.glass && !isDoor) {
             ctx.fillStyle = style.frame;
             ctx.fillRect(x + w / 2 - 1.5, y, 3, h);

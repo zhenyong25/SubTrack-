@@ -51,9 +51,9 @@ export const along = (toWorld: ToWorld, from: number, to: number, t: number, off
 };
 
 interface Car { uid?: number; target?: number; sinceStop?: number; from: number; to: number; t: number; speed: number; previous?: number; next?: number; held?: number;
-  // Seconds since the car last moved, and how long it may still pass through a deadlock.
+  // Seconds since the car last moved, and remaining time with junction priority.
   stalled?: number; release?: number;
-  skid?: number; cargo?: { model: VehicleModel; color: THREE.Color };
+  cargo?: { model: VehicleModel; color: THREE.Color };
   model?: VehicleModel; color?: THREE.Color;
   // The tiles before `previous` and after `next`, for a tram's second section.
   before?: number; after?: number;
@@ -85,18 +85,25 @@ export function vehiclePose(toWorld: ToWorld, car: Car, out: THREE.Vector3) {
     out.copy(a).multiplyScalar((1 - u) ** 3).addScaledVector(c, 3 * u * (1 - u) ** 2).addScaledVector(d, 3 * u * u * (1 - u)).addScaledVector(b, u ** 3);
     tangent.copy(c).sub(a).multiplyScalar(3 * (1 - u) ** 2).addScaledVector(d.clone().sub(c), 6 * u * (1 - u)).addScaledVector(b.clone().sub(d), 3 * u * u);
   } else {
-    // Meet at the intersection of the two lane centres. Follow those lanes
-    // continuously, without cutting the occupied pavement corner or jumping
-    // sideways into an oncoming car when the road segment changes.
-    const corner = centre.clone().addScaledVector(rightIn.clone().add(rightOut), LANE / (1 + dot));
-    const incomingLength = a.distanceTo(corner), outgoingLength = corner.distanceTo(b), distance = u * (incomingLength + outgoingLength);
-    if (distance < incomingLength) { out.copy(a).addScaledVector(incoming, distance); tangent.copy(incoming); }
-    else { out.copy(corner).addScaledVector(outgoing, distance - incomingLength); tangent.copy(outgoing); }
+    // Lead into a quarter circle so heading stays continuous across the seam.
+    const lead = incoming.dot(rightOut) > 0 ? 0.26 : 0.1;
+    if (u < lead) { out.copy(a).addScaledVector(incoming, u); tangent.copy(incoming); }
+    else if (u > 1 - lead) { out.copy(b).addScaledVector(outgoing, u - 1); tangent.copy(outgoing); }
+    else {
+      const angle = (u - lead) / (1 - lead * 2) * Math.PI / 2;
+      const radius = (b.x - a.x) * incoming.x + (b.z - a.z) * incoming.z - lead;
+      out.copy(a).addScaledVector(incoming, lead + radius * Math.sin(angle)).addScaledVector(outgoing, radius * (1 - Math.cos(angle)));
+      tangent.copy(incoming).multiplyScalar(Math.cos(angle)).addScaledVector(outgoing, Math.sin(angle));
+    }
   }
   return Math.atan2(tangent.x, tangent.z);
 }
 
-const sizeOf = (model: VehicleModel = 'sedan'): VehicleSize => model === 'tram' ? { half: TRAM_LENGTH / 2, side: VEHICLES.tram.width / 2 } : { half: VEHICLES[model].length / 2, side: VEHICLES[model].width / 2 };
+// The spare wheel projects behind an SUV. The tram's hinged ends sweep
+// laterally by up to 0.025 tiles in a tight bend.
+const sizeOf = (model: VehicleModel = 'sedan'): VehicleSize => model === 'tram'
+  ? { half: TRAM_LENGTH / 2 + 0.01, side: VEHICLES.tram.width / 2 + 0.025 }
+  : { half: VEHICLES[model].length / 2 + (model === 'suv' ? 0.018 : 0), side: VEHICLES[model].width / 2 };
 const DWELL: Partial<Record<VehicleModel, number>> = { bus: 6, tram: 6, taxi: 4, garbage: 8, police: 10, tow: 10 };
 export interface TransitStops { bus: Set<number>; tram: Set<number>; taxiRanks: Set<number>; dropOffs: Set<number>; waste?: Set<number>; sanitation?: Set<number> }
 export interface ServiceVehicle { id: number; model: 'bus' | 'tram' | 'taxi' | 'garbage'; position: THREE.Vector3; heading: number; road: number; stop: number | null; dwell: number; size: VehicleSize }
@@ -105,6 +112,7 @@ export interface FleetVehicle { id: number; model: VehicleModel; position: THREE
 export class Traffic {
   readonly meshes: THREE.InstancedMesh[];
   private chassis: THREE.InstancedMesh; private wheels: THREE.InstancedMesh; private lights: THREE.InstancedMesh;
+  private brakes: THREE.InstancedMesh;
   private models = {} as Record<VehicleModel, { paint: THREE.InstancedMesh; detail: THREE.InstancedMesh }>;
   private cars: Car[] = [];
   private nextUid = 1;
@@ -112,9 +120,7 @@ export class Traffic {
   private incidentCars = new Set<number>();
   private responders = new Set<number>();
   private closedRoads: ReadonlySet<number> = new Set();
-  private incidentsEnabled = false;
-  private drivingClock = 0; private nextSkid = 60;
-  private weatherSpeed = 1; private skidRisk = 1;
+  private weatherSpeed = 1;
   private routes = new Map<string, Map<number, number>>();
   private graph = new Map<number, number[]>();
   private tramGraph = new Map<number, number[]>();
@@ -146,6 +152,10 @@ export class Traffic {
     const wheel = new THREE.CylinderGeometry(0.034, 0.034, 0.026, 18); wheel.rotateZ(Math.PI / 2);
     this.wheels = make(wheel, tyre, capacity * 10, 'city-car-wheels');
     this.lights = make(new THREE.BoxGeometry(1, 0.02, 0.006), this.lightMaterial, capacity, 'city-car-lights');
+    const red = new THREE.MeshBasicMaterial({ color: '#ff3526', toneMapped: false });
+    this.materials.push(red);
+    this.brakes = make(new THREE.BoxGeometry(0.037, 0.019, 0.009), red, capacity * 2, 'city-brake-lights');
+    this.brakes.castShadow = false;
     const parts: THREE.InstancedMesh[] = [];
     for (const model of Object.keys(VEHICLES) as VehicleModel[]) {
       const geometry = vehicleGeometry(model), count = model === 'tram' ? 32 : capacity;
@@ -153,7 +163,7 @@ export class Traffic {
       this.models[model].paint.setColorAt(0, new THREE.Color());
       parts.push(this.models[model].paint, this.models[model].detail);
     }
-    this.meshes = [this.chassis, ...parts, this.wheels, this.lights];
+    this.meshes = [this.chassis, ...parts, this.brakes, this.wheels, this.lights];
   }
 
   // Road kinds set each tile's speed; trams run only on connected tram line tiles.
@@ -164,12 +174,24 @@ export class Traffic {
     this.kinds = new Map(kinds);
     const tram = new Set([...roads].filter(road => kinds.get(road) === 'tram'));
     this.tramGraph = buildGraph(tram); this.tramList = [...tram];
-    this.cars = this.cars.filter(car => { const graph = this.graphFor(car); return graph.has(car.from) && graph.has(car.to); });
+    this.cars = this.cars.filter(car => {
+      const graph = this.graphFor(car);
+      return graph.has(car.from) && graph.has(car.to) && (car.t < 0.5 || car.next === undefined || graph.has(car.next));
+    });
     const live = new Set(this.cars.map(c => c.uid!));
     for (const id of this.responders) if (!live.has(id)) this.responders.delete(id);
     for (const id of this.incidentCars) if (!live.has(id)) this.incidentCars.delete(id);
     for (const car of this.cars) { if (car.next !== undefined && !this.graphFor(car).has(car.next)) car.next = undefined; car.after = undefined; car.target = undefined; car.dwell = 0; }
     this.chassis.count = this.cars.length;
+    this.syncFleet();
+  }
+  // The street index uses packed instance slots. Refresh it before spawning
+  // after a road edit or a removal that compacted those slots.
+  private syncFleet() {
+    this.streets?.setVehicles(this.cars.map((car, id) => {
+      const position = new THREE.Vector3(), heading = vehiclePose(this.toWorld, car, position);
+      return { id, position, heading, size: sizeOf(car.model) };
+    }));
   }
   // Buses call at bus stops and trams at tram stops; taxis wait at ranks and drop off at shops.
   setStops(stops: TransitStops) { this.stops = stops; }
@@ -178,11 +200,10 @@ export class Traffic {
     return this.cars.map(c => { const position = new THREE.Vector3(), heading = vehiclePose(this.toWorld, c, position); position.y = ROAD_SURFACE;
       return { id: c.uid!, model: c.model!, position, heading, road: c.t < 0.5 ? c.from : c.to, size: sizeOf(c.model), stopped: Boolean(c.dwell || this.heldServices.has(c.uid!) || this.incidentCars.has(c.uid!)), crashed: this.incidentCars.has(c.uid!) }; });
   }
-  enableIncidents(enabled: boolean) { this.incidentsEnabled = enabled; }
   setRoadClosures(roads: ReadonlySet<number>) { this.closedRoads = roads; }
-  setDrivingConditions(speed: number, risk: number) { this.weatherSpeed = Math.max(0.3, Math.min(1, speed)); this.skidRisk = Math.max(0, risk); }
-  setCrashed(id: number, crashed: boolean) { if (crashed) { this.incidentCars.add(id); const c = this.cars.find(c => c.uid === id); if (c) { c.release = 0; c.skid = 0; } } else if (this.incidentCars.delete(id)) { const c = this.cars.find(c => c.uid === id); if (c) c.dwell = 0; } }
-  removeVehicle(id: number) { this.cars = this.cars.filter(c => c.uid !== id); this.incidentCars.delete(id); this.heldServices.delete(id); this.responders.delete(id); }
+  setDrivingConditions(speed: number) { this.weatherSpeed = Math.max(0.3, Math.min(1, speed)); }
+  setCrashed(id: number, crashed: boolean) { if (crashed) { this.incidentCars.add(id); const c = this.cars.find(c => c.uid === id); if (c) c.release = 0; } else if (this.incidentCars.delete(id)) { const c = this.cars.find(c => c.uid === id); if (c) c.dwell = 0; } }
+  removeVehicle(id: number) { this.cars = this.cars.filter(c => c.uid !== id); this.incidentCars.delete(id); this.heldServices.delete(id); this.responders.delete(id); this.syncFleet(); }
   loadWreck(tow: number, wreck: number) {
     const truck = this.cars.find(c => c.uid === tow), car = this.cars.find(c => c.uid === wreck);
     if (!truck || !car) return false;
@@ -221,7 +242,7 @@ export class Traffic {
     for (const [model, weight] of weights) if ((r -= weight) < 0) return model;
     return 'sedan';
   }
-  private spawn(model: VehicleModel, origin?: number) {
+  private spawn(model: VehicleModel, origin?: number, slot = this.cars.length) {
     const tram = model === 'tram', graph = tram ? this.tramGraph : this.graph;
     const segment = origin === undefined ? spawnOnRoads(graph, tram ? this.tramList : this.roadList) : { from: origin, to: pickNext(graph, origin, -1) };
     if (segment.from === segment.to) return false;
@@ -229,15 +250,17 @@ export class Traffic {
     const candidate: Car = { ...segment, uid: this.nextUid++, previous: pickNext(graph, segment.from, segment.to), next: pickNext(graph, segment.to, segment.from), t: Math.random(), speed: 0.6 + Math.random() * 0.35, model, color: new THREE.Color(colors[Math.floor(Math.random() * colors.length)]) };
     const heading = vehiclePose(this.toWorld, candidate, this.pos);
     if (this.streets && !this.streets.canSpawn(this.pos, heading, sizeOf(model))) return false;
-    this.streets?.moveVehicle(this.cars.length, this.pos, heading); this.cars.push(candidate);
+    this.streets?.moveVehicle(slot, this.pos, heading, sizeOf(model)); this.cars[slot] = candidate;
     return true;
   }
 
   setCount(count: number) {
     // A tram for every 14 tiles of line, once there is a line worth running.
-    const tramTarget = this.tramList.length < 6 ? 0 : Math.min(6, 1 + Math.floor(this.tramList.length / 14));
+    const tramTarget = this.tramList.length < 6 ? 0 : Math.min(this.capacity - this.responders.size, 6, 1 + Math.floor(this.tramList.length / 14));
     const required: VehicleModel[] = count > 0 ? [...(this.stops.bus.size ? ['bus' as const] : []), ...(this.stops.taxiRanks.size ? ['taxi' as const] : []), ...(this.stops.sanitation?.size ? ['garbage' as const] : [])] : [];
-    const target = this.roadList.length < 4 ? 0 : Math.min(this.capacity - tramTarget - this.responders.size, Math.max(0, Math.round(count)) + required.length);
+    // Leave space for turns, merging traffic and vehicles waiting at red lights.
+    const slots = Math.max(required.length, Math.ceil(this.roadList.length / 4) - tramTarget);
+    const target = this.roadList.length < 4 ? 0 : Math.min(slots, this.capacity - tramTarget - this.responders.size, Math.max(0, Math.round(count)) + required.length);
     let trams = this.cars.filter(car => car.model === 'tram').length, others = this.cars.length - trams - this.responders.size;
     // Remove from the end, so the vehicles that stay keep their ids.
     for (let i = this.cars.length - 1; i >= 0 && (others > target || trams > tramTarget); i--) {
@@ -245,15 +268,21 @@ export class Traffic {
       const tram = this.cars[i].model === 'tram';
       if (tram ? trams > tramTarget : others > target) { this.cars.splice(i, 1); if (tram) trams--; else others--; }
     }
+    if (this.chassis.count !== this.cars.length) this.syncFleet();
     let attempts = 0;
     while (trams < tramTarget && attempts++ < 40) if (this.spawn('tram')) trams++;
     // Keep a fleet slot free when a service vehicle cannot safely spawn this frame.
     // Otherwise ordinary traffic fills it permanently and the service never appears.
     for (const model of required) if (!this.cars.some(c => c.model === model) && others >= target) {
       const index = this.cars.findIndex(c => c.model !== 'tram' && !required.includes(c.model!) && !this.heldServices.has(c.uid!) && !this.responders.has(c.uid!) && !this.incidentCars.has(c.uid!));
-      if (index >= 0) { this.cars.splice(index, 1); others--; }
+      if (index >= 0) { this.cars.splice(index, 1); others--; this.syncFleet(); }
     }
-    for (const model of required) if (!this.cars.some(c => c.model === model) && others < target && this.spawn(model)) others++;
+    for (const model of required) {
+      if (others >= target || this.cars.some(c => c.model === model)) continue;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (this.spawn(model)) { others++; break; }
+      }
+    }
     attempts = 0;
     while (others < target && attempts++ < target * 4 + 8) {
       const missing = required.filter(model => !this.cars.some(c => c.model === model)).length;
@@ -293,14 +322,23 @@ export class Traffic {
   }
 
   update(dt: number, motion: boolean) {
-    if (motion) this.drivingClock += dt;
+    // Bound physics steps after a slow frame. Upload only the final poses.
+    const steps = motion ? Math.max(1, Math.ceil(dt / 0.05)) : 1;
+    for (let step = 1; step <= steps; step++) this.step(dt / steps, motion, step === steps);
+  }
+
+  private step(dt: number, motion: boolean, render: boolean) {
     this.cars.forEach(car => {
       const graph = this.graphFor(car);
       if (car.target === undefined && ['bus', 'tram', 'taxi', 'garbage'].includes(car.model || '')) {
         const stops = [...(car.model === 'bus' ? this.stops.bus : car.model === 'tram' ? this.stops.tram : car.model === 'garbage' ? this.stops.sanitation || [] : this.stops.taxiRanks)];
         car.target = stops.filter(road => road !== car.served && this.routeTree(road, car.model === 'tram').has(car.to)).sort((a, b) => this.toWorld(a).distanceToSquared(this.toWorld(car.to)) - this.toWorld(b).distanceToSquared(this.toWorld(car.to)))[0];
       }
-      if (car.target !== undefined && car.t < 0.45) { car.next = this.serviceNext(car, car.to) ?? car.next; car.after = car.next === undefined ? undefined : this.serviceNext(car, car.next) ?? car.after; }
+      if (car.target !== undefined && car.t < 0.45) {
+        const turn = this.serviceNext(car, car.to);
+        if (turn !== undefined && turn !== car.next) { car.next = turn; car.after = undefined; }
+        if (car.next !== undefined) car.after = this.serviceNext(car, car.next) ?? car.after;
+      }
       if (car.next === undefined) car.next = pickNext(graph, car.to, car.from);
       if (car.after === undefined) car.after = pickNext(graph, car.next, car.to);
       if (car.t < 0.45 && this.closedRoads.has(car.next) && !this.responders.has(car.uid!) && !this.incidentCars.has(car.uid!)) {
@@ -308,11 +346,10 @@ export class Traffic {
         if (diversion !== undefined) { car.next = diversion; car.after = pickNext(graph, diversion, car.to); }
       }
     });
-    this.streets?.setVehicles(this.cars.map((car, id) => { const position = new THREE.Vector3(); const heading = vehiclePose(this.toWorld, car, position); return { id, position, heading, size: sizeOf(car.model) }; }));
-    if (this.streets) { this.streets.solidVehicles.clear(); this.cars.forEach((c, id) => { if (this.incidentCars.has(c.uid!)) this.streets!.solidVehicles.add(id); }); }
+    this.syncFleet();
     if (motion) this.resolveDeadlocks(dt);
     const counts = {} as Record<VehicleModel, number>; for (const model of Object.keys(this.models) as VehicleModel[]) counts[model] = 0;
-    let wheelCount = 0, lightCount = 0;
+    let wheelCount = 0, lightCount = 0, brakeCount = 0;
     const place = (model: VehicleModel, matrix: THREE.Matrix4, color: THREE.Color) => {
       const mesh = this.models[model], k = counts[model]; if (k >= mesh.paint.instanceMatrix.count) return;
       counts[model] = k + 1; mesh.paint.setMatrixAt(k, matrix); mesh.paint.setColorAt(k, color); mesh.detail.setMatrixAt(k, matrix);
@@ -340,19 +377,18 @@ export class Traffic {
           vehiclePose(this.toWorld, car, current);
           const nextHeading = vehiclePose(this.toWorld, nextCar, next);
           // Where the car leaves the junction ahead, so it never enters a box it cannot clear.
-          const exit = car.next !== undefined ? new THREE.Vector3() : undefined;
+          // A responder must approach a blocked exit to reach the scene. It
+          // still waits for the light, the junction and physical clearance.
+          const exit = car.next !== undefined && !this.responders.has(car.uid!) ? new THREE.Vector3() : undefined;
           if (exit) vehiclePose(this.toWorld, { from: car.to, to: car.next!, t: 0.85, previous: car.from, speed: 0 }, exit);
-          let moved = !this.streets || this.streets.canDrive(i, current, next, nextHeading, exit);
-          const brakingForCar = this.streets?.blockedVehicles.get(i)?.reason === 'vehicle';
-          if (this.incidentsEnabled && brakingForCar && this.drivingClock > this.nextSkid && ['sedan', 'hatchback', 'suv', 'pickup', 'van'].includes(model) && Math.random() < dt * 0.15 * this.skidRisk) { car.skid = 0.65; this.nextSkid = this.drivingClock + 100 + Math.random() * 80; }
-          if (car.skid && car.skid > 0) { car.skid -= dt; if (brakingForCar) moved = true; nextCar.skid = car.skid; }
+          const moved = !this.streets || this.streets.canDrive(i, current, next, nextHeading, exit);
           if (moved) { Object.assign(car, nextCar); if (calling) { car.dwell = DWELL[model]; car.served = car.to; car.servedFrom = car.from; car.sinceStop = 0; if (car.target === car.to) { car.target = undefined; car.after = undefined; } } }
           car.stalled = moved ? 0 : (car.stalled || 0) + dt;
           // Exit still full after a moment: take another way out. A ring of queued cars around a
           // block only clears when someone turns off. The car waits short of the junction, where
           // its pose doesn't depend on `next`, so changing it doesn't move the car.
           car.held = this.streets?.blockedVehicles.get(i)?.reason === 'box' ? (car.held || 0) + dt : 0;
-          if (car.held > 1.5) {
+          if (car.held > 1.5 && car.t < 0.45 && car.target === undefined) {
             const options = (graph.get(car.to) || []).filter(n => n !== car.from && n !== car.next);
             if (options.length) { car.next = options[Math.floor(Math.random() * options.length)]; car.after = pickNext(graph, car.next, car.to); }
             car.held = 0;
@@ -362,17 +398,20 @@ export class Traffic {
       // Drive on the left, as in Malaysia and Singapore.
       const heading = vehiclePose(this.toWorld, car, this.pos);
       this.streets?.moveVehicle(i, this.pos, heading);
+      if (!render) continue;
       this.pos.y = ROAD_SURFACE; // tyres on the asphalt, not sunk into it
       this.base.compose(this.pos, this.quat.setFromAxisAngle(this.up, heading), this.one);
       if (this.incidentCars.has(car.uid!)) this.base.multiply(new THREE.Matrix4().makeRotationZ(0.045));
       this.chassis.setMatrixAt(i, this.base);
       const color = car.color || new THREE.Color(VEHICLES[model].colors[0]);
       if (model === 'tram') {
-        // Two sections, each following the rails, coupled at the middle.
+        // Keep both cars pinned to their shared hitch. Sampling the two
+        // positions independently made them separate or fold into each other.
         for (const shift of [TRAM_SECTION / 2, -TRAM_SECTION / 2]) {
-          const sectionHeading = vehiclePose(this.toWorld, this.shifted(car, shift), this.pos);
-          this.pos.y = ROAD_SURFACE;
-          this.section.compose(this.pos, this.quat.setFromAxisAngle(this.up, sectionHeading), this.one);
+          const angle = vehiclePose(this.toWorld, this.shifted(car, shift), this.offset) - heading;
+          const bend = THREE.MathUtils.clamp(Math.atan2(Math.sin(angle), Math.cos(angle)), -0.07, 0.07);
+          this.local.makeRotationY(bend).setPosition(Math.sin(bend) * shift, 0, Math.cos(bend) * shift);
+          this.section.multiplyMatrices(this.base, this.local);
           place('tram', this.section, color);
           if (shift > 0) lamp('tram', this.section);
         }
@@ -382,6 +421,10 @@ export class Traffic {
       if (car.cargo) { this.local.compose(this.offset.set(0, 0.09, -0.13), this.noTurn, this.stretch.setScalar(0.62)); place(car.cargo.model, this.out.multiplyMatrices(this.base, this.local), car.cargo.color); }
       lamp(model, this.base);
       const spec = VEHICLES[model], r = spec.wheelRadius / 0.034;
+      if (car.stalled || (car.dwell || 0) > 0) for (const side of [-1, 1]) {
+        this.local.makeTranslation(side * spec.width * 0.35, spec.lamp.y, -spec.length / 2 - 0.006);
+        this.brakes.setMatrixAt(brakeCount++, this.out.multiplyMatrices(this.base, this.local));
+      }
       for (const [x, z] of spec.wheels) {
         this.local.compose(this.offset.set(x, spec.wheelRadius, z), this.noTurn, this.stretch.set(1, r, r));
         this.wheels.setMatrixAt(wheelCount++, this.out.multiplyMatrices(this.base, this.local));
@@ -394,6 +437,8 @@ export class Traffic {
         }
       }
     }
+    if (!render) return;
+    this.brakes.count = brakeCount;
     this.chassis.count = this.cars.length; this.wheels.count = wheelCount; this.lights.count = lightCount;
     for (const model of Object.keys(this.models) as VehicleModel[]) {
       const mesh = this.models[model]; mesh.paint.count = mesh.detail.count = counts[model];
@@ -406,7 +451,7 @@ export class Traffic {
   // look sensible locally - don't block the box, queue for the junction, keep your distance -
   // can still close a loop of cars all waiting on each other, which never clears by itself:
   // around a block, on wide roads, at dead ends. Follow the waits; when they come back round,
-  // let the car that has waited longest through the other cars for a moment. A car whose
+  // give the longest wait priority at the junction without bypassing body clearance. A car whose
   // waits end at a red light or a pedestrian is simply queueing and is never let through.
   private resolveDeadlocks(dt: number) {
     const streets = this.streets; if (!streets) return;
@@ -414,7 +459,8 @@ export class Traffic {
     const release = (id: number, seconds: number) => { this.cars[id].release = seconds; streets.released.set(id, 1); };
     this.cars.forEach((car, id) => { if (car.release && (car.release -= dt) > 0) streets.released.set(id, 1); else car.release = 0; });
     // Cars caught inside a junction when its light changed: the walk phase waits for them.
-    for (const id of streets.clearing()) if (this.cars[id] && !this.cars[id].release && (this.cars[id].stalled || 0) > 0.5) release(id, 1);
+    const clearing = new Set(streets.clearing());
+    for (const id of clearing) if (this.cars[id] && !this.cars[id].release && (this.cars[id].stalled || 0) > 0.5) release(id, 1);
     const stalled = (id: number | undefined) => id !== undefined && (this.cars[id]?.stalled || 0) > 0;
     const legitimate = new Set<number>(), checked = new Set<number>();
     for (let start = 0; start < this.cars.length; start++) {
@@ -433,6 +479,20 @@ export class Traffic {
       const loop = chain.slice(seen.get(at));
       const first = loop.reduce((best, id) => (this.cars[id].stalled || 0) > (this.cars[best].stalled || 0) ? id : best);
       if ((this.cars[first].stalled || 0) > 1.5 && !this.cars[first].release) release(first, 1.2);
+    }
+    // At a physical impasse (e.g. two long vehicles nose to nose on a one-tile
+    // bend), end one ambient trip and start a fresh one on a clear lane. A new
+    // uid keeps the impact detector from sweeping a body across the map.
+    for (const [id, wait] of streets.blockedVehicles) {
+      const car = this.cars[id];
+      if (!car || (car.stalled || 0) < 7 || wait.reason !== 'vehicle' || wait.by === undefined) continue;
+      const other = this.cars[wait.by];
+      if (!other || (!clearing.has(id) && legitimate.has(id)) || !other.stalled) continue;
+      if (car.target !== undefined || this.heldServices.has(car.uid!) || this.responders.has(car.uid!) || this.incidentCars.has(car.uid!)) continue;
+      if (car.model === 'tram' || car.model === 'garbage' || (car.model === 'bus' && this.stops.bus.size) || (car.model === 'taxi' && this.stops.taxiRanks.size)) continue;
+      for (let attempt = 0; attempt < 8; attempt++) if (this.spawn(car.model!, undefined, id)) {
+        streets.blockedVehicles.delete(id); streets.released.delete(id); return;
+      }
     }
     // Last resort for waits the chain can't see (a car blocked by one that is itself moving).
     this.cars.forEach((car, id) => { if (!car.release && !legitimate.has(id) && (car.stalled || 0) > 12) release(id, 1.5); });

@@ -24,7 +24,6 @@ export class CityWeather {
   private random() { this.randomSeed = Math.imul(this.randomSeed, 1664525) + 1013904223 | 0; return (this.randomSeed >>> 0) / 4294967296; }
   private seeds: number[];
   get speed() { return 1 - this.rain * 0.45; }
-  get risk() { return 1 + this.rain * 2; }
   get cloudCount() { return this.clouds.count; }
   get rainCount() { return this.drops.geometry.drawRange.count / 2; }
   constructor(scene: THREE.Scene) {

@@ -96,7 +96,13 @@ export class BuildingKit {
     this.cyl(0.018, height * 0.65, x, 0.04, z, '#896744');
     if (kind === 'pine') { for (let i = 0; i < 3; i++) this.cyl(height * (0.28 - i * 0.05), height * 0.45, x, 0.12 + i * height * 0.18, z, color, 0); }
     else if (kind === 'palm') { for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; const leaf = this.box(height * 0.6, 0.014, 0.045, x + Math.cos(a) * height * 0.18, height * 0.8, z + Math.sin(a) * height * 0.18, color); leaf.rotation.y = -a; leaf.rotation.z = 0.2; } }
-    else { this.ball(height * 0.23, x, height * 0.75, z, color); this.ball(height * 0.17, x + 0.04, height * 0.6, z, color); }
+    else {
+      // Offset foliage clusters give orchards and parks a sunlit crown and a
+      // darker underside. Keep their reach inside the old canopy.
+      this.ball(height * 0.19, x, height * 0.79, z, color);
+      this.ball(height * 0.16, x + 0.04, height * 0.63, z, shade(color, -0.2));
+      this.ball(height * 0.14, x - height * 0.085, height * 0.68, z + height * 0.065, shade(color, 0.12));
+    }
   }
   bench(x: number, z: number, rotation = 0) {
     const seat = this.box(0.16, 0.022, 0.055, x, 0.095, z, '#98774f'); seat.rotation.y = rotation;

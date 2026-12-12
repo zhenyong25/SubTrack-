@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BUILDINGS, LEVEL_XP, MAX_BUILDING_LEVEL, MAX_LEVEL, TIER_UNLOCK, build, cityStats, levelForXp, maxChunks, newCity, upgrade, CHUNKS, type CityState } from '../services/cityGameService';
+import { BUILDINGS, LEVEL_XP, MAX_BUILDING_LEVEL, MAX_LEVEL, TIER_UNLOCK, build, cityStats, levelForXp, maxChunks, newCity, upgrade, upgradePreview, CHUNKS, type CityState } from '../services/cityGameService';
 import { bake, buildModel, type ModelContext } from '../components/city3d/models';
+import { residentProfile } from '../services/cityResidents';
 
 const T0 = 0, TODAY = '2026-11-04';
 const material = new THREE.MeshStandardMaterial();
@@ -29,6 +30,38 @@ test('buildings upgrade to level 5; levels 4 and 5 open at city levels 16 and 22
   city = upgrade({ ...city, xp: LEVEL_XP[22] }, 'home', T0, TODAY).state!;
   assert.equal(city.buildings[0].level, 5); assert.ok(residents(city) > at3 * 1.5);
   assert.match(upgrade(city, 'home', T0, TODAY).error!, /top level/);
+});
+
+test('households keep their identities and include distinct appearances and interests', () => {
+  const people = Array.from({ length: 100 }, (_, slot) => residentProfile('willow', slot));
+  assert.deepEqual(residentProfile('willow', 4), people[4]);
+  for (const field of ['hairStyle', 'skin', 'accessory', 'interest'] as const)
+    assert.ok(new Set(people.map(p => p[field])).size >= 5, field);
+  for (const p of people) for (const place of p.interest.places) assert.ok(BUILDINGS.some(b => b.id === place), place);
+});
+
+test('a matching amenity rewards an upgraded home once, and the preview predicts real capacity and demand', () => {
+  const home = { id: 'willow', type: 'cottage', x: 52, z: 52, level: 3, collectedAt: 0 };
+  const park = { ...home, id: 'garden', type: 'park', x: 54, level: 1 };
+  const city = { ...newCity(T0, TODAY), buildings: [home, park], coins: 50000, xp: LEVEL_XP[22] };
+  const local = cityStats(city, 0).status.get(home.id)!;
+  assert.ok(local.rate > 0);
+  assert.equal(local.neighbourhood?.percent, 5);
+  const early = cityStats({ ...city, buildings: [{ ...home, level: 2 }, park] }, 0);
+  assert.equal(early.status.get(home.id)?.neighbourhood?.percent, 0);
+  const far = cityStats({ ...city, buildings: [home, { ...park, x: 56 }] }, 0).status.get(home.id)!;
+  assert.equal(local.rate, far.rate * 1.05);
+  const duplicate = cityStats({ ...city, buildings: [home, park, { ...park, id: 'garden2', x: 55 }] }, 0);
+  assert.equal(duplicate.status.get(home.id)?.neighbourhood?.percent, 5);
+  const preview = upgradePreview(city, home, T0)!;
+  const upgraded = upgrade(city, home.id, T0, TODAY).state!;
+  assert.deepEqual(preview.status, cityStats(upgraded, T0).status);
+  assert.equal(preview.power.demand, 3);
+  const full = upgradePreview(upgraded, upgraded.buildings[0], T0)!;
+  assert.equal(full.power.demand, 4);
+  assert.equal(full.water.demand, 4);
+  assert.equal(home.level, 3);
+  assert.equal(upgradePreview(city, { ...home, level: 5 }, T0), null);
 });
 
 test('every building looks different at every level, and upgrades add nothing outside the plot', () => {

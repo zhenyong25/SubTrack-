@@ -20,15 +20,21 @@ shared personal-space checks keep walkers apart on streets, crossings and entran
 Residents wait for space before leaving a building, queue behind a stopped person and
 step aside on walkable ground when meeting someone coming the other way. Junctions
 reserve space for one vehicle at a time, so queued traffic can clear before a walk phase.
-Each stopped car records what it waits for: a light, a pedestrian, or another car. When those
-waits form a loop (around a block, on two-lane-wide roads, in road plazas, at dead ends), the
-car that has waited longest drives through the other cars for about a second, which breaks the
-loop. Cars caught inside a junction when its light turns red are let out the same way, since
-the walk phase waits for them. Cars queueing at a red light or for a pedestrian are never let
-through, and released cars still stop for signals and pedestrians.
+Cars follow curved lanes and brake using the dimensions of both vehicles. A circular queue
+gives the longest wait temporary junction priority. Body clearance, occupied junctions,
+signals and pedestrians still take precedence. If traffic stays physically blocked for
+seven seconds, an ordinary trip can end and a new vehicle can enter on a clear lane.
+This fallback excludes active services, wrecks and responders.
 Road edits, moved buildings, demolition and population changes release affected visits.
 Pause and reduced motion freeze the simulation clock, visits and signal phases together.
 These animations do not change saved city finances or building production.
+
+Residents keep their appearance and favourite outings by household and slot. When several
+people could make a trip, residents with a matching interest are more likely to go.
+Select a home and expand **Places they like** to see the matching venues. The income
+bonus depends on nearby operating venues and works even when animation is paused.
+Run `node scripts/test-city-expansion-browser.mjs --residents` for desktop and mobile
+portraits alongside the corresponding 3D figures.
 
 Outdoor life also includes farmers working and driving compact tractors, cafe diners,
 shopping, fishing, boat trips, schoolyards, concerts, maintenance and deliveries. See

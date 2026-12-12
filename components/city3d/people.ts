@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { residentProfile } from '../../services/cityResidents';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { along, buildGraph, pickNext, spawnOnRoads, surfaceHeight, type ToWorld } from './traffic';
 import { RecreationVisits, type RecreationPlace, type RecreationResident } from './recreation';
@@ -19,11 +21,8 @@ import type { Traffic } from './traffic';
 // hair, shoes, some in dresses) with a walk cycle; further away a two-piece figure is used.
 
 const PERSON_SCALE = 0.44; // the figure is modelled ~0.4 tall; this makes it ~1.75 m
-const SKIN = ['#f3cfb3', '#e8b48f', '#c98e62', '#a8693f', '#7a4a2a', '#f7dcc8', '#d9a47a'];
-const SHIRTS = ['#e63946', '#457b9d', '#2a9d8f', '#f4a261', '#8d6cab', '#f1f1ee', '#264653', '#e9c46a', '#ff7aa2', '#3a86ff', '#6a994e', '#bc4749'];
-const PANTS = ['#1d3557', '#2b2d42', '#6c584c', '#495057', '#22333b', '#a68a64', '#3d405b'];
-const HAIR = ['#1c130e', '#3b2516', '#5a3a22', '#8a5a2b', '#c9a15d', '#2b2b2b', '#a33b20'];
-const SHOES = ['#1f1f1f', '#5b3a29', '#f2f2f2', '#2f3e46'];
+const ink = new THREE.Color('#211b27');
+const smile = new THREE.Color('#823e37');
 
 export interface HomePlace { id: string; residents: number; door: number | null }
 export interface WorkPlace { id: string; staff: number; door?: number | null }
@@ -31,6 +30,7 @@ export interface WorkPlace { id: string; staff: number; door?: number | null }
 interface Person {
   home: HomePlace | null; work: WorkPlace | null; // with a job: inside at work, out of sight
   from: number; to: number; t: number; // the road segment they're walking (from < 0: no roads yet)
+  slot: number; profile: ReturnType<typeof residentProfile>; accent: THREE.Color;
   side: number; speed: number; phase: number; height: number; hairStyle: number; dress: boolean;
   shirt: THREE.Color; pants: THREE.Color; skin: THREE.Color; hair: THREE.Color; shoes: THREE.Color;
   pos: THREE.Vector3; heading: number;
@@ -44,7 +44,9 @@ const FAR_LIMIT = 75;
 const MAX_DETAILED = 900;
 
 const capsule = (radius: number, length: number, radial = 12) => {
-  const geometry = new THREE.CapsuleGeometry(radius, length, 6, radial);
+  // Overlap the neighbouring capsule slightly so a bent knee or elbow
+  // doesn't reveal daylight between the two rounded ends.
+  const geometry = new THREE.CapsuleGeometry(radius, length + 0.014, 4, radial);
   geometry.translate(0, -(length / 2 + radius), 0); // hangs down from its joint
   return geometry;
 };
@@ -99,7 +101,7 @@ export class Pedestrians {
     const torso = new THREE.LatheGeometry([[0.001, 0], [0.032, 0.002], [0.03, 0.03], [0.036, 0.075], [0.04, 0.1], [0.036, 0.118], [0.012, 0.128], [0.001, 0.128]].map(([r, y]) => new THREE.Vector2(r, y)), 20);
     torso.scale(1.15, 1, 0.68);
     const pelvis = new RoundedBoxGeometry(0.07, 0.04, 0.045, 3, 0.015);
-    const dress = new THREE.LatheGeometry([[0.03, 0.06], [0.034, 0.03], [0.05, -0.02], [0.062, -0.065], [0.001, -0.065]].map(([r, y]) => new THREE.Vector2(r, y)), 20);
+    const dress = new THREE.LatheGeometry([[0.001, -0.065], [0.062, -0.065], [0.05, -0.02], [0.034, 0.03], [0.03, 0.06]].map(([r, y]) => new THREE.Vector2(r, y)), 20);
     const neck = new THREE.CylinderGeometry(0.011, 0.013, 0.022, 10);
     const head = new THREE.SphereGeometry(0.025, 20, 16);
     head.scale(0.9, 1.12, 1);
@@ -110,7 +112,7 @@ export class Pedestrians {
     hairLong.scale(1.05, 1.05, 0.95);
     const hairBun = new THREE.SphereGeometry(0.013, 12, 10);
     const shoe = new RoundedBoxGeometry(0.03, 0.02, 0.058, 2, 0.008);
-    shoe.translate(0, -0.012, 0.01);
+    shoe.translate(0, -0.004, 0.01);
     const hand = new THREE.SphereGeometry(0.011, 10, 8);
     hand.translate(0, -0.066, 0);
     const forearm = capsule(0.0105, 0.044);
@@ -127,6 +129,7 @@ export class Pedestrians {
       const mesh = new THREE.InstancedMesh(geometry, material, Math.min(capacity, MAX_DETAILED) * perPerson);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.castShadow = true;
+      mesh.name = 'resident-' + name;
       mesh.frustumCulled = false;
       mesh.count = 0;
       mesh.setColorAt(0, new THREE.Color());
@@ -141,10 +144,29 @@ export class Pedestrians {
     make('hairShort', hairShort, hairMaterial, 1);
     make('hairLong', hairLong, hairMaterial, 1);
     make('hairBun', hairBun, hairMaterial, 1);
+    // Merge paired features and clusters once. Draw calls are independent of population.
+    const merged = (...parts: THREE.BufferGeometry[]) => {
+      const geometry = mergeGeometries(parts, false)!;
+      parts.forEach(part => part.dispose()); return geometry;
+    };
+    make('eyes', merged(...[-1, 1].map(side => new THREE.SphereGeometry(0.0034, 7, 5).scale(0.82, 1.35, 1).translate(side * 0.009, 0, 0.023))), hairMaterial, 1);
+    make('smile', new THREE.TorusGeometry(0.006, 0.0014, 4, 9, Math.PI).rotateZ(Math.PI).translate(0, -0.007, 0.023), hairMaterial, 1);
+    make('glasses', merged(...[-1, 1].map(side => new THREE.TorusGeometry(0.009, 0.0018, 4, 12).translate(side * 0.01, 0, 0.025)),
+      new THREE.BoxGeometry(0.005, 0.003, 0.002).translate(0, 0.001, 0.025)), hairMaterial, 1);
+    make('curls', merged(...Array.from({ length: 8 }, (_, i) => new THREE.IcosahedronGeometry(0.014, 0)
+      .translate(Math.cos(i * Math.PI / 4) * 0.019, 0.017 + 0.004 * (i % 2), Math.sin(i * Math.PI / 4) * 0.018 - 0.003))), hairMaterial, 1);
+    make('cap', merged(new THREE.SphereGeometry(0.03, 12, 6, 0, Math.PI * 2, 0, 1.55).translate(0, 0.009, -0.002),
+      new THREE.CylinderGeometry(0.027, 0.027, 0.004, 12).scale(1, 1, 0.65).translate(0, 0.011, 0.024)), cloth, 1);
+    make('pack', new RoundedBoxGeometry(0.07, 0.087, 0.04, 2, 0.013).translate(0, 0.063, -0.038), cloth, 1);
+    make('pocket', new RoundedBoxGeometry(0.053, 0.035, 0.016, 1, 0.006).translate(0, 0.046, -0.059), cloth, 1);
+    make('scarf', merged(new THREE.TorusGeometry(0.023, 0.009, 6, 12).rotateX(Math.PI / 2).translate(0, 0.124, 0),
+      new THREE.BoxGeometry(0.018, 0.067, 0.008).translate(0.015, 0.094, 0.026)), cloth, 1);
+    make('stripes', merged(...[0.074, 0.094].map(y => new THREE.CylinderGeometry(0.041, 0.041, 0.01, 14)
+      .scale(1.15, 1, 0.7).translate(0, y, 0))), cloth, 1);
     make('thigh', capsule(0.017, 0.062), cloth, 2);
     make('shin', capsule(0.0135, 0.06), cloth, 2);
     make('shoe', shoe, shoeMaterial, 2);
-    make('upperArm', capsule(0.0115, 0.048), cloth, 2);
+    make('upperArm', capsule(0.0135, 0.047), cloth, 2);
     make('forearm', forearmWithHand, skin, 2);
 
     const farBody = new THREE.CapsuleGeometry(0.03, 0.22, 4, 8);
@@ -200,35 +222,46 @@ export class Pedestrians {
   // Who lives where and who has a job. Jobs are spread across the city's residents rather than
   // filled house by house. The street simulation draws trips from those same residents.
   setCity(homes: HomePlace[], works: WorkPlace[]) {
-    const homeSlots = homes.flatMap(home => Array.from({ length: home.residents }, () => home));
+    const homeSlots = homes.flatMap(home => Array.from({ length: home.residents }, (_, slot) => ({ home, slot })));
     const workSlots = works.flatMap(work => Array.from({ length: work.staff }, () => work));
     const random = seeded(7);
     for (let i = workSlots.length - 1; i > 0; i -= 1) { const j = Math.floor(random() * (i + 1)); [workSlots[i], workSlots[j]] = [workSlots[j], workSlots[i]]; }
     const target = Math.min(this.capacity, homeSlots.length);
-    while (this.people.length < target) this.people.push(this.newPerson(this.people.length));
+    while (this.people.length < target) {
+      const { home, slot } = homeSlots[this.people.length];
+      this.people.push(this.newPerson(home.id, slot));
+    }
     for (let i = target; i < this.people.length; i++) { this.recreation.residentChanged(i); this.buildings?.cancel(i); this.streets?.cancel(`wander:${i}`); }
     this.people.length = target;
     this.people.forEach((person, i) => {
-      const home = homeSlots[i] || null;
+      const { home, slot } = homeSlots[i];
       const work = workSlots[i] || null;
       const lostJob = person.work && !work;
       const changed = person.home?.id !== home?.id || person.work?.id !== work?.id;
       if (changed) { this.recreation.residentChanged(i); this.buildings?.cancel(i); this.streets?.cancel(`wander:${i}`); this.streets?.crowd.release(i); }
+      if (person.home && (person.home.id !== home.id || person.slot !== slot)) {
+        Object.assign(person, this.appearance(home.id, slot));
+      }
       person.home = home;
       person.work = work;
       if (lostJob || (this.streets && changed) || (!work && person.from < 0 && this.roadList.length)) this.startWalk(person);
     });
   }
 
-  private newPerson(i: number): Person {
-    const dress = i % 5 === 1 || i % 7 === 3;
-    const skin = new THREE.Color(SKIN[(i * 7 + 3) % SKIN.length]);
+  private appearance(home: string, slot: number) {
+    const profile = residentProfile(home, slot);
+    const { dress, height, hairStyle, pace: speed } = profile;
+    const skin = new THREE.Color(profile.skin);
+    return { slot, profile, dress, height, hairStyle, speed, skin, accent: new THREE.Color(profile.accent),
+      shirt: new THREE.Color(profile.shirt), pants: dress ? skin : new THREE.Color(profile.pants),
+      hair: new THREE.Color(profile.hair), shoes: new THREE.Color(profile.shoes) };
+  }
+
+  private newPerson(home: string, slot: number): Person {
     return {
+      ...this.appearance(home, slot),
       home: null, work: null, from: -1, to: -1, t: 0,
-      side: (Math.random() < 0.5 ? -1 : 1) * (0.37 + Math.random() * 0.07), speed: 0.12 + Math.random() * 0.05, phase: Math.random() * 10,
-      height: 0.92 + Math.random() * 0.14, hairStyle: dress ? (i % 2 ? 1 : 2) : [0, 0, 0, 1, 3][i % 5], dress,
-      shirt: new THREE.Color(SHIRTS[(i * 5) % SHIRTS.length]), pants: dress ? skin.clone() : new THREE.Color(PANTS[(i * 3) % PANTS.length]),
-      skin, hair: new THREE.Color(HAIR[(i * 11) % HAIR.length]), shoes: new THREE.Color(SHOES[(i * 13) % SHOES.length]),
+      side: (Math.random() < 0.5 ? -1 : 1) * (0.37 + Math.random() * 0.07), phase: Math.random() * 10,
       pos: new THREE.Vector3(), heading: Math.random() * Math.PI * 2, walking: false, wander: null, streetVisible: !this.streets, spawnAt: 0, previousNode: null, wanderOrigin: null,
     };
   }
@@ -296,7 +329,7 @@ export class Pedestrians {
           }
         } else { if (motion) this.advance(person, dt); this.locate(person, time, id); person.walking = true; }
       }
-      if ((person.streetVisible || person.work || !this.streets || this.roadside?.has(id) || this.flights?.has(id)) && !this.buildings?.visits.has(id) && !this.streets?.isCrossing(`wander:${id}`)) residents.push({ id, employed: Boolean(person.work), road: person.from, door: person.work?.door ?? person.home?.door ?? null, position: person.pos });
+      if ((person.streetVisible || person.work || !this.streets || this.roadside?.has(id) || this.flights?.has(id)) && !this.buildings?.visits.has(id) && !this.streets?.isCrossing(`wander:${id}`)) residents.push({ id, favourites: person.profile.interest.places, employed: Boolean(person.work), road: person.from, door: person.work?.door ?? person.home?.door ?? null, position: person.pos });
     });
     this.recreation.update(dt, motion, residents);
     this.roadside?.update(dt, motion);
@@ -330,7 +363,7 @@ export class Pedestrians {
       const distance = cam.distanceTo(p.pos);
       if (distance > FAR_LIMIT) continue;
 
-      const walking = motion && (activity ? activity.walking : p.walking);
+      const walking = activity ? activity.walking : p.walking;
       let shirt = p.shirt;
       if (activity?.shirt) { if (!this.uniformColors.has(activity.shirt)) this.uniformColors.set(activity.shirt, new THREE.Color(activity.shirt)); shirt = this.uniformColors.get(activity.shirt)!; }
       const cycle = walking ? time * 0.0062 * (p.speed / 0.145) + p.phase : 0; // about one stride a second
@@ -354,16 +387,33 @@ export class Pedestrians {
 
       // A slight hip sway as weight moves from foot to foot.
       if (walking) base.multiply(rot.makeRotationY(Math.sin(cycle) * 0.08));
+      base.scale(this.scale.set(p.profile.build, 1, p.profile.build));
+      const casual = !activity || activity.walking && !activity.hold && !activity.shirt;
+      const accessory = casual && !activity?.hat ? p.profile.accessory : -1;
       put('pelvis', out.multiplyMatrices(base, joint.makeTranslation(0, 0.19, 0)), p.dress ? shirt : p.pants);
       if (p.dress) put('dress', out.multiplyMatrices(base, joint.makeTranslation(0, 0.2, 0)), shirt);
       put('torso', out.multiplyMatrices(base, joint.makeRotationX(activity?.torsoPitch ?? 0.03).setPosition(0, 0.205, 0)), shirt);
+      if (accessory === 1) { put('pack', out, p.accent); put('pocket', out, ink); }
+      if (accessory === 2) put('scarf', out, p.accent);
+      if (accessory === 3) put('stripes', out, p.accent);
       put('neck', out.multiplyMatrices(base, joint.makeTranslation(0, 0.343, 0)), p.skin);
-      headMatrix.multiplyMatrices(base, joint.makeTranslation(0, 0.374, 0.003));
+      headMatrix.multiplyMatrices(base, joint.makeTranslation(0, 0.371, 0.003));
+      if (!activity) headMatrix.multiply(rot.makeRotationY(Math.sin(time * 0.0015 + p.phase) * (walking ? 0.12 : 0.42)));
+      headMatrix.scale(this.scale.setScalar(1.26));
       put('head', headMatrix, p.skin);
-      if (p.hairStyle === 0 || p.hairStyle === 2) put('hairShort', out.multiplyMatrices(headMatrix, joint.makeTranslation(0, 0.004, -0.002)), p.hair);
-      if (p.hairStyle === 1) put('hairLong', out.multiplyMatrices(headMatrix, joint.makeTranslation(0, 0.004, -0.004)), p.hair);
-      if (p.hairStyle === 2) put('hairBun', out.multiplyMatrices(headMatrix, joint.makeTranslation(0, 0.02, -0.022)), p.hair);
-      if (p.hairStyle === 3) put('hairShort', out.multiplyMatrices(headMatrix, rot.makeScale(0.98, 0.88, 0.98).setPosition(0, 0.001, -0.001)), p.hair);
+      if (distance < 9) {
+        put('eyes', headMatrix, ink); put('smile', headMatrix, smile);
+        if (p.profile.glasses) put('glasses', headMatrix, ink);
+      }
+      const cropped = p.hairStyle === 3 || accessory === 0 || activity?.hat;
+      put('hairShort', out.multiplyMatrices(headMatrix, cropped
+        ? rot.makeScale(0.98, 0.88, 0.98).setPosition(0, 0.002, -0.001)
+        : joint.makeTranslation(0, 0.006, -0.003)), p.hair);
+      if (accessory === 0) put('cap', headMatrix, p.accent);
+      if (p.hairStyle === 1) put('hairLong', out.multiplyMatrices(headMatrix, joint.makeTranslation(0, 0, -0.009)), p.hair);
+      if (p.hairStyle === 2 && !cropped) put('hairBun', out.multiplyMatrices(headMatrix, rot.makeScale(1.4, 1.4, 1.4).setPosition(0, 0.026, -0.023)), p.hair);
+      if (p.hairStyle === 4 && !cropped) put('curls', headMatrix, p.hair);
+      if (p.hairStyle === 5) put('hairBun', out.multiplyMatrices(headMatrix, rot.makeScale(1.1, 2.1, 1.1).setPosition(0, -0.007, -0.032)), p.hair);
 
       // Legs: the thigh swings from the hip, the knee bends as the leg comes through, the foot
       // stays level.
@@ -382,11 +432,12 @@ export class Pedestrians {
       // Arms swing opposite the legs; resting arms hang at the sides.
       for (let side = 0; side < 2; side += 1) {
         const sign = side ? 1 : -1;
-        const swing = activity?.arms?.[side] ?? (walking ? -Math.sin(cycle + side * Math.PI) * 0.38 : 0);
+        const greeting = !activity && !walking && side === 1 && (time / 1000 + p.phase) % 12 < 1.5;
+        const swing = activity?.arms?.[side] ?? (greeting ? -1.55 : walking ? -Math.sin(cycle + side * Math.PI) * 0.38 : 0);
         joint.multiplyMatrices(base, rot.makeRotationX(swing).setPosition(sign * 0.049, 0.318, 0));
-        joint.multiply(rot.makeRotationZ(sign * (activity?.armSplay ?? 0.06)));
+        joint.multiply(rot.makeRotationZ(sign * (activity?.armSplay ?? (greeting ? 0.65 : 0.06))));
         put('upperArm', joint, shirt);
-        child.multiplyMatrices(joint, rot.makeRotationX(activity?.elbows?.[side] ?? -(walking ? 0.2 + Math.max(0, -swing) * 0.5 : 0.12)).setPosition(0, -0.072, 0));
+        child.multiplyMatrices(joint, rot.makeRotationX(activity?.elbows?.[side] ?? -(greeting ? 1.05 + Math.sin(time * 0.012) * 0.35 : walking ? 0.2 + Math.max(0, -swing) * 0.5 : 0.12)).setPosition(0, -0.072, 0));
         put('forearm', child, p.skin);
         if (side === 1) hand.copy(child);
       }
