@@ -40,7 +40,12 @@ const getJson = async (url: string, init: RequestInit = {}, signal?: AbortSignal
   try {
     const response = await fetch(url, { ...init, signal: timed.signal });
     if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`${new URL(url).host} answered ${response.status}`);
+    if (!response.ok) {
+      // The app's own relays (relative URLs) explain the failure in their body - show that.
+      const reason = await response.json().then(body => body?.error?.message, () => undefined);
+      const host = url.startsWith('/') ? 'SubTrack server' : new URL(url).host;
+      throw new Error(typeof reason === 'string' && reason ? `${host}: ${reason}` : `${host} answered ${response.status}`);
+    }
     return await response.json();
   } finally {
     timed.done();
