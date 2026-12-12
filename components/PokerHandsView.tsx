@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, Cloud, Coins, Copy, FileText, Hand, HardDrive, Info, Layers, ListChecks, Loader2, MapPin, Percent, Search, Sparkles, Trash2, TrendingUp, Trophy, Upload, X } from 'lucide-react';
 import { CardTitle, HandGrid, RangeBar, SplitCard, StackJourney, WhereChipsCard } from './PokerHandsCharts';
 import { usePokerHands } from './usePokerHands';
@@ -156,7 +156,9 @@ const HandReplay: React.FC<{ facts: HandFacts; onClose: () => void; onPrev?: () 
   const cash = hand.game === 'cash';
   const money = (chips: number, signed = false) => (cash ? ` (${centsText(chips, signed)})` : '');
   const [copied, setCopied] = useState(false);
-  useEffect(() => { setCopied(false); }, [hand.id]);
+  const body = useRef<HTMLDivElement>(null);
+  // A new hand starts at the top of the scrolling body.
+  useEffect(() => { setCopied(false); body.current?.scrollTo({ top: 0 }); }, [hand.id]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -188,9 +190,9 @@ const HandReplay: React.FC<{ facts: HandFacts; onClose: () => void; onPrev?: () 
   const seats = [...hand.seats].sort((a, b) => order.indexOf(a.position) - order.indexOf(b.position));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-2 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
-      <div role="dialog" aria-label="Hand replay" className="my-4 w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl animate-scale-in" onClick={event => event.stopPropagation()}>
-        <div className="flex items-start justify-between gap-2 border-b border-border bg-background p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 backdrop-blur-sm sm:p-4" onClick={onClose}>
+      <div role="dialog" aria-label="Hand replay" className="flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl animate-scale-in" onClick={event => event.stopPropagation()}>
+        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border bg-background p-4">
           <div className="min-w-0">
             <h3 className="truncate text-base font-bold text-textMain" title={hand.tournamentName}>{hand.tournamentName}</h3>
             <p className="text-[11px] text-secondary">{when(hand.playedAt)} · {cash ? `${hand.seats.length} players` : `Level ${hand.level} (${hand.sb.toLocaleString()}/${hand.bb.toLocaleString()}${hand.ante ? `, ante ${hand.ante.toLocaleString()}` : ''})`} · Table {hand.table} · {hand.id}</p>
@@ -206,7 +208,7 @@ const HandReplay: React.FC<{ facts: HandFacts; onClose: () => void; onPrev?: () 
             <button type="button" onClick={onClose} className="-mr-1 p-1 text-secondary hover:text-textMain" aria-label="Close"><X size={18} /></button>
           </div>
         </div>
-        <div className="space-y-4 p-4">
+        <div ref={body} data-replay-body className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
           <div className="flex flex-wrap items-center gap-3">
             <Cards cards={hand.heroCards} />
             <p className="text-sm text-textMain"><span className="font-bold">{facts.position}</span> · {bb(facts.stackBb)} · <span className={`font-bold ${tone(facts.netBb)}`}>{bb(facts.netBb, true)}{money(facts.net, true)}</span>{facts.busted && <span className="ml-1.5 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400">{cash ? 'Lost stack' : 'Bust'}</span>}</p>

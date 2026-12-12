@@ -189,6 +189,18 @@ createRoot(document.getElementById('root')).render(<div style={{ maxWidth: 1200,
   await screenshot('replay-1280');
   // Decision review: each of hero's actions has a verdict, and the summary card fills in.
   assert.ok(await evaluate(`document.querySelectorAll('[role="dialog"][aria-label="Hand replay"] [data-decision]').length > 0 && !!document.querySelector('[data-hand-review]')`), 'Replay reviews hero decisions');
+  const fitsScreen = () => evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"][aria-label="Hand replay"]').getBoundingClientRect();
+    const close = document.querySelector('[role="dialog"][aria-label="Hand replay"] [aria-label="Close"]').getBoundingClientRect();
+    const body = document.querySelector('[data-replay-body]');
+    return dialog.top >= 0 && dialog.bottom <= innerHeight && close.top >= 0 && body.scrollHeight >= body.clientHeight;
+  })()`);
+  assert.ok(await fitsScreen(), 'Replay fits the window, header and close button on screen');
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: true });
+  await waitFor('innerWidth === 390');
+  assert.ok(await fitsScreen(), 'Replay fits a phone screen');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await waitFor('innerWidth === 1280');
   if (rows > 1) {
     await evaluate(`document.querySelector('[aria-label="Next hand"]').click()`);
     await waitFor(`/2\\//.test(document.querySelector('[role="dialog"][aria-label="Hand replay"]').textContent)`);
