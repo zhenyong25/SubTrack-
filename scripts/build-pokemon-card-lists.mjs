@@ -2,6 +2,11 @@
 //   public/pokemon-cards/<language>/<set>.json   one set's cards (number, name, rarity, image link)
 //   public/pokemon-sets/<language>.json          gains, per set, `cards` (how many cards are listed,
 //                                                0 = none) and `local` (read the file above)
+//   public/pokemon-cards/<language>/images/<set>.json   pictures for the cards TCGdex has no image of,
+//                                                by card ID, for sets marked `images` in the index:
+//                                                Japanese, Traditional Chinese, Thai and Indonesian
+//                                                from the official databases; French, German,
+//                                                Spanish, Italian and Portuguese from the same card in English
 // Japanese: www.pokemon-card.com. Traditional Chinese: asia.pokemon-card.com/tw, which also has
 // whole sets TCGdex doesn't list. Images stay on those sites; only their links are stored.
 // Runs after build-pokemon-set-index.mjs (npm run build:pokemon-sets). Sets already saved are not
@@ -113,22 +118,26 @@ async function taiwanSets() {
   });
   return [...new Map(found.map(set => [set.id, set])).values()];
 }
-async function taiwanCards(set) {
-  const url = page => `${TW}/list/?pageNo=${page}&expansionCodes=${encodeURIComponent(set.id)}`;
-  const rows = html => [...html.matchAll(/detail\/(\d+)\/"[\s\S]*?data-original="(https:\/\/asia\.pokemon-card\.com\/tw\/card-img\/[\w.-]+)"/g)].map(([, id, image]) => ({ id, image }));
+// The Asia site's card search: Traditional Chinese (tw), Thai (th) and Indonesian (id) share one layout.
+const asiaCards = (region, language) => async set => {
+  const base = `https://asia.pokemon-card.com/${region}/card-search`;
+  const url = page => `${base}/list/?pageNo=${page}&expansionCodes=${encodeURIComponent(set.id)}`;
+  const rows = html => [...html.matchAll(new RegExp(`detail\\/(\\d+)\\/"[\\s\\S]*?data-original="(https:\\/\\/asia\\.pokemon-card\\.com\\/${region}\\/card-img\\/[\\w.-]+)"`, 'g'))].map(([, id, image]) => ({ id, image }));
   const first = await get(url(1), 'text');
-  const pages = Number(first.match(/共 (\d+) 頁/)?.[1]) || 1;
+  // "/ 共 5 頁", "/ ทั้งหมด 2 หน้า", "/ Total 2 halaman"
+  const pages = Number(first.match(/resultTotalPages">[^<\d]*(\d+)/)?.[1]) || 1;
   const list = rows(first);
   for (let page = 2; page <= pages; page++) list.push(...rows(await get(url(page), 'text')));
   return pool(list, 2, async row => {
-    const info = await detail('zh-tw', row.id, `${TW}/detail/${row.id}/`, html => ({
+    const info = await detail(language, row.id, `${base}/detail/${row.id}/`, html => ({
       name: text((html.match(/<h1 class="pageHeader cardDetail">([\s\S]*?)<\/h1>/)?.[1] || '').replace(/<span class="evolveMarker">[\s\S]*?<\/span>/, '')),
       number: text(html.match(/class="collectorNumber">([\s\S]*?)<\/span>/)?.[1] || ''),
       dex: Number(html.match(/<h3>\s*No\.\s*(\d+)/)?.[1]) || undefined,
     }));
     return { source: row.id, imageUrl: row.image, ...info };
   });
-}
+};
+const taiwanCards = asiaCards('tw', 'zh-tw');
 
 // --- Writing ----------------------------------------------------------------
 function listOf(set, rows) {
@@ -178,14 +187,21 @@ async function fillSet(language, set, tcgdexCount, read) {
   if (saved > tcgdexCount) { set.cards = saved; set.total = saved; set.local = true; }
 }
 
-for (const language of ['ja', 'zh-tw']) { mkdirSync(path.join(CARDS, language), { recursive: true }); mkdirSync(path.join(CACHE, language), { recursive: true }); }
+for (const language of ['ja', 'zh-tw', 'th', 'id', 'fr', 'de', 'es', 'it', 'pt-br']) { mkdirSync(path.join(CARDS, language, 'images'), { recursive: true }); mkdirSync(path.join(CACHE, language), { recursive: true }); }
 const indexes = Object.fromEntries(readdirSync(SETS).filter(name => name.endsWith('.json')).map(name => [name.slice(0, -5), JSON.parse(readFileSync(path.join(SETS, name), 'utf8'))]));
 const originals = structuredClone(indexes);
 const counts = {};
+// Per language and set, the cards TCGdex has no image of; and every English card's image, by ID.
+const missingImages = {}, englishImages = new Map();
 for (const language of Object.keys(indexes)) {
   const cards = await get(`https://api.tcgdex.net/v2/${language}/cards`);
   const count = counts[language] = new Map();
-  for (const card of cards) { const id = card.id.slice(0, -(card.localId.length + 1)).toLowerCase(); count.set(id, (count.get(id) || 0) + 1); }
+  const missing = missingImages[language] = new Map();
+  for (const card of cards) {
+    const id = card.id.slice(0, -(card.localId.length + 1)).toLowerCase(); count.set(id, (count.get(id) || 0) + 1);
+    if (!card.image) missing.set(id, [...(missing.get(id) || []), card]);
+    else if (language === 'en' && card.image.startsWith('https://assets.tcgdex.net/')) englishImages.set(card.id, `${card.image}/low.webp`);
+  }
   const index = indexes[language];
   const had = index.sets.reduce((sum, set) => sum + (set.local ? 0 : set.cards || 0), 0);
   if (!cards.length || cards.length < had * 0.9) throw new Error(`TCGdex returned ${cards.length} ${language} cards, ${had} before; nothing changed`);
@@ -251,11 +267,60 @@ async function taiwanese() {
   index.sets = index.sets.filter(set => set.cards || !added.has(set));
   index.sets.sort(byNewest);
 }
+// --- Pictures for cards TCGdex has no image of ------------------------------------
+const numberKey = value => String(value || '').split('/')[0].replace(/\s/g, '').toLowerCase().replace(/\d+/g, digits => String(Number(digits)));
+// Each card takes the picture of the official card with its number (and name, when several share it).
+function matchPictures(cards, rows) {
+  const byNumber = new Map();
+  for (const row of rows) if (row.imageUrl && row.number) byNumber.set(numberKey(row.number), [...(byNumber.get(numberKey(row.number)) || []), row]);
+  const found = {};
+  for (const card of cards) {
+    const candidates = byNumber.get(numberKey(card.localId)) || [];
+    const named = candidates.find(row => row.name === card.name);
+    const pick = named || (new Set(candidates.map(row => row.name)).size === 1 ? candidates[0] : undefined);
+    if (pick) found[card.id] = pick.imageUrl;
+  }
+  return found;
+}
+async function pictures(language, read) {
+  let written = 0, cards = 0;
+  for (const set of indexes[language]?.sets || []) {
+    const missing = missingImages[language]?.get(set.id.toLowerCase());
+    const file = path.join(CARDS, language, 'images', fileName(set.id));
+    delete set.images;
+    if (!missing?.length || set.local || !safeId(set.id)) continue;
+    if (existsSync(file) && !refresh(set.id) && !recent(set)) { set.images = true; continue; }
+    try {
+      const found = matchPictures(missing, await read(set));
+      if (Object.keys(found).length) { writeFileSync(file, JSON.stringify(found)); written++; cards += Object.keys(found).length; }
+    } catch (error) { failed.push(`${language} ${set.id} pictures: ${error.message}${existsSync(file) ? ' (kept the saved ones)' : ''}`); }
+    if (existsSync(file)) set.images = true;
+  }
+  console.log(`${language}: pictures for ${cards} cards in ${written} sets`);
+}
+// European printings share their English card's ID and artwork.
+async function europeanPictures(language) {
+  let cards = 0;
+  for (const set of indexes[language]?.sets || []) {
+    const missing = missingImages[language]?.get(set.id.toLowerCase()) || [];
+    const file = path.join(CARDS, language, 'images', fileName(set.id));
+    const found = Object.fromEntries(missing.filter(card => englishImages.has(card.id)).map(card => [card.id, englishImages.get(card.id)]));
+    delete set.images;
+    if (Object.keys(found).length && safeId(set.id)) { writeFileSync(file, JSON.stringify(found)); set.images = true; cards += Object.keys(found).length; }
+  }
+  console.log(`${language}: ${cards} pictures from the English cards`);
+}
+
 // One site being down leaves its language as it was and doesn't hold up the other.
 for (const [language, run] of [['ja', japanese], ['zh-tw', taiwanese]].map(([language, task]) => {
   const before = structuredClone(originals[language]);
   return [language, task().catch(error => { failed.push(`${language}: ${error.message} (kept everything as it was)`); indexes[language] = before; })];
 })) await run;
+for (const language of ['fr', 'de', 'es', 'it', 'pt-br']) await europeanPictures(language);
+await Promise.all([
+  pictures('ja', japaneseCards),
+  (async () => { for (const [region, language] of [['tw', 'zh-tw'], ['th', 'th'], ['id', 'id']]) await pictures(language, asiaCards(region, language)); })(),
+]);
 
 for (const [language, index] of Object.entries(indexes)) {
   writeFileSync(path.join(SETS, `${language}.json`), JSON.stringify(index));

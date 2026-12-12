@@ -4,6 +4,7 @@ import { CARD_GRADES, copyToRemove, isPlainCopy, latestPokemonPrices, safeMarket
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
 import { removeSlabPhotos, slabPhotoUrls } from '../services/pokemonPhotoService';
 import { fetchPokemonMarket, freeMarketDue, saveMarketSnapshot } from '../services/pokemonMarketService';
+import { findCardPictures } from '../services/pokemonCatalogService';
 import { cachedPptPrices, fetchPptPrices, latestOwnedPoint, priceTrend } from '../services/pptPriceService';
 import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import PokemonPptPrices, { formatMoney, type Fx } from './PokemonPptPrices';
@@ -120,6 +121,24 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
       fetchPokemonMarket(card).then(result => { saveMarketSnapshot(card, result); setPriceTick(n => n + 1); }).catch(() => {});
     });
   }
+  // Once per visit: catalog pictures for saved cards that have none, saved onto the cards (in the same
+  // queue as quick adds, so nothing is overwritten).
+  const pictured = useRef(false);
+  useEffect(() => {
+    if (!store || pictured.current) return;
+    pictured.current = true;
+    const wanted = cardsRef.current.filter(card => !card.imageUrl && card.catalogId && card.catalogSetId);
+    if (!wanted.length) return;
+    void findCardPictures(wanted).then(found => {
+      if (!Object.keys(found).length) return;
+      addQueue.current = addQueue.current.then(async () => {
+        const next = cardsRef.current.map(card => found[card.id] && !card.imageUrl ? { ...card, imageUrl: found[card.id] } : card);
+        if (next.every((card, i) => card === cardsRef.current[i])) return;
+        try { const message = await store.save(next); cardsRef.current = next; setCards(next); setNotice(message); }
+        catch { /* tried again next visit */ }
+      });
+    });
+  }, [store]);
   // - on a set page: remove one copy. It shares the add queue and picks the copy when its turn
   // comes, so quick taps each take a different one. Anything but a plain raw copy asks first.
   function quickRemove(ids: string[]) {

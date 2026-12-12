@@ -28,7 +28,7 @@ async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
 // The built set index (scripts/build-pokemon-set-index.mjs, then build-pokemon-card-lists.mjs):
 // `cards` is how many cards the set's list holds, `local` marks a list saved in public/pokemon-cards
 // because TCGdex has none (or only part of it).
-export interface SetIndexEntry { id: string; name: string; logo?: string; banner?: string; cover?: string; releaseDate?: string; sortDate?: string; total?: number; cards?: number; local?: boolean }
+export interface SetIndexEntry { id: string; name: string; logo?: string; banner?: string; cover?: string; releaseDate?: string; sortDate?: string; total?: number; cards?: number; local?: boolean; images?: boolean }
 const indexes = new Map<string, Promise<SetIndexEntry[]>>();
 export function fetchBuiltSetIndex(code: string): Promise<SetIndexEntry[]> {
   if (!indexes.has(code)) {
@@ -52,6 +52,16 @@ export function mergeSetIndex(sets: CatalogSet[], index: SetIndexEntry[], langua
     if (!entry) return set;
     return { ...set, name: entry.name || set.name, available: entry.cards, cardCount: entry.local ? { ...set.cardCount, total: entry.cards || 0 } : set.cardCount };
   }), ...added];
+}
+// Pictures for the cards TCGdex has no image of (official databases, or the English card), by card ID.
+async function fetchCardPictures(language: string, setId: string, signal?: AbortSignal): Promise<Record<string, string>> {
+  const path = `/pokemon-cards/${encodeURIComponent(language)}/images/${encodeURIComponent(setId.replace(/\+/g, 'p'))}.json`;
+  if (cache.has(path)) return cache.get(path) as Record<string, string>;
+  const response = await fetch(path, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
+  const data = response.ok ? await response.json().catch(() => null) : null;
+  const pictures = data && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, string> : {};
+  cache.set(path, pictures);
+  return pictures;
 }
 async function fetchLocalSet(language: string, setId: string, signal?: AbortSignal): Promise<CatalogSetDetail> {
   const path = `/pokemon-cards/${encodeURIComponent(language)}/${encodeURIComponent(setId.replace(/\+/g, 'p'))}.json`;
@@ -83,7 +93,9 @@ export async function fetchPokemonSet(language: string, setId: string, signal?: 
   if (entry?.local) return fetchLocalSet(language, setId, signal);
   const data = await request<CatalogSetDetail>(`${encodeURIComponent(language)}/sets/${encodeURIComponent(setId)}`, signal);
   if (!Array.isArray(data.cards)) throw new Error('This set has no card list available. Try manual entry.');
-  return data;
+  if (!entry?.images) return data;
+  const pictures = await fetchCardPictures(language, setId, signal).catch(() => ({} as Record<string, string>));
+  return { ...data, cards: data.cards.map(card => card.image || !pictures[card.id] ? card : { ...card, imageUrl: pictures[card.id] }) };
 }
 export function normalizeCardNumber(value: string): string {
   return value.trim().split('/')[0].replace(/\s/g, '').toLowerCase().replace(/\d+/g, digits => String(Number(digits)));
@@ -113,9 +125,33 @@ export function searchCatalogCards(cards: CatalogCard[], query: string): Catalog
 export function catalogImageUrl(image?: string): string | undefined {
   return image?.startsWith('https://assets.tcgdex.net/') ? `${image}/low.webp` : undefined;
 }
-const CARD_IMAGE_SOURCES = ['https://raw.githubusercontent.com/duanxr/PTCG-CHS-Datasets/main/img/', 'https://www.pokemon-card.com/assets/images/card_images/', 'https://asia.pokemon-card.com/tw/card-img/'];
+const CARD_IMAGE_SOURCES = ['https://raw.githubusercontent.com/duanxr/PTCG-CHS-Datasets/main/img/', 'https://www.pokemon-card.com/assets/images/card_images/', 'https://asia.pokemon-card.com/tw/card-img/', 'https://asia.pokemon-card.com/th/card-img/', 'https://asia.pokemon-card.com/id/card-img/', 'https://assets.tcgdex.net/'];
 export function cardThumbnail(card: CatalogCard): string | undefined {
   return CARD_IMAGE_SOURCES.some(source => card.imageUrl?.startsWith(source)) ? card.imageUrl : catalogImageUrl(card.image);
+}
+// Catalog pictures for saved cards that have none (added before the set had pictures): card ID -> URL.
+// Simplified Chinese is left out: its catalog is a large download, and its cards keep their images.
+export async function findCardPictures(cards: Array<{ id: string; language: string; catalogId?: string; catalogSetId?: string }>): Promise<Record<string, string>> {
+  const bySet = new Map<string, typeof cards>();
+  for (const card of cards) {
+    const code = POKEMON_LANGUAGES.find(([, name]) => name === card.language)?.[0];
+    if (!code || code === 'zh-cn' || !card.catalogId || !card.catalogSetId) continue;
+    const key = `${code}|${card.catalogSetId}`;
+    bySet.set(key, [...(bySet.get(key) || []), card]);
+  }
+  const found: Record<string, string> = {};
+  for (const [key, list] of bySet) {
+    const [code, setId] = key.split('|');
+    try {
+      const set = await fetchPokemonSet(code, setId);
+      for (const card of list) {
+        const match = set.cards.find(entry => entry.id === card.catalogId);
+        const url = match && cardThumbnail(match);
+        if (url) found[card.id] = url;
+      }
+    } catch { /* this set stays without pictures for now */ }
+  }
+  return found;
 }
 const speciesNames = new Map<number, string>();
 export async function fetchEnglishSpeciesName(number: number, signal?: AbortSignal): Promise<string | undefined> {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { latestPokemonPrices, safeMarketUrl, mergePokemonCards, copyToRemove, isPlainCopy, type PokemonPrice, type PokemonTrackedCard } from '../services/pokemonCardService';
-import { searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, mergeSetIndex, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
+import { searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, findCardPictures, mergeSetIndex, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
 import { groupByGrade, gradeSummary } from '../components/PokemonSetDetail';
 import { parseChineseCatalog, CHINESE_CATALOG_URL } from '../services/chinesePokemonCatalog';
 
@@ -95,6 +95,23 @@ test('a set saved in the app is read from there, with official card images', asy
   try {
     const detail = await fetchPokemonSet('zh-tw', 'SM5+');
     assert.equal(cardThumbnail(detail.cards[0]), imageUrl);
+  } finally { globalThis.fetch = originalFetch; }
+});
+test('cards TCGdex has no image of take the saved pictures, and saved cards without one get it', async () => {
+  const originalFetch = globalThis.fetch;
+  const picture = 'https://www.pokemon-card.com/assets/images/card_images/large/SV8/046000_P_PIKACHIXYUUEX.jpg';
+  globalThis.fetch = (async url => {
+    const path = String(url);
+    if (path === '/pokemon-sets/ja.json') return new Response(JSON.stringify({ sets: [{ id: 'SV8', name: 'SV8', cards: 2, images: true }] }));
+    if (path === '/pokemon-cards/ja/images/SV8.json') return new Response(JSON.stringify({ 'SV8-122': picture }));
+    if (path === 'https://api.tcgdex.net/v2/ja/sets/SV8') return new Response(JSON.stringify({ id: 'SV8', name: 'SV8', cardCount: { total: 2, official: 106 }, cards: [{ id: 'SV8-122', localId: '122', name: 'ピカチュウex' }, { id: 'SV8-001', localId: '001', name: 'A', image: 'https://assets.tcgdex.net/ja/SV/SV8/001' }] }));
+    throw new Error(`unexpected request ${path}`);
+  }) as typeof fetch;
+  try {
+    const set = await fetchPokemonSet('ja', 'SV8');
+    assert.deepEqual(set.cards.map(cardThumbnail), [picture, 'https://assets.tcgdex.net/ja/SV/SV8/001/low.webp']);
+    const found = await findCardPictures([{ id: 'mine', language: 'Japanese', catalogId: 'SV8-122', catalogSetId: 'SV8' }, { id: 'typed', language: 'Japanese' }]);
+    assert.deepEqual(found, { mine: picture });
   } finally { globalThis.fetch = originalFetch; }
 });
 test('failed catalog calls can be retried instead of caching the error', async () => {
