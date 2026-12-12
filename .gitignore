@@ -25,3 +25,6 @@ samples/
 *.njsproj
 *.sln
 *.sw?
+
+# Test screenshots
+artifacts/
