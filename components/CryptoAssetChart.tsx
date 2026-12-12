@@ -8,7 +8,7 @@ import type { HistoryRange } from '../services/cryptoPriceService';
 const RANGES: HistoryRange[] = ['24h', '7d', '30d', '90d', '1y'];
 const formatPrice = (value: number) => `$${value.toLocaleString(undefined, { minimumFractionDigits: value >= 1 ? 2 : 0, maximumSignificantDigits: value < 1 ? 5 : 9 })}`;
 
-export default function CryptoAssetChart({ markets, onClose }: { markets: CryptoMarket[]; onClose: () => void }) {
+export default function CryptoAssetChart({ markets, onClose, overview }: { markets: CryptoMarket[]; onClose: () => void; overview?: { label: string; value: string }[] }) {
   const [selected, setSelected] = useState(markets[0].key);
   const [range, setRange] = useState<HistoryRange>('7d');
   const [refresh, setRefresh] = useState(0);
@@ -49,6 +49,12 @@ export default function CryptoAssetChart({ markets, onClose }: { markets: Crypto
       <div><h3 id="crypto-chart-title" className="flex items-center gap-2 text-xl font-extrabold"><Activity size={22} className="text-primary" /> {market.symbol} price</h3><p className="mt-1 text-xs text-secondary">{market.name || market.symbol} · Market price per coin in USD</p></div>
       <button autoFocus type="button" onClick={onClose} aria-label="Close asset chart" className="rounded-lg p-2 text-secondary hover:bg-background"><X size={20} /></button>
     </div>
+    {overview && <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+      {overview.map(item => <div key={item.label} className="rounded-lg border border-border bg-background p-2">
+        <dt className="text-[11px] text-secondary">{item.label}</dt><dd className="mt-1 text-xs font-bold tabular-nums">{item.value}</dd>
+      </div>)}
+      <div className="col-span-full text-[11px] text-secondary">Market snapshot from CoinGecko</div>
+    </dl>}
     {markets.length > 1 && <label className="mt-4 block text-xs text-secondary">Network / market<select aria-label="Asset market" value={market.key} onChange={event => setSelected(event.target.value)} className="mt-1 w-full rounded-xl border border-border bg-background p-2 text-textMain">{markets.map(item => <option key={item.key} value={item.key}>{item.key}</option>)}</select></label>}
     <div className="mt-5 flex flex-wrap items-end justify-between gap-3">
       <div><p className="text-3xl font-extrabold tabular-nums">{latest == null ? loading ? 'Loading...' : 'Quote unavailable' : formatPrice(latest)}</p>

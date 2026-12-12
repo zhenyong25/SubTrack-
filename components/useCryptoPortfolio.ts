@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CryptoSource } from '../types';
 import { scanWallet, type RawBalance } from '../services/cryptoScanService';
-import { scanExchange } from '../services/cryptoExchangeService';
+import { scanExchange } from '../services/exchangeAccessService';
 import { manualCryptoPriceKey, priceManualCrypto } from '../services/cryptoMarketService';
 import { fetchChanges24h, fetchPrices, type CoinPrice } from '../services/cryptoPriceService';
 import { priceBalances, priceKeysFor, summarize, type PricedBalance } from '../services/cryptoPortfolio';

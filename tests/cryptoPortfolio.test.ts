@@ -91,6 +91,9 @@ test('summary merges a coin across networks and works out the 24h change', () =>
   assert.equal(s.assets[0].symbol, 'BTC');
   near(s.assets[0].share, 40000 / 48000);
   near(s.bySource.manual, 5000);
+  // Per wallet: w1 gained the BTC move; the manual holding has no 24h change, so it has none.
+  near(s.bySourceChange24h.w1, 8000);
+  assert.equal(s.bySourceChange24h.manual, undefined);
   near(s.byChain.base, 2500);
   near(s.byChain.manual, 5000);
   assert.equal(s.hidden.length, 4);

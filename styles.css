@@ -446,11 +446,40 @@
 .city-canvas { height: clamp(480px, 56vw, 780px); width: 100%; }
 .city-canvas canvas { display: block; width: 100%; height: 100%; outline: none; cursor: grab; }
 .city-canvas canvas:active { cursor: grabbing; }
+.crypto-history-dialog {
+  width: min(56rem, calc(100% - 1rem));
+  max-height: calc(100dvh - max(0.5rem, env(safe-area-inset-top)) - max(0.5rem, env(safe-area-inset-bottom)));
+  inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  overflow: hidden;
+}
+.crypto-history-dialog[open] { display: flex; flex-direction: column; }
+.crypto-history-dialog::backdrop { background: rgb(0 0 0 / 60%); backdrop-filter: blur(4px); }
+html:has(.crypto-history-dialog[open]) { overflow: hidden; }
 .island-canvas canvas { display: block; width: 100%; height: 100%; outline: none; }
 .island-canvas canvas:focus-visible { outline: 3px solid #f2ca76; outline-offset: -4px; }
 .island-pad-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: #132a40dd; color: white; border: 1px solid #ffffff30; touch-action: none; user-select: none; }
 .island-pad-button:hover, .island-pad-button:active { background: #258c80; }
 .island-pad-button:focus-visible { outline: 2px solid #f2ca76; outline-offset: 2px; }
+.city-map-frame { container-type: inline-size; --expand-width: 90px; }
+.city-map-frame .city-camera { right: calc(16px + var(--expand-width)); }
+.city-map-frame .city-expand {
+  position: absolute; top: 12px; right: 12px; width: var(--expand-width);
+  gap: 6px; font-size: 12px; font-weight: 700;
+}
+.city-map-frame[aria-modal="true"] {
+  position: fixed; inset: 0; z-index: 1000; margin: 0; border: 0; border-radius: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.city-map-frame[aria-modal="true"] .city-expand {
+  top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+}
+.city-map-frame[aria-modal="true"] :is(.city-game, .city-canvas) { height: 100%; border-radius: 0; }
+html:has(.city-map-frame[aria-modal="true"]) { overflow: hidden; }
+@container (max-width: 440px) {
+  .city-map-frame .city-camera, .city-map-frame .city-expand { --expand-width: 34px; }
+  .city-map-frame .city-expand span { display: none; }
+  .city-map-frame .city-weather { max-width: calc(100% - 216px); }
+}
 @media (max-width: 600px) {
   .island-canvas { height: 470px; }
   .island-station-menu { bottom: 94px; width: calc(100% - 24px); justify-content: center; }

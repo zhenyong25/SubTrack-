@@ -88,6 +88,8 @@ export interface CryptoSummary {
   stableUsd: number;
   assets: AssetRow[]; // biggest first
   bySource: Record<string, number>;
+  // USD change over 24h per wallet or exchange; absent when none of its coins has a 24h change.
+  bySourceChange24h: Record<string, number>;
   byChain: Record<string, number>;
   hidden: PricedBalance[];
 }
@@ -128,8 +130,10 @@ export const summarize = (balances: PricedBalance[]): CryptoSummary => {
   }).sort((a, b) => b.valueUsd - a.valueUsd);
   const bySource: Record<string, number> = {};
   const byChain: Record<string, number> = {};
+  const bySourceChange24h: Record<string, number> = {};
   visible.forEach(b => {
     bySource[b.sourceId] = (bySource[b.sourceId] || 0) + b.valueUsd;
+    if (b.change24h !== undefined) bySourceChange24h[b.sourceId] = (bySourceChange24h[b.sourceId] || 0) + b.valueUsd - valueDayAgo(b);
     const chain = b.chain || (b.sourceId === 'manual' ? 'manual' : 'exchange');
     byChain[chain] = (byChain[chain] || 0) + b.valueUsd;
   });
@@ -140,6 +144,7 @@ export const summarize = (balances: PricedBalance[]): CryptoSummary => {
     stableUsd: assets.filter(a => a.isStable).reduce((sum, a) => sum + a.valueUsd, 0),
     assets,
     bySource,
+    bySourceChange24h,
     byChain,
     hidden: balances.filter(balance => balance.hidden),
   };

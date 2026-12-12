@@ -306,7 +306,7 @@ export interface PokerMttBankrollTransaction {
 // Crypto tracked from where it's held: public wallet addresses (scanned on-chain) and
 // exchange accounts (read-only API keys, which stay on the device - never in this record).
 export type CryptoChain = 'bitcoin' | 'ethereum' | 'base' | 'arbitrum' | 'optimism' | 'polygon' | 'bsc' | 'solana' | 'tron';
-export type CryptoExchange = 'binance' | 'coinbase' | 'okx' | 'bybit' | 'kraken';
+export type CryptoExchange = 'binance' | 'coinbase' | 'okx' | 'bybit' | 'kraken' | 'kucoin' | 'htx';
 
 export interface CryptoSource {
   id: string;
@@ -317,8 +317,38 @@ export interface CryptoSource {
   exchange?: CryptoExchange; // exchange
   customTokens?: { chain: CryptoChain; contract: string }[]; // extra tokens to read on EVM networks
   color?: string;
+  // What was put in, for profit and return: one total, in its own currency, and since when.
+  investedAmount?: number;
+  investedCurrency?: string;
+  investedSince?: string; // YYYY-MM-DD
   createdAt?: string;
   updatedAt?: string;
+}
+
+// One movement in an exchange account, read from its history (services/cryptoHistoryService.ts).
+// Amounts are decimal strings exactly as the exchange reports them.
+// futures-trade: one futures fill. Its realised profit is inAmount (or a loss, outAmount) in the
+// margin coin, its commission the fee, its size valueAmount, and the note reads
+// "<symbol> · <BUY|SELL> <BOTH|LONG|SHORT> · <quantity> @ <price>" (services/cryptoTrades.ts).
+// funding: a futures funding payment received (inAmount) or paid (outAmount); the note is the symbol.
+export type CryptoTransactionType = 'buy' | 'sell' | 'trade' | 'convert' | 'deposit' | 'withdrawal' | 'fiat-deposit' | 'fiat-withdrawal' | 'reward' | 'dust' | 'futures-trade' | 'funding';
+
+export interface CryptoTransaction {
+  id: string; // "<source id>:<kind>:<exchange's id>" - the same on every sync, so nothing doubles up
+  sourceId: string;
+  type: CryptoTransactionType;
+  time: string; // ISO timestamp
+  inAsset?: string; // what came into the account
+  inAmount?: string;
+  outAsset?: string; // what left it
+  outAmount?: string;
+  feeAsset?: string;
+  feeAmount?: string;
+  note?: string; // network, payment method, pair or the reward's description
+  // What it was worth when it happened, as the exchange reported it (Coinbase: in the user's own
+  // currency). Absent elsewhere: profit and loss then uses past market prices.
+  valueAmount?: string;
+  valueCurrency?: string;
 }
 
 export type CashAccountType = 'Bank' | 'EWallet' | 'MultiCurrencyCard' | 'Cash' | 'Other';

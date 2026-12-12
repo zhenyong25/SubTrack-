@@ -72,13 +72,15 @@ export const fetchChanges24h = async (keys: string[], signal?: AbortSignal): Pro
   return result;
 };
 
-export type HistoryRange = '24h' | '7d' | '30d' | '90d' | '1y';
+export type HistoryRange = '24h' | '7d' | '30d' | '90d' | '1y' | '5y' | 'all';
 const HISTORY: Record<HistoryRange, { seconds: number; period: string; points: number }> = {
   '24h': { seconds: 86400, period: '1h', points: 25 },
   '7d': { seconds: 7 * 86400, period: '4h', points: 43 },
   '30d': { seconds: 30 * 86400, period: '1d', points: 31 },
   '90d': { seconds: 90 * 86400, period: '2d', points: 46 },
   '1y': { seconds: 365 * 86400, period: '1w', points: 53 },
+  '5y': { seconds: 5 * 365 * 86400, period: '1w', points: 261 },
+  all: { seconds: 10 * 365 * 86400, period: '2w', points: 261 }, // ten years: before then a coin's price is usually missing anyway
 };
 
 // Price history for each key over the range, oldest first.

@@ -3,6 +3,8 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { handleExchangeBalances } from './server/cryptoExchanges';
+import { handleExchangeHistory } from './server/cryptoHistory';
+import { handleExchangeKeys } from './server/exchangeKeyVault';
 import { handleMcp, isMcpPath } from './server/mcp';
 import { handleSolanaRpc } from './server/solanaRpc';
 import { handleEarningsCalendar } from './server/earningsCalendar';
@@ -72,8 +74,11 @@ export default defineConfig(({ mode }) => {
           name: 'crypto-routes',
           configureServer(server) {
             const ppt = { apiKey: env.POKEMON_PRICE_TRACKER_API_KEY, supabaseUrl: env.VITE_SUPABASE_URL, supabaseKey: env.VITE_SUPABASE_PUBLISHABLE_KEY };
+            const vault = { supabaseUrl: env.VITE_SUPABASE_URL, supabaseKey: env.VITE_SUPABASE_PUBLISHABLE_KEY, secret: env.EXCHANGE_KEY_SECRET };
             const routes: Record<string, (request: Request) => Promise<Response>> = {
-              '/api/crypto/exchange': handleExchangeBalances,
+              '/api/crypto/exchange': request => handleExchangeBalances(request, vault),
+              '/api/crypto/history': request => handleExchangeHistory(request, vault),
+              '/api/crypto/keys': request => handleExchangeKeys(request, vault),
               '/api/crypto/solana': request => handleSolanaRpc(request, env.SOLANA_RPC_URL),
               '/api/earnings-calendar': handleEarningsCalendar,
               '/api/hot-stocks': handleHotStocks,

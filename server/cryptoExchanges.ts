@@ -1,17 +1,20 @@
 // Reads balances from crypto exchanges with a READ-ONLY API key, for the Investments tab's crypto
 // view. Exchanges don't allow these signed requests from a browser (no CORS), so the browser sends
-// the key here with each sync; this signs the request, asks the exchange, and returns balances.
-// Keys are never stored or logged here - they live only in the browser that added them.
+// the key with each sync - or, for a signed-in user, the id of an exchange whose key is saved
+// (encrypted) in their account (server/exchangeKeyVault.ts). This signs the request, asks the
+// exchange, and returns balances. Keys are never logged.
 //
 // Used by the Cloudflare Worker (server/index.ts) and mirrored in vite.config.ts for `vite dev`.
 // Only standard fetch + WebCrypto, so it runs the same in both.
 
-export type ExchangeId = 'binance' | 'coinbase' | 'okx' | 'bybit' | 'kraken';
+import { credentialsFor, VaultError, type VaultEnv } from './exchangeKeyVault';
+
+export type ExchangeId = 'binance' | 'coinbase' | 'okx' | 'bybit' | 'kraken' | 'kucoin' | 'htx';
 
 export interface ExchangeCredentials {
   apiKey: string;
   apiSecret: string;
-  passphrase?: string; // OKX only
+  passphrase?: string; // OKX and KuCoin
 }
 
 export interface ExchangeBalance {
@@ -337,21 +340,154 @@ const coinbase = async ({ apiKey, apiSecret }: ExchangeCredentials): Promise<Exc
   return { balances, errors: [] };
 };
 
+// -------------------------------------------------------------------------------------- KuCoin
+// https://www.kucoin.com/docs-new/authentication - base64 HMAC-SHA256 of timestamp + method +
+// path-with-query + body; the passphrase is sent HMAC'd with the secret too (key version 3, as
+// KuCoin's own SDK sends).
+
+export const kucoinSignature = async (timestamp: string, method: string, endpoint: string, body: string, secret: string) =>
+  base64(await hmac('SHA-256', secret, `${timestamp}${method}${endpoint}${body}`));
+
+// A KuCoin rate limit, for callers that can wait it out (the history sync).
+export class ExchangeRateLimited extends Error {
+  constructor(public retryAfter: number, exchange: string) { super(`${exchange} rate limit - retry in ${retryAfter}s`); }
+}
+
+export const kucoinGet = async ({ apiKey, apiSecret, passphrase }: ExchangeCredentials, path: string, params: Record<string, string | number> = {}) => {
+  if (!passphrase) throw new Error('KuCoin keys need the passphrase you set when creating them');
+  const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
+  const endpoint = query ? `${path}?${query}` : path;
+  const timestamp = String(Date.now());
+  const response = await send(`https://api.kucoin.com${endpoint}`, { headers: {
+    'KC-API-KEY': apiKey,
+    'KC-API-SIGN': await kucoinSignature(timestamp, 'GET', endpoint, '', apiSecret),
+    'KC-API-TIMESTAMP': timestamp,
+    'KC-API-PASSPHRASE': base64(await hmac('SHA-256', apiSecret, passphrase)),
+    'KC-API-KEY-VERSION': '3',
+  } });
+  if (response.status === 429) throw new ExchangeRateLimited(Math.min(Number(response.headers.get('gw-ratelimit-reset')) / 1000 || 30, 600), 'KuCoin');
+  const text = await response.text();
+  let data: any = null;
+  try { data = JSON.parse(text); } catch { /* not JSON */ }
+  if (!response.ok || data?.code !== '200000') throw new Error(`${data?.msg || text.slice(0, 120) || `KuCoin error ${response.status}`}`);
+  return data.data;
+};
+
+const KUCOIN_WALLETS: Record<string, string> = { main: 'Funding', trade: 'Trading', trade_hf: 'Trading', margin: 'Margin', isolated: 'Margin', option: 'Options' };
+
+const kucoin = async (credentials: ExchangeCredentials): Promise<ExchangeResult> => {
+  if (!credentials.passphrase) throw new Error('KuCoin keys need the passphrase you set when creating them');
+  const tickers = await call('https://api.kucoin.com/api/v1/market/allTickers').catch(() => null);
+  const quote = new Map<string, { price: number; change: number }>();
+  (tickers?.data?.ticker || []).forEach((t: { symbol: string; last: string; changeRate: string }) => {
+    const [base, quoteCcy] = String(t.symbol).split('-');
+    if ((quoteCcy === 'USDT' || quoteCcy === 'USDC') && Number(t.last) > 0 && !quote.has(base)) quote.set(base, { price: Number(t.last), change: Number(t.changeRate) * 100 });
+  });
+  const priced = (asset: string, amount: string, wallet: string): ExchangeBalance => {
+    const q = STABLE.has(asset) ? { price: 1, change: 0 } : quote.get(asset);
+    return { asset, amount, wallet, priceUsd: q?.price, change24h: q?.change };
+  };
+  return parts([
+    ['Funding & trading', async () => {
+      const accounts: { currency: string; type: string; balance: string }[] = await kucoinGet(credentials, '/api/v1/accounts');
+      return (accounts || []).filter(a => positive(a.balance)).map(a => priced(a.currency, a.balance, KUCOIN_WALLETS[a.type] || a.type));
+    }],
+    ['Earn', async () => {
+      const held: ExchangeBalance[] = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const data = await kucoinGet(credentials, '/api/v1/earn/hold-assets', { currentPage: page, pageSize: 500 });
+        (data?.items || []).forEach((item: { currency: string; holdAmount: string }) => { if (positive(item.holdAmount)) held.push(priced(item.currency, item.holdAmount, 'Earn')); });
+        if (!data?.totalPage || page >= data.totalPage) break;
+      }
+      return held;
+    }],
+  ]);
+};
+
+// ----------------------------------------------------------------------------------- HTX (Huobi)
+// https://huobiapi.github.io/docs/spot/v1/en/#authentication - base64 HMAC-SHA256 of
+// "GET\n<host>\n<path>\n<sorted, encoded query>", sent as the Signature parameter.
+
+const HTX_HOSTS = ['api.huobi.pro', 'api-aws.huobi.pro'];
+const htxEncode = (value: string) => encodeURIComponent(value).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+export const htxSignedQuery = async (host: string, path: string, params: Record<string, string | number>, apiKey: string, apiSecret: string, now = new Date()) => {
+  const all: Record<string, string> = { ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), AccessKeyId: apiKey, SignatureMethod: 'HmacSHA256', SignatureVersion: '2', Timestamp: now.toISOString().slice(0, 19) };
+  const query = Object.keys(all).sort().map(key => `${htxEncode(key)}=${htxEncode(all[key])}`).join('&');
+  const signature = base64(await hmac('SHA-256', apiSecret, `GET\n${host}\n${path}\n${query}`));
+  return `${query}&Signature=${htxEncode(signature)}`;
+};
+
+export const htxGet = async ({ apiKey, apiSecret }: ExchangeCredentials, path: string, params: Record<string, string | number> = {}) => {
+  let lastError: unknown;
+  for (const host of HTX_HOSTS) {
+    try {
+      const response = await send(`https://${host}${path}?${await htxSignedQuery(host, path, params, apiKey, apiSecret)}`, {});
+      if (response.status === 429) throw new ExchangeRateLimited(30, 'HTX');
+      const text = await response.text();
+      let data: any = null;
+      try { data = JSON.parse(text); } catch { /* not JSON */ }
+      if (!response.ok || !data) throw new Error(`${response.status}: ${text.slice(0, 120)}`);
+      if (data.status === 'error' || (data.code !== undefined && data.code !== 200)) {
+        if (/rate|too many|limit/i.test(String(data['err-code'] || data['err-msg'] || data.message))) throw new ExchangeRateLimited(10, 'HTX');
+        throw new Error(String(data['err-msg'] || data.message || data['err-code'] || 'HTX refused the request'));
+      }
+      return data.data;
+    } catch (error) {
+      // Only an unreachable host is worth trying the other one for.
+      if (error instanceof ExchangeRateLimited || !(error instanceof Error && /couldn't reach/.test(error.message))) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('HTX unavailable');
+};
+
+const HTX_WALLETS: Record<string, string> = { spot: 'Spot', otc: 'P2P', margin: 'Margin', 'super-margin': 'Margin', investment: 'Earn', 'deposit-earning': 'Earn', 'grid-trading': 'Grid' };
+// Parts of a balance that are the holder's: available, on order, locked. Not loans or interest owed.
+const HTX_OWN = new Set(['trade', 'frozen', 'lock']);
+
+const htx = async (credentials: ExchangeCredentials): Promise<ExchangeResult> => {
+  const tickers = await call('https://api.huobi.pro/market/tickers').catch(() => null);
+  const quote = new Map<string, { price: number; change: number }>();
+  (tickers?.data || []).forEach((t: { symbol: string; close: number; open: number }) => {
+    const match = String(t.symbol).match(/^(.+?)(usdt|usdc)$/);
+    if (match && Number(t.close) > 0 && !quote.has(match[1].toUpperCase())) quote.set(match[1].toUpperCase(), { price: Number(t.close), change: Number(t.open) > 0 ? (Number(t.close) / Number(t.open) - 1) * 100 : 0 });
+  });
+  const accounts: { id: number; type: string; state: string }[] = await htxGet(credentials, '/v1/account/accounts');
+  const own = (accounts || []).filter(account => account.state === 'working' && account.type !== 'point');
+  if (!own.length) return { balances: [], errors: [] };
+  return parts(own.map(account => [HTX_WALLETS[account.type] || account.type, async () => {
+    const data = await htxGet(credentials, `/v1/account/accounts/${account.id}/balance`);
+    const totals = new Map<string, number>();
+    (data?.list || []).filter((item: { type: string }) => HTX_OWN.has(item.type)).forEach((item: { currency: string; balance: string }) => {
+      const asset = String(item.currency).toUpperCase();
+      totals.set(asset, (totals.get(asset) || 0) + Number(item.balance || 0));
+    });
+    return [...totals].filter(([, amount]) => amount > 0).map(([asset, amount]) => {
+      const q = STABLE.has(asset) ? { price: 1, change: 0 } : quote.get(asset);
+      return { asset, amount: String(amount), wallet: HTX_WALLETS[account.type] || account.type, priceUsd: q?.price, change24h: q?.change };
+    });
+  }] as [string, () => Promise<ExchangeBalance[]>]));
+};
+
 // ---------------------------------------------------------------------------------------- route
 
-const READERS: Record<ExchangeId, (credentials: ExchangeCredentials) => Promise<ExchangeResult>> = { binance, coinbase, okx, bybit, kraken };
+const READERS: Record<ExchangeId, (credentials: ExchangeCredentials) => Promise<ExchangeResult>> = { binance, coinbase, okx, bybit, kraken, kucoin, htx };
 
-export const handleExchangeBalances = async (request: Request): Promise<Response> => {
+export const handleExchangeBalances = async (request: Request, vault?: VaultEnv): Promise<Response> => {
   if (request.method !== 'POST') return Response.json({ error: { message: 'Use POST.' } }, { status: 405 });
   const text = await request.text();
   if (text.length > 8000) return Response.json({ error: { message: 'Request too large.' } }, { status: 413 });
-  let body: { exchange?: string } & Partial<ExchangeCredentials>;
+  let body: { exchange?: string; sourceId?: string } & Partial<ExchangeCredentials>;
   try { body = JSON.parse(text); } catch { return Response.json({ error: { message: 'Invalid JSON.' } }, { status: 400 }); }
   const reader = READERS[body.exchange as ExchangeId];
   if (!reader) return Response.json({ error: { message: 'Unsupported exchange.' } }, { status: 400 });
-  if (!body.apiKey?.trim() || !body.apiSecret?.trim()) return Response.json({ error: { message: 'API key and secret are required.' } }, { status: 400 });
+  let credentials: ExchangeCredentials;
+  try { credentials = await credentialsFor(request, body, vault); } catch (error) {
+    return Response.json({ error: { message: error instanceof Error ? error.message : 'No key.' } }, { status: error instanceof VaultError ? error.status : 500, headers: { 'Cache-Control': 'no-store' } });
+  }
   try {
-    const result = await reader({ apiKey: body.apiKey.trim(), apiSecret: body.apiSecret.trim(), passphrase: body.passphrase?.trim() || undefined });
+    const result = await reader(credentials);
     return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     // The exchange's message (bad key, IP not allowed, missing permission) - never the key itself.

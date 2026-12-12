@@ -6,6 +6,8 @@
 // through this Worker also means HF_TOKEN never has to be bundled into client-side JS.
 
 import { handleExchangeBalances } from './cryptoExchanges';
+import { handleExchangeHistory } from './cryptoHistory';
+import { handleExchangeKeys, type VaultEnv } from './exchangeKeyVault';
 import { handleMcp, isMcpPath, type McpEnv } from './mcp';
 import { handleEarningsCalendar } from './earningsCalendar';
 import { handleHotStocks } from './hotStocks';
@@ -25,6 +27,7 @@ export interface Env extends McpEnv {
   POKEMON_PRICE_TRACKER_API_KEY?: string; // wrangler secret put POKEMON_PRICE_TRACKER_API_KEY
   SUPABASE_URL?: string; // [vars] in wrangler.toml
   SUPABASE_PUBLISHABLE_KEY?: string;
+  EXCHANGE_KEY_SECRET?: string; // encrypts exchange API keys saved to accounts - wrangler secret put EXCHANGE_KEY_SECRET
   ASSETS: { fetch: (request: Request) => Promise<Response> };
 }
 
@@ -249,8 +252,19 @@ export default {
 
     // Crypto: exchange balances via a read-only key sent with each request (never stored),
     // and a read-only Solana RPC relay - see the two modules for why they're server-side.
+    const vault: VaultEnv = { supabaseUrl: env.SUPABASE_URL, supabaseKey: env.SUPABASE_PUBLISHABLE_KEY, secret: env.EXCHANGE_KEY_SECRET };
     if (url.pathname === '/api/crypto/exchange') {
-      return handleExchangeBalances(request);
+      return handleExchangeBalances(request, vault);
+    }
+
+    // Exchange API keys saved (encrypted) to the signed-in user's account.
+    if (url.pathname === '/api/crypto/keys') {
+      return handleExchangeKeys(request, vault);
+    }
+
+    // Exchange transaction history, one step (one call to the exchange) per request.
+    if (url.pathname === '/api/crypto/history') {
+      return handleExchangeHistory(request, vault);
     }
 
     if (url.pathname === '/api/crypto/solana') {

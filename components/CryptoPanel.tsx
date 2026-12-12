@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ExternalLink, Eye, EyeOff, KeyRound, Landmark, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Wallet, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Coins, ExternalLink, Eye, EyeOff, History, KeyRound, Landmark, Loader2, Minus, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Wallet, X } from 'lucide-react';
 import type { CryptoChain, CryptoExchange, CryptoSource } from '../types';
-import { EXCHANGES, getExchangeKeys, setExchangeKeys } from '../services/cryptoExchangeService';
+import { EXCHANGES, setExchangeKeys } from '../services/cryptoExchangeService';
 import { CHAINS, EVM_CHAINS, chainsForFamily, detectAddressFamily, shortAddress, type AddressFamily } from '../services/cryptoChains';
 import { fetchHistory, type HistoryRange } from '../services/cryptoPriceService';
 import { valueHistory, type AssetRow } from '../services/cryptoPortfolio';
@@ -11,6 +11,10 @@ import type { CryptoPortfolio } from './useCryptoPortfolio';
 import CryptoSourceLogo from './CryptoSourceLogo';
 import CryptoAirdropInsights from './CryptoAirdropInsights';
 import CryptoAssetChart from './CryptoAssetChart';
+import CryptoHistoryDialog from './CryptoHistoryDialog';
+import { withLiveValue, type HistoryGain } from '../services/cryptoHistoryGains';
+import { forgetCryptoHistory, supportsHistory } from '../services/cryptoHistoryService';
+import { keyMoveError, moveKeyToAccount, useKeyPlaces } from '../services/exchangeAccessService';
 import { SeriesChart, SeriesChips, foldParts, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartRow, type ChartSeries } from './SeriesChart';
 import { cryptoMarkets, type CryptoMarket } from '../services/cryptoMarketService';
 
@@ -25,10 +29,17 @@ interface CryptoPanelProps {
   portfolio: CryptoPortfolio;
   baseCurrency: string;
   onSaveSource: (source: CryptoSource) => void;
+  onSaveSources?: (sources: CryptoSource[]) => void; // several at once (amounts invested)
+  investedRequest?: number; // bump to open the amounts-invested form
   onDeleteSource: (sourceId: string) => void;
+  historyGains?: Map<string, HistoryGain>; // exchanges with a synced history: gain or loss over time
+  onHistoryChanged?: () => void; // a history dialog closed: its records may have changed
+  historyRequest?: { sourceId: string; count: number }; // bump to open an exchange's history dialog
 }
 
-const RANGES: HistoryRange[] = ['24h', '7d', '30d', '90d', '1y'];
+const RANGES: HistoryRange[] = ['24h', '7d', '30d', '90d', '1y', '5y', 'all'];
+const RANGE_DAYS: Record<HistoryRange, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90, '1y': 365, '5y': 5 * 365, all: Infinity };
+const NO_GAINS = new Map<string, HistoryGain>();
 // Allocation colours in a fixed order (assigned by rank of value, never cycled); the rest is "Other".
 const ALLOCATION_COLORS = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#ef4444'];
 const OTHER_COLOR = '#64748b';
@@ -90,7 +101,22 @@ const Bars: React.FC<{ rows: { key: string; label: React.ReactNode; value: numbe
   </div>
 );
 
-const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selectedSource = 'all', onSelectSource, portfolio, allPortfolio = portfolio, addRequest = 0, baseCurrency, onSaveSource, onDeleteSource }) => {
+// A wallet or exchange card's move over the last 24 hours: arrow, dollars and percent.
+const DayChange: React.FC<{ value: number; change?: number }> = ({ value, change }) => {
+  if (change === undefined || value <= 0) return null;
+  const before = value - change;
+  const percent = before > 0 ? (change / before) * 100 : undefined;
+  const flat = Math.abs(change) < 0.005;
+  const Icon = flat ? Minus : change > 0 ? ArrowUpRight : ArrowDownRight;
+  const label = flat ? "No change in 24h" : `${change > 0 ? "Up" : "Down"} ${usd(Math.abs(change))}${percent === undefined ? "" : ` (${Math.abs(percent).toFixed(2)}%)`} in 24h`;
+  return (
+    <p className={`mt-0.5 inline-flex items-center justify-end gap-0.5 text-[11px] font-bold tabular-nums ${flat ? "text-secondary" : tone(change)}`} title={label} aria-label={label}>
+      <Icon size={12} aria-hidden />{flat ? usd(0) : signedUsd(change)}{percent !== undefined && !flat && <span className="font-semibold opacity-80">({pct(percent)})</span>}<span className="ml-0.5 font-normal text-secondary">24h</span>
+    </p>
+  );
+};
+
+const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selectedSource = 'all', onSelectSource, portfolio, allPortfolio = portfolio, addRequest = 0, baseCurrency, onSaveSource, onSaveSources, investedRequest = 0, onDeleteSource, historyGains = NO_GAINS, onHistoryChanged, historyRequest }) => {
   const sources = useMemo(() => selectedSource === 'all' ? allSources : allSources.filter(source => source.id === selectedSource), [allSources, selectedSource]);
   const { summary, priced, scans } = portfolio;
   const [range, setRange] = useState<HistoryRange>('7d');
@@ -153,6 +179,59 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
   const rangeChange = history.length > 1 ? history[history.length - 1].value - history[0].value : undefined;
   const rangeChangePct = history.length > 1 && history[0].value > 0 ? (history[history.length - 1].value / history[0].value - 1) * 100 : undefined;
 
+  // Gain or loss over time. An exchange with a synced history replays its records (value held +
+  // taken out - put in on each day); any other source with an amount invested is value - invested.
+  const [chartMode, setChartMode] = useState<'value' | 'gain'>('gain');
+  const gain = useMemo(() => {
+    const now = Date.now();
+    const cutoff = RANGE_DAYS[range] === Infinity ? -Infinity : now - RANGE_DAYS[range] * 86_400_000;
+    const toUsd = (amount: number, currency?: string) => (!currency || currency === 'USD' ? amount : currency === baseCurrency && fx.rate > 0 ? amount / fx.rate : undefined);
+    const lines: Array<{ key: string; label: string; putIn: number; points: Array<{ t: number; gain: number }>; start: number }> = [];
+    sources.forEach(source => {
+      const live = allPortfolio.summary.bySource[source.id];
+      const recorded = historyGains.get(source.id);
+      if (recorded) {
+        const points = withLiveValue(recorded, live);
+        lines.push({ key: `source:${source.id}`, label: source.label, putIn: points[points.length - 1].putIn, start: points[0].time,
+          points: [...points.slice(0, -1).map(point => ({ t: point.time, gain: point.gain })), { t: now, gain: points[points.length - 1].gain }] });
+        return;
+      }
+      const basis = source.investedAmount == null ? undefined : toUsd(source.investedAmount, source.investedCurrency || baseCurrency);
+      if (basis === undefined) return;
+      const members = visible.filter(balance => balance.sourceId === source.id);
+      const start = source.investedSince ? Date.parse(source.investedSince) : -Infinity;
+      const past = valueHistory(members, historyPrices).map(point => ({ t: point.timestamp * 1000, gain: point.value - basis }));
+      lines.push({ key: `source:${source.id}`, label: source.label, putIn: basis, start,
+        points: [...past, { t: now, gain: (live ?? members.reduce((sum, b) => sum + b.valueUsd, 0)) - basis }] });
+    });
+    if (!lines.length) return undefined;
+    const at = (line: typeof lines[number], t: number) => {
+      if (t < line.start) return 0;
+      let value = 0;
+      for (const point of line.points) { if (point.t > t) break; value = point.gain; }
+      return value;
+    };
+    const first = Math.min(...lines.map(line => line.points[0]?.t ?? now));
+    const from = Math.max(cutoff, first);
+    const times = [...new Set([from, ...lines.flatMap(line => line.points.map(point => point.t)).filter(t => t > from && t <= now)])].sort((a, b) => a - b);
+    // Thin long histories to about 400 points (keep the ends).
+    const step = Math.max(1, Math.ceil(times.length / 400));
+    const kept = times.filter((_, index) => index % step === 0 || index === times.length - 1);
+    const rows: ChartRow[] = kept.map(t => {
+      const row: ChartRow = { timestamp: Math.floor(t / 1000), total: 0 };
+      lines.forEach(line => { const value = at(line, t); row[line.key] = value; row.total = Number(row.total) + value; });
+      return row;
+    });
+    const series: ChartSeries[] = [{ key: 'total', label: lines.length > 1 ? 'Total' : 'Gain or loss', color: slotColor(0, dark) },
+      ...(lines.length > 1 ? lines.map((line, index) => ({ key: line.key, label: line.label, color: slotColor(index + 1, dark) })) : [])];
+    const total = Number(rows[rows.length - 1]?.total ?? 0);
+    const putIn = lines.reduce((sum, line) => sum + line.putIn, 0);
+    return { rows, series, total, putIn, pct: putIn > 0 ? total / putIn * 100 : undefined, change: rows.length > 1 ? total - Number(rows[0].total) : undefined, counted: lines.length };
+  }, [sources, historyGains, allPortfolio.summary.bySource, visible, historyPrices, range, baseCurrency, fx.rate, dark]);
+  const showGain = chartMode === 'gain' && gain !== undefined;
+  const shownChart = showGain ? gain : chart;
+  const longRange = range === '1y' || range === '5y' || range === 'all';
+
   const sourceById = useMemo(() => new Map(sources.map(source => [source.id, source])), [sources]);
   const sourceLabel = (id: string) => (id === 'manual' ? 'Manual' : sourceById.get(id)?.label || 'Removed');
   const allocation = useMemo(() => {
@@ -174,6 +253,30 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
   // ------------------------------------------------------------------ add / edit wallet
   const [label, setLabel] = useState('');
   const [address, setAddress] = useState('');
+  // Amount invested, for profit and return (optional, shared by the wallet and exchange editors).
+  const [invested, setInvested] = useState({ amount: '', currency: baseCurrency, since: '' });
+  const loadInvested = (source: CryptoSource | 'new') => setInvested(source === 'new' || source.investedAmount == null
+    ? { amount: '', currency: baseCurrency, since: '' }
+    : { amount: String(source.investedAmount), currency: source.investedCurrency || baseCurrency, since: source.investedSince || '' });
+  const investedValue = Number(invested.amount);
+  const investedValid = !invested.amount.trim() || (Number.isFinite(investedValue) && investedValue >= 0);
+  const investedFields = (): Pick<CryptoSource, 'investedAmount' | 'investedCurrency' | 'investedSince'> => invested.amount.trim() && investedValid
+    ? { investedAmount: investedValue, investedCurrency: invested.currency, investedSince: invested.since || undefined }
+    : { investedAmount: undefined, investedCurrency: undefined, investedSince: undefined };
+  const investedInputs = (prefix: string) => (
+    <div className="rounded-xl bg-background p-3">
+      <p className={LABEL_CLASS}>Amount invested (optional)</p>
+      <div className="grid grid-cols-[1fr_6rem] gap-2">
+        <input id={`${prefix}-invested`} aria-label="Amount invested" inputMode="decimal" value={invested.amount} onChange={event => setInvested(current => ({ ...current, amount: event.target.value }))} placeholder="0.00" className={INPUT_CLASS} />
+        <select aria-label="Currency invested" value={invested.currency} onChange={event => setInvested(current => ({ ...current, currency: event.target.value }))} className={INPUT_CLASS}>
+          {[...new Set([baseCurrency, 'USD', 'SGD', 'MYR', 'EUR', 'GBP'])].map(code => <option key={code} value={code}>{code}</option>)}
+        </select>
+      </div>
+      <label htmlFor={`${prefix}-since`} className={`${LABEL_CLASS} mt-2 block`}>Invested since (optional)</label>
+      <input id={`${prefix}-since`} type="date" value={invested.since} onChange={event => setInvested(current => ({ ...current, since: event.target.value }))} className={INPUT_CLASS} />
+      <p className={`mt-1 text-[11px] ${investedValid ? 'text-secondary' : 'text-red-500'}`}>{investedValid ? 'Everything you put in, less anything you took out. Used for the profit chart and the return on the Crypto card.' : 'Enter an amount of 0 or more.'}</p>
+    </div>
+  );
   const [chains, setChains] = useState<CryptoChain[]>([]);
   // A name (vitalik.eth, you.base.eth) is looked up and the address behind it is what's tracked.
   const isName = isWalletName(address);
@@ -198,6 +301,7 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
     setLabel(source === 'new' ? '' : source.label);
     setAddress(source === 'new' ? '' : source.address || '');
     setChains(source === 'new' ? [] : source.chains || []);
+    loadInvested(source);
   };
   useEffect(() => { if (addRequest > 0) openEditor('new'); }, [addRequest]);
   // A different kind of address gets that family's networks (all EVM networks for a 0x address).
@@ -207,7 +311,7 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
   }, [family]);
   const changeAddress = (value: string) => setAddress(value);
   const duplicate = family && allSources.some(source => source.address?.toLowerCase() === effectiveAddress.toLowerCase() && (editing === 'new' || source.id !== (editing as CryptoSource)?.id));
-  const canSave = Boolean(family && chains.length && !duplicate);
+  const canSave = Boolean(family && chains.length && !duplicate && investedValid);
   const saveWallet = (event: React.FormEvent) => {
     event.preventDefault();
     if (!canSave || !family) return;
@@ -220,9 +324,63 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
       chains,
       color: existing?.color || SOURCE_COLORS[sources.length % SOURCE_COLORS.length],
       customTokens: existing?.customTokens,
+      ...investedFields(),
       createdAt: existing?.createdAt,
     });
     setEditing(null);
+  };
+
+  // ------------------------------------------------------------------ wallets & exchanges list filter
+  const [sourceKind, setSourceKind] = useState<'all' | 'wallet' | 'exchange'>('all');
+  const [hideEmpty, setHideEmpty] = useState(false);
+  const [sourceSort, setSourceSort] = useState<'value' | 'name' | 'added'>('value');
+  // Addresses of the wallets tracked here, so a withdrawal to one of them reads as a move, not money out.
+  const coinLogos = useMemo(() => new Map(allPortfolio.summary.assets.filter(asset => asset.logo).map(asset => [asset.symbol.toUpperCase(), asset.logo!])), [allPortfolio]);
+  const ownWallets = useMemo(() => new Map(allSources.filter(source => source.kind === 'wallet' && source.address).map(source => [source.address!.toLowerCase(), source.label])), [allSources]);
+  const sourceValue = (source: CryptoSource) => allPortfolio.summary.bySource[source.id] || 0;
+  const EMPTY_USD = 0.01;
+  const emptyCount = allSources.filter(source => sourceValue(source) < EMPTY_USD).length;
+  const shownSources = allSources
+    .filter(source => (sourceKind === 'all' || source.kind === sourceKind) && (!hideEmpty || sourceValue(source) >= EMPTY_USD || source.id === selectedSource))
+    .sort((a, b) => sourceSort === 'value' ? sourceValue(b) - sourceValue(a)
+      : sourceSort === 'name' ? a.label.localeCompare(b.label)
+      : (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+  // ------------------------------------------------------------------ amounts invested, all sources at once
+  type InvestedDraft = { amount: string; currency: string; since: string };
+  const [investedOpen, setInvestedOpen] = useState(false);
+  const [investedDrafts, setInvestedDrafts] = useState<Record<string, InvestedDraft>>({});
+  const openInvested = () => {
+    setInvestedDrafts(Object.fromEntries(allSources.map(source => [source.id, {
+      amount: source.investedAmount == null ? '' : String(source.investedAmount),
+      currency: source.investedCurrency || baseCurrency,
+      since: source.investedSince || '',
+    }])));
+    setInvestedOpen(true);
+  };
+  useEffect(() => { if (investedRequest > 0 && allSources.length) openInvested(); }, [investedRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+  const draftValid = (draft: InvestedDraft) => !draft.amount.trim() || (Number.isFinite(Number(draft.amount)) && Number(draft.amount) >= 0);
+  const investedChanges = allSources.flatMap(source => {
+    const draft = investedDrafts[source.id];
+    if (!draft || !draftValid(draft)) return [];
+    const amount = draft.amount.trim() ? Number(draft.amount) : undefined;
+    const next: CryptoSource = { ...source, investedAmount: amount, investedCurrency: amount === undefined ? undefined : draft.currency, investedSince: amount === undefined ? undefined : draft.since || undefined };
+    const same = next.investedAmount === source.investedAmount && (next.investedCurrency || '') === (source.investedCurrency || '') && (next.investedSince || '') === (source.investedSince || '');
+    return same ? [] : [next];
+  });
+  const investedAllValid = Object.values(investedDrafts).every(draftValid);
+  const draftTotal = allSources.reduce((sum, source) => {
+    const draft = investedDrafts[source.id];
+    return draft && draft.amount.trim() && draftValid(draft) && draft.currency === baseCurrency ? sum + Number(draft.amount) : sum;
+  }, 0);
+  const saveInvested = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!investedAllValid) return;
+    if (investedChanges.length) {
+      if (onSaveSources) onSaveSources(investedChanges);
+      else investedChanges.forEach(onSaveSource);
+    }
+    setInvestedOpen(false);
   };
 
   // ------------------------------------------------------------------ add / edit exchange
@@ -236,17 +394,21 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
     setExchangeEditing(source);
     setExchange(source === 'new' ? 'binance' : source.exchange || 'binance');
     setExchangeLabel(source === 'new' ? '' : source.label);
-    // The secret is never shown again; leaving these blank keeps the key already on this device.
+    // The secret is never shown again; leaving these blank keeps the key already saved.
     setApiKey(''); setApiSecret(''); setPassphrase('');
+    loadInvested(source);
   };
-  const storedKeys = exchangeEditing && exchangeEditing !== 'new' ? getExchangeKeys(exchangeEditing.id) : undefined;
+  const keyPlaceOf = useKeyPlaces();
+  const storedKeys = exchangeEditing && exchangeEditing !== 'new' ? keyPlaceOf(exchangeEditing.id) : null;
   const typedKeys = Boolean(apiKey.trim() && apiSecret.trim() && (!EXCHANGES[exchange].needsPassphrase || passphrase.trim()));
-  const canSaveExchange = typedKeys || Boolean(storedKeys && !apiKey && !apiSecret);
+  const canSaveExchange = (typedKeys || Boolean(storedKeys && !apiKey && !apiSecret)) && investedValid;
   const saveExchange = (event: React.FormEvent) => {
     event.preventDefault();
     if (!canSaveExchange || !exchangeEditing) return;
     const existing = exchangeEditing !== 'new' ? exchangeEditing : undefined;
     const id = existing?.id || crypto.randomUUID();
+    // Kept on this device first; the next sync moves it into the account (the exchange has to be
+    // saved there before its key can be).
     if (typedKeys) setExchangeKeys(id, { apiKey: apiKey.trim(), apiSecret: apiSecret.trim(), passphrase: passphrase.trim() || undefined });
     onSaveSource({
       id,
@@ -254,15 +416,23 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
       exchange,
       label: exchangeLabel.trim() || EXCHANGES[exchange].name,
       color: existing?.color || EXCHANGES[exchange].color,
+      ...investedFields(),
       createdAt: existing?.createdAt,
     });
-    if (existing && typedKeys) portfolio.rescan(id); // new sources are scanned as soon as they appear
+    if (existing && typedKeys) void moveKeyToAccount(id, true).finally(() => portfolio.rescan(id)); // new sources are scanned as soon as they appear
     setExchangeEditing(null);
   };
+  // ------------------------------------------------------------------ transaction history
+  const [historySource, setHistorySource] = useState<CryptoSource | null>(null);
+  useEffect(() => {
+    const source = historyRequest && allSources.find(item => item.id === historyRequest.sourceId);
+    if (source && supportsHistory(source)) setHistorySource(source);
+  }, [historyRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const removeSource = (source: CryptoSource) => {
-    const what = source.kind === 'exchange' ? `${source.label}? Its API key is deleted from this device; your exchange account isn't touched.` : `${source.label}? Nothing happens to the wallet itself.`;
+    const what = source.kind === 'exchange' ? `${source.label}? Its saved API key is deleted; your exchange account isn't touched.` : `${source.label}? Nothing happens to the wallet itself.`;
     if (!confirm(`Stop tracking ${what}`)) return;
-    if (source.kind === 'exchange') setExchangeKeys(source.id, null);
+    if (source.kind === 'exchange') { setExchangeKeys(source.id, null); forgetCryptoHistory(source.id); }
     onDeleteSource(source.id);
   };
 
@@ -271,6 +441,20 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
   return (
     <section className="crypto-panel bg-surface rounded-2xl border border-border p-4 shadow-sm space-y-4" aria-labelledby="crypto-heading">
       {assetMarkets && <CryptoAssetChart markets={assetMarkets} onClose={() => setAssetMarkets(null)} />}
+      {historySource && (
+        <CryptoHistoryDialog
+          source={allSources.find(item => item.id === historySource.id) || historySource}
+          heldAssets={(scans[historySource.id]?.balances || []).map(balance => balance.symbol || '').filter(Boolean)}
+          valueUsd={allPortfolio.summary.bySource[historySource.id]}
+          ownWallets={ownWallets}
+          coinLogos={coinLogos}
+          onUseInvested={(amount, currency, since) => {
+            const current = allSources.find(item => item.id === historySource.id) || historySource;
+            onSaveSource({ ...current, investedAmount: amount, investedCurrency: currency, investedSince: since || current.investedSince });
+          }}
+          onClose={() => { setHistorySource(null); onHistoryChanged?.(); }}
+        />
+      )}
       {/* Header: live total */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -286,6 +470,12 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
             <span className={`font-bold ${tone(summary.change24hUsd)}`}>{signedUsd(summary.change24hUsd)} ({pct(summary.change24hPct)})</span> today
             {local(summary.totalUsd) && <> · {local(summary.totalUsd)}</>}
           </p>
+          {gain && (
+            <p className="mt-0.5 text-xs text-secondary" data-crypto-overall>
+              <span className={`font-bold ${tone(gain.total)}`}>{signedUsd(gain.total)}{gain.pct !== undefined && <> ({pct(gain.pct, 1)})</>}</span> overall
+              {gain.putIn > 0 && <> on {usd(gain.putIn)} put in</>}
+            </p>
+          )}
         </div>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
           <div className="flex flex-wrap gap-2">
@@ -318,34 +508,48 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
         </div>
       ) : (
         <>
-          {/* Value over time */}
-          <div className={BOX}>
+          {/* Value, or gain or loss, over time */}
+          <div className={BOX} data-crypto-chart>
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h4 className="text-sm font-bold text-textMain">Value over time</h4>
-                <p className="mt-0.5 text-xs text-secondary">Today's holdings at past prices.{' '}
-                  {rangeChange !== undefined && <span className={`font-bold ${tone(rangeChange)}`}>{signedUsd(rangeChange)} ({pct(rangeChangePct)}) over {range}</span>}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-bold text-textMain">{showGain ? 'Gain or loss over time' : 'Value over time'}</h4>
+                  {gain && (
+                    <div role="group" aria-label="Chart shows" className="flex rounded-lg bg-background p-0.5">
+                      {([['value', 'Value'], ['gain', 'Gain or loss']] as const).map(([mode, text]) => (
+                        <button key={mode} type="button" aria-pressed={chartMode === mode} onClick={() => setChartMode(mode)}
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${chartMode === mode ? 'bg-surface text-textMain shadow-sm' : 'text-secondary hover:text-textMain'}`}>{text}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-secondary">
+                  {showGain ? <>Value held + taken out − put in, on each day. Exchanges with a synced history replay every record, spot trades included.{' '}
+                    {gain.change !== undefined && <span className={`font-bold ${tone(gain.change)}`}>{signedUsd(gain.change)} over {range === 'all' ? 'all time' : range}</span>}</>
+                    : <>Today's holdings at past prices.{' '}
+                    {rangeChange !== undefined && <span className={`font-bold ${tone(rangeChange)}`}>{signedUsd(rangeChange)} ({pct(rangeChangePct)}) over {range === 'all' ? 'all time' : range}</span>}</>}
                 </p>
               </div>
-              <div role="group" aria-label="Chart range" className="flex gap-1 rounded-xl bg-background p-1">
+              <div role="group" aria-label="Chart range" className="flex flex-wrap gap-1 rounded-xl bg-background p-1">
                 {RANGES.map(option => (
-                  <button key={option} type="button" aria-pressed={range === option} onClick={() => setRange(option)} className={`rounded-lg px-2.5 py-1 text-xs font-bold ${range === option ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{option.toUpperCase()}</button>
+                  <button key={option} type="button" aria-pressed={range === option} onClick={() => setRange(option)} className={`rounded-lg px-2.5 py-1 text-xs font-bold ${range === option ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{option === 'all' ? 'All' : option.toUpperCase()}</button>
                 ))}
               </div>
             </div>
-            {history.length > 1 && chart.series.length > 1 && <div className="mt-3"><SeriesChips series={chart.series} latest={(chart.rows.at(-1) || {}) as Record<string, number>} hidden={hiddenSeries} onToggle={toggleSeries} format={value => usd(value)} /></div>}
-            <div className="mt-3 h-64 min-w-0" role="img" aria-label={`Crypto value over ${range}`}>
-              {history.length > 1 ? (
-                <SeriesChart id="crypto" data={chart.rows} xKey="timestamp" timeAxis series={chart.series} hidden={hiddenSeries} dark={dark}
-                  format={value => usd(value)} axisFormat={moneyFormatters('USD').axis}
-                  tickFormat={value => new Date(Number(value) * 1000).toLocaleString(undefined, range === '24h' ? { hour: 'numeric' } : { day: 'numeric', month: 'short' })}
-                  labelFormat={value => new Date(Number(value) * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} />
+            {shownChart.rows.length > 1 && shownChart.series.length > 1 && <div className="mt-3"><SeriesChips series={shownChart.series} latest={(shownChart.rows.at(-1) || {}) as Record<string, number>} hidden={hiddenSeries} onToggle={toggleSeries} format={value => showGain ? signedUsd(value) : usd(value)} /></div>}
+            <div className="mt-3 h-64 min-w-0" role="img" aria-label={showGain ? `Crypto gain or loss over ${range}, now ${signedUsd(gain.total)}` : `Crypto value over ${range}`}>
+              {shownChart.rows.length > 1 ? (
+                <SeriesChart id="crypto" data={shownChart.rows} xKey="timestamp" timeAxis series={shownChart.series} hidden={hiddenSeries} dark={dark} zeroLine={showGain}
+                  format={value => showGain ? signedUsd(value) : usd(value)} axisFormat={moneyFormatters('USD').axis}
+                  tickFormat={value => new Date(Number(value) * 1000).toLocaleString(undefined, range === '24h' ? { hour: 'numeric' } : longRange ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })}
+                  labelFormat={value => new Date(Number(value) * 1000).toLocaleString(undefined, longRange ? { day: 'numeric', month: 'short', year: 'numeric' } : { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} />
               ) : (
                 <div className="flex h-full items-center justify-center rounded-xl bg-background text-xs text-secondary">
                   {historyLoading || portfolio.scanning ? <><Loader2 size={14} className="mr-2 animate-spin" />Loading price history…</> : 'No price history yet.'}
                 </div>
               )}
             </div>
+            {showGain && gain.counted < sources.length && <p className="mt-2 text-[11px] text-secondary">{sources.length - gain.counted} source{sources.length - gain.counted === 1 ? '' : 's'} without a synced history or an amount invested {sources.length - gain.counted === 1 ? 'is' : 'are'} left out.</p>}
           </div>
 
           {/* Key figures */}
@@ -449,10 +653,40 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
 
           {/* Sources */}
           <div className={BOX}>
-            <h4 className="text-sm font-bold text-textMain">Wallets & exchanges</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-bold text-textMain">Wallets & exchanges</h4>
+              {allSources.length > 0 && <button type="button" onClick={openInvested} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-bold text-textMain hover:border-primary/50"><Coins size={13} aria-hidden />Amounts invested{allSources.some(source => source.investedAmount == null && !historyGains.has(source.id)) && <span className="rounded-full bg-amber-500/15 px-1.5 text-[10px] text-amber-600 dark:text-amber-400">{allSources.filter(source => source.investedAmount == null && !historyGains.has(source.id)).length} missing</span>}</button>}
+            </div>
             <p className="mt-0.5 text-xs text-secondary">Click a wallet or exchange to see its holdings. Click it again to show all.</p>
+            {allSources.length > 1 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2" data-source-filter>
+                <div role="group" aria-label="Show wallets or exchanges" className="flex gap-1 rounded-xl bg-background p-1">
+                  {([['all', 'All', null], ['wallet', 'Wallets', Wallet], ['exchange', 'Exchanges', Landmark]] as const).map(([id, text, Icon]) => {
+                    const count = id === 'all' ? allSources.length : allSources.filter(source => source.kind === id).length;
+                    return (
+                      <button key={id} type="button" aria-pressed={sourceKind === id} onClick={() => setSourceKind(id)} disabled={id !== 'all' && count === 0}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-40 ${sourceKind === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>
+                        {Icon && <Icon size={13} aria-hidden />}{text}<span className={`tabular-nums ${sourceKind === id ? 'text-white/80' : 'text-secondary'}`}>{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {emptyCount > 0 && (
+                  <button type="button" aria-pressed={hideEmpty} onClick={() => setHideEmpty(value => !value)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${hideEmpty ? 'border-primary/60 text-primary' : 'border-border text-secondary hover:text-textMain'}`}>
+                    {hideEmpty ? <EyeOff size={13} aria-hidden /> : <Eye size={13} aria-hidden />}Hide empty ({emptyCount})
+                  </button>
+                )}
+                <select aria-label="Sort wallets and exchanges" value={sourceSort} onChange={event => setSourceSort(event.target.value as typeof sourceSort)} className="ml-auto rounded-lg border border-border bg-background px-2 py-1.5 text-xs font-semibold text-textMain">
+                  <option value="value">Largest first</option>
+                  <option value="name">Name</option>
+                  <option value="added">Newest added</option>
+                </select>
+              </div>
+            )}
             <div className="mt-3 grid gap-3 md:grid-cols-2">
-              {allSources.map(source => {
+              {shownSources.length === 0 && <p className="rounded-xl bg-background p-4 text-center text-xs text-secondary md:col-span-2">Nothing matches. <button type="button" onClick={() => { setSourceKind('all'); setHideEmpty(false); }} className="font-bold text-primary">Show all</button></p>}
+              {shownSources.map(source => {
                 const scan = scans[source.id];
                 const value = allPortfolio.summary.bySource[source.id] || 0;
                 const selected = selectedSource === source.id;
@@ -467,11 +701,14 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
                           {selected && <span className="shrink-0 rounded-full bg-primary px-2 py-0.5 text-[10px] text-white">Selected</span>}
                         </button>
                         {source.address && <p className="mt-0.5 font-mono text-[11px] text-secondary" title={source.address}>{shortAddress(source.address)}</p>}
-                        {source.exchange && (getExchangeKeys(source.id)
-                          ? <p className="mt-0.5 flex items-center gap-1 text-[11px] text-secondary"><ShieldCheck size={11} className="text-emerald-500" />{EXCHANGES[source.exchange].name} · read-only key on this device</p>
-                          : <button type="button" onClick={() => openExchangeEditor(source)} className="mt-0.5 flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400"><KeyRound size={11} />Add the API key on this device</button>)}
+                        {source.exchange && (keyPlaceOf(source.id)
+                          ? <p className="mt-0.5 flex items-center gap-1 text-[11px] text-secondary" title={keyPlaceOf(source.id) === 'device' ? (keyMoveError(source.id) ? `Not saved to your account yet: ${keyMoveError(source.id)}` : 'Saved to your account on the next sync when you\'re signed in') : 'Encrypted in your account - any device you sign into can sync'}><ShieldCheck size={11} className="text-emerald-500" />{EXCHANGES[source.exchange].name} · read-only key {keyPlaceOf(source.id) === 'account' ? 'saved to your account' : 'on this device'}{keyMoveError(source.id) && <AlertTriangle size={11} className="text-amber-500" aria-label="Not saved to your account" />}</p>
+                          : <button type="button" onClick={() => openExchangeEditor(source)} className="mt-0.5 flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400"><KeyRound size={11} />Add the API key</button>)}
                       </div>
-                      <p className="shrink-0 text-sm font-extrabold tabular-nums text-textMain">{usd(value)}</p>
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm font-extrabold tabular-nums text-textMain">{usd(value)}</p>
+                        <DayChange value={value} change={allPortfolio.summary.bySourceChange24h[source.id]} />
+                      </div>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1">
                       {(source.chains || []).map(chain => (
@@ -486,6 +723,7 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
                         {scan?.errors?.length ? <span className="text-amber-600 dark:text-amber-400" title={scan.errors.join('\n')}> · {scan.balances.length === 0 ? 'sync failed - see the warning above' : `${scan.errors.length} ${source.kind === 'exchange' ? 'part' : 'network'}${scan.errors.length === 1 ? '' : 's'} failed`}</span> : null}
                       </p>
                       <div className="flex">
+                        {supportsHistory(source) && keyPlaceOf(source.id) && <button type="button" aria-label={`Transaction history for ${source.label}`} title="Transaction history" onClick={() => setHistorySource(source)} className="rounded-lg p-1.5 text-secondary hover:bg-surface hover:text-textMain"><History size={13} /></button>}
                         <button type="button" aria-label={`Rescan ${source.label}`} title="Rescan" onClick={() => portfolio.rescan(source.id)} className="rounded-lg p-1.5 text-secondary hover:bg-surface hover:text-textMain"><RefreshCw size={13} className={scan?.scanning ? 'animate-spin' : ''} /></button>
                         <button type="button" aria-label={`Edit ${source.label}`} title="Edit" onClick={() => (source.kind === 'exchange' ? openExchangeEditor(source) : openEditor(source))} className="rounded-lg p-1.5 text-secondary hover:bg-surface hover:text-textMain"><Pencil size={13} /></button>
                         <button type="button" aria-label={`Remove ${source.label}`} title="Remove" onClick={() => removeSource(source)} className="rounded-lg p-1.5 text-secondary hover:bg-red-500/10 hover:text-red-500"><Trash2 size={13} /></button>
@@ -505,6 +743,46 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
       )}
 
       <CryptoAirdropInsights sources={sources} />
+
+      {investedOpen && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-start sm:items-center justify-center p-2 sm:p-4 overflow-y-auto" onClick={() => setInvestedOpen(false)}>
+          <div role="dialog" aria-label="Amounts invested" className="bg-surface w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden animate-scale-in border border-border my-4 sm:my-8" onClick={event => event.stopPropagation()}>
+            <div className="p-4 border-b border-border flex justify-between items-center bg-background">
+              <div>
+                <h3 className="text-base font-bold text-textMain">Amounts invested</h3>
+                <p className="text-[11px] text-secondary">For each wallet or exchange: everything you put in, less anything you took out. Used for the profit chart and the Crypto return. Leave blank to skip.</p>
+              </div>
+              <button type="button" onClick={() => setInvestedOpen(false)} className="text-secondary hover:text-textMain p-1 -mr-1" aria-label="Close"><X size={18} /></button>
+            </div>
+            <form onSubmit={saveInvested} className="p-4">
+              <ul className="divide-y divide-border">
+                {allSources.map(source => {
+                  const draft = investedDrafts[source.id] || { amount: '', currency: baseCurrency, since: '' };
+                  const set = (patch: Partial<InvestedDraft>) => setInvestedDrafts(current => ({ ...current, [source.id]: { ...draft, ...patch } }));
+                  return (
+                    <li key={source.id} className="grid grid-cols-[1fr_auto] items-center gap-2 py-2.5 sm:grid-cols-[minmax(0,1fr)_8rem_5.5rem_9.5rem]">
+                      <div className="col-span-2 flex min-w-0 items-center gap-2 sm:col-span-1">
+                        <CryptoSourceLogo exchange={source.exchange} chain={source.chains?.length === 1 ? source.chains[0] : undefined} size={20} />
+                        <span className="min-w-0"><span className="block truncate text-sm font-semibold text-textMain">{source.label}</span><span className="text-[11px] text-secondary">Now {usd(allPortfolio.summary.bySource[source.id] || 0)}</span></span>
+                      </div>
+                      <input aria-label={`Amount invested in ${source.label}`} inputMode="decimal" value={draft.amount} onChange={event => set({ amount: event.target.value })} placeholder="0.00" className={`${INPUT_CLASS} ${draftValid(draft) ? '' : 'border-red-500'}`} />
+                      <select aria-label={`Currency for ${source.label}`} value={draft.currency} onChange={event => set({ currency: event.target.value })} className={INPUT_CLASS}>
+                        {[...new Set([baseCurrency, 'USD', 'SGD', 'MYR', 'EUR', 'GBP'])].map(code => <option key={code} value={code}>{code}</option>)}
+                      </select>
+                      <input aria-label={`Invested since, ${source.label}`} title="Invested since (optional)" type="date" value={draft.since} onChange={event => set({ since: event.target.value })} className={`${INPUT_CLASS} col-span-2 sm:col-span-1`} />
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className={`mt-2 text-[11px] ${investedAllValid ? 'text-secondary' : 'text-red-500'}`}>{investedAllValid ? <>Total in {baseCurrency}: <span className="font-bold text-textMain">{draftTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>{Object.values<InvestedDraft>(investedDrafts).some(d => d.amount.trim() && d.currency !== baseCurrency) ? ' (amounts in other currencies not added)' : ''}. The date is optional: from then, the wallet counts in the chart.</> : 'Amounts must be 0 or more.'}</p>
+              <div className="flex gap-2 pt-3">
+                <button type="button" onClick={() => setInvestedOpen(false)} className="flex-1 rounded-xl border border-border py-3 text-sm font-bold text-secondary hover:text-textMain">Cancel</button>
+                <button type="submit" disabled={!investedAllValid} className="flex-1 rounded-xl bg-primary py-3 text-sm font-bold text-white disabled:opacity-40">{investedChanges.length ? `Save ${investedChanges.length} change${investedChanges.length === 1 ? '' : 's'}` : 'Done'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {exchangeEditing && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-start sm:items-center justify-center p-2 sm:p-4 overflow-y-auto" onClick={() => setExchangeEditing(null)}>
@@ -531,7 +809,7 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
               <div className="rounded-xl bg-background p-3 text-[11px] text-secondary">
                 <p className="font-bold text-textMain">Create a read-only key on {EXCHANGES[exchange].name}</p>
                 <p className="mt-1">{EXCHANGES[exchange].keyHelp}</p>
-                <p className="mt-1">Never enable trading or withdrawals. The key stays in this browser only - it's sent through this app's server to {EXCHANGES[exchange].name} on each sync and never saved there or in your account.</p>
+                <p className="mt-1">Never enable trading or withdrawals. When you're signed in, the key is encrypted by this app's server and saved to your account, so every device you sign into can sync; otherwise it stays in this browser. It's only ever used to read from {EXCHANGES[exchange].name}.</p>
               </div>
               <div>
                 <label htmlFor="exchange-label" className={LABEL_CLASS}>Name (optional)</label>
@@ -553,7 +831,8 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
                   <input id="exchange-passphrase" type="password" value={passphrase} onChange={event => setPassphrase(event.target.value)} placeholder={storedKeys ? 'Leave blank to keep the saved key' : 'Set when creating the key'} autoComplete="new-password" className={INPUT_CLASS} />
                 </div>
               )}
-              {storedKeys && <p className="flex items-center gap-1 text-[11px] text-secondary"><ShieldCheck size={12} className="text-emerald-500" />A key is saved on this device. Fill in all fields to replace it.</p>}
+              {investedInputs('exchange')}
+              {storedKeys && <p className="flex items-center gap-1 text-[11px] text-secondary"><ShieldCheck size={12} className="text-emerald-500" />A key is saved {storedKeys === 'account' ? 'to your account' : 'on this device'}. Fill in all fields to replace it.</p>}
               <div className="flex gap-2 pt-1">
                 <button type="button" onClick={() => setExchangeEditing(null)} className="flex-1 rounded-xl border border-border py-3 text-sm font-bold text-secondary hover:text-textMain">Cancel</button>
                 <button type="submit" disabled={!canSaveExchange} className="flex-1 rounded-xl bg-primary py-3 text-sm font-bold text-white disabled:opacity-40">{exchangeEditing === 'new' ? 'Connect & sync' : 'Save'}</button>
@@ -612,6 +891,7 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
                 <label htmlFor="crypto-label" className={LABEL_CLASS}>Name (optional)</label>
                 <input id="crypto-label" value={label} onChange={event => setLabel(event.target.value)} placeholder="e.g. Ledger, MetaMask, Phantom" className={INPUT_CLASS} />
               </div>
+              {investedInputs('crypto')}
               <div className="flex gap-2 pt-1">
                 <button type="button" onClick={() => setEditing(null)} className="flex-1 rounded-xl border border-border py-3 text-sm font-bold text-secondary hover:text-textMain">Cancel</button>
                 <button type="submit" disabled={!canSave} className="flex-1 rounded-xl bg-primary py-3 text-sm font-bold text-white disabled:opacity-40">{editing === 'new' ? 'Add & scan' : 'Save'}</button>
