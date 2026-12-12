@@ -19,6 +19,7 @@ export interface PokemonTrackedCard {
   certificate: string;
   notes: string;
   prices: PokemonPrice[];
+  addedAt?: string; // ISO time; absent on cards saved before this was recorded
   catalogId?: string;
   catalogSetId?: string;
   imageUrl?: string;
@@ -45,6 +46,13 @@ export function mergePokemonCards(account: PokemonTrackedCard[], device: Pokemon
     return { ...mine, prices: [...prices.values()] };
   });
   return [...merged, ...local.values()];
+}
+// Which copy a set page's - button takes: the newest plain raw copy, so a slab or a copy carrying
+// your own photos, notes or prices only goes when nothing plainer is left (and then needs a confirm).
+export const isPlainCopy = (card: PokemonTrackedCard) => card.grade === 'Raw' && !card.certificate && !card.notes.trim() && !card.prices.length && !card.photos?.length;
+export function copyToRemove(copies: PokemonTrackedCard[]): PokemonTrackedCard | undefined {
+  const newest = [...copies].reverse();
+  return newest.find(isPlainCopy) ?? newest.find(card => card.grade === 'Raw') ?? newest[0];
 }
 export interface PptMatch { tcgPlayerId: string; language: 'english' | 'japanese'; name: string; setName: string; cardNumber: string; imageUrl?: string | null }
 // Your own photos of the card, in the private Supabase bucket (services/pokemonPhotoService.ts).

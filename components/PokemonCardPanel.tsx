@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, ExternalLink, LayoutGrid, Library, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
-import { CARD_GRADES, latestPokemonPrices, safeMarketUrl, type PokemonTrackedCard, type PokemonPrice } from '../services/pokemonCardService';
+import { CARD_GRADES, copyToRemove, isPlainCopy, latestPokemonPrices, safeMarketUrl, type PokemonTrackedCard, type PokemonPrice } from '../services/pokemonCardService';
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
 import { removeSlabPhotos, slabPhotoUrls } from '../services/pokemonPhotoService';
 import { fetchPokemonMarket, freeMarketDue, saveMarketSnapshot } from '../services/pokemonMarketService';
@@ -21,7 +21,7 @@ const button = 'inline-flex items-center justify-center gap-2 rounded-xl border 
 const iconButton = 'rounded-full p-2 text-secondary hover:bg-background hover:text-textMain disabled:opacity-30';
 const money = (value: number, currency: string) => `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${currency}`;
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-const blankCard = (): PokemonTrackedCard => ({ id: crypto.randomUUID(), name: '', set: '', number: '', language: '', grade: 'Raw', certificate: '', notes: '', prices: [] });
+const blankCard = (): PokemonTrackedCard => ({ id: crypto.randomUUID(), addedAt: new Date().toISOString(), name: '', set: '', number: '', language: '', grade: 'Raw', certificate: '', notes: '', prices: [] });
 const gradeValue = (grade: string) => grade === 'Raw' ? 0 : Number(grade.replace('PSA ', ''));
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => <label className="grid gap-1 text-xs font-bold text-secondary">{label}{children}</label>;
 const FILTERS = [{ id: 'All', label: 'All' }, { id: 'PSA', label: 'Slabs' }, { id: 'Raw', label: 'Raw' }];
@@ -118,6 +118,20 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
       try { const message = await store.save(next); cardsRef.current = next; setCards(next); setNotice(message); }
       catch (e) { setError(e instanceof Error ? e.message : 'Could not save the card.'); return; }
       fetchPokemonMarket(card).then(result => { saveMarketSnapshot(card, result); setPriceTick(n => n + 1); }).catch(() => {});
+    });
+  }
+  // - on a set page: remove one copy. It shares the add queue and picks the copy when its turn
+  // comes, so quick taps each take a different one. Anything but a plain raw copy asks first.
+  function quickRemove(ids: string[]) {
+    addQueue.current = addQueue.current.then(async () => {
+      if (!store) return;
+      const card = copyToRemove(cardsRef.current.filter(c => ids.includes(c.id)));
+      if (!card) return;
+      if (!isPlainCopy(card) && !window.confirm(`Delete your ${card.grade === 'Raw' ? 'raw' : card.grade} ${card.name}, with its photos, notes and recorded prices?`)) return;
+      const next = cardsRef.current.filter(c => c.id !== card.id);
+      try { const message = await store.save(next); cardsRef.current = next; setCards(next); setNotice(message); }
+      catch (e) { setError(e instanceof Error ? e.message : 'Could not remove the card.'); return; }
+      void removeSlabPhotos((card.photos || []).map(photo => photo.path));
     });
   }
   async function remove(card: PokemonTrackedCard) {
@@ -255,7 +269,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     {error && !draft && <p role="alert" className="text-sm text-red-500">{error}</p>}
 
     {view === 'sets' && openSet ? <PokemonSetDetail key={`${openSet.language}|${openSet.info.id}`} language={openSet.language} info={openSet.info} cards={cards} values={values} fx={fx}
-      onBack={() => setOpenSet(null)} onQuickAdd={quickAdd} onOpenCard={id => setOpenId(id)} onAddWithDetails={card => openForm(card)} />
+      onBack={() => setOpenSet(null)} onQuickAdd={quickAdd} onQuickRemove={quickRemove} onOpenCard={id => setOpenId(id)} onAddWithDetails={card => openForm(card)} />
     : view === 'sets' ? <PokemonSetsView cards={byGrade} values={values} fx={fx} language={activeLanguage} query={query} sort={setsSort} ownedOnly={ownedOnly}
       onOpenSet={info => { setOpenSet({ language: activeLanguage, info }); window.scrollTo({ top: Math.max(0, (toolbar.current?.getBoundingClientRect().top ?? 0) + window.scrollY - 16), behavior: 'smooth' }); }} />
     : visible.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">

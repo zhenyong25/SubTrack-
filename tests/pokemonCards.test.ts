@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { latestPokemonPrices, safeMarketUrl, mergePokemonCards, type PokemonPrice, type PokemonTrackedCard } from '../services/pokemonCardService';
+import { latestPokemonPrices, safeMarketUrl, mergePokemonCards, copyToRemove, isPlainCopy, type PokemonPrice, type PokemonTrackedCard } from '../services/pokemonCardService';
 import { searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, mergeSetIndex, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
+import { groupByGrade, gradeSummary } from '../components/PokemonSetDetail';
 import { parseChineseCatalog, CHINESE_CATALOG_URL } from '../services/chinesePokemonCatalog';
 
 const price = (id: string, changes: Partial<PokemonPrice> = {}): PokemonPrice => ({ id, source: 'PriceCharting', grade: 'Raw', amount: 100, currency: 'USD', kind: 'Market estimate', date: '2026-10-01', url: '', ...changes });
@@ -16,6 +17,22 @@ test('raw, PSA grades, currencies and sale types remain separate', () => {
 });
 test('source matching ignores casing and whitespace, with last entry winning same-day ties', () => {
   assert.deepEqual(latestPokemonPrices([price('first'), price('last', { source: ' pricecharting ' })]).map(p => p.id), ['last']);
+});
+test('the minus button takes the newest plain raw copy and leaves slabs and annotated copies for last', () => {
+  const copy = (id: string, changes: Partial<PokemonTrackedCard> = {}): PokemonTrackedCard => ({ id, name: 'Pikachu', set: 'S', number: '1', language: 'English', grade: 'Raw', certificate: '', notes: '', prices: [], ...changes });
+  const slab = copy('slab', { grade: 'PSA 10' }), noted = copy('noted', { notes: 'signed' });
+  assert.equal(copyToRemove([copy('old'), copy('new'), noted, slab])?.id, 'new');
+  assert.equal(copyToRemove([noted, slab])?.id, 'noted');
+  assert.equal(copyToRemove([slab])?.id, 'slab');
+  assert.equal(copyToRemove([]), undefined);
+  assert.deepEqual([copy('a'), noted, slab].map(isPlainCopy), [true, false, false]);
+});
+test('a card held raw and slabbed is grouped by grade, raw first and best slab next', () => {
+  const copy = (id: string, grade: PokemonTrackedCard['grade']): PokemonTrackedCard => ({ id, name: 'Psyduck', set: 'S', number: '71', language: 'Japanese', grade, certificate: '', notes: '', prices: [] });
+  const groups = groupByGrade([copy('a', 'PSA 9'), copy('b', 'Raw'), copy('c', 'PSA 10'), copy('d', 'Raw'), copy('e', 'PSA 10')]);
+  assert.deepEqual(groups.map(group => [group.grade, group.copies.map(c => c.id)]), [['Raw', ['b', 'd']], ['PSA 10', ['c', 'e']], ['PSA 9', ['a']]]);
+  assert.equal(gradeSummary(groups), '2 raw · PSA 10 ×2 · PSA 9');
+  assert.equal(gradeSummary(groupByGrade([copy('a', 'Raw'), copy('b', 'PSA 10')])), '1 raw · PSA 10');
 });
 test('source links permit web URLs and reject executable schemes', () => {
   assert.equal(safeMarketUrl('javascript:alert(1)'), undefined);

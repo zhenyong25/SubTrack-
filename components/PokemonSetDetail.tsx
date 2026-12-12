@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, Loader2, Plus, Search } from 'lucide-react';
+import { ArrowLeft, Check, Loader2, Minus, Plus, Search } from 'lucide-react';
 import type { PokemonTrackedCard } from '../services/pokemonCardService';
 import { POKEMON_LANGUAGES, cardThumbnail, fetchPokemonSet, type CatalogCard, type CatalogSetDetail } from '../services/pokemonCatalogService';
 import type { SetInfo } from '../services/pokemonSetInfo';
@@ -7,20 +7,31 @@ import { formatMoney, type Fx } from './PokemonPptPrices';
 import { SetPicture } from './PokemonSetsView';
 
 // One set's full card list from the catalog: what you have (and how many), what's missing, and a
-// + on each card that adds a raw copy straight to your collection.
+// + and - on each card that add a raw copy to your collection or remove one.
 export function catalogCardToTracked(match: CatalogCard, set: CatalogSetDetail, language: string): PokemonTrackedCard {
   return {
-    id: crypto.randomUUID(), name: match.name, set: set.name, number: match.localId, language, grade: 'Raw', certificate: '', notes: '', prices: [],
+    id: crypto.randomUUID(), addedAt: new Date().toISOString(), name: match.name, set: set.name, number: match.localId, language, grade: 'Raw', certificate: '', notes: '', prices: [],
     catalogId: match.id, catalogSetId: set.id, imageUrl: cardThumbnail(match), rarity: match.rarity, catalogSourceUrl: match.sourceUrl || set.sourceUrl, pokedexNumber: match.pokedexNumber,
   };
 }
+
+// Your copies of one card grouped by grade, raw first, then slabs from the highest grade:
+// "1 raw · PSA 10" on the tile, and a chip per grade that opens its newest copy.
+export interface GradeGroup { grade: string; copies: PokemonTrackedCard[] }
+const gradeRank = (grade: string) => grade === 'Raw' ? 100 : Number(grade.replace(/\D+/g, '')) || 0;
+export function groupByGrade(copies: PokemonTrackedCard[]): GradeGroup[] {
+  const groups = new Map<string, PokemonTrackedCard[]>();
+  for (const copy of copies) groups.set(copy.grade || 'Raw', [...(groups.get(copy.grade || 'Raw') || []), copy]);
+  return [...groups].map(([grade, list]) => ({ grade, copies: list })).sort((a, b) => gradeRank(b.grade) - gradeRank(a.grade));
+}
+export const gradeSummary = (groups: GradeGroup[]) => groups.map(({ grade, copies }) => grade === 'Raw' ? `${copies.length} raw` : `${grade}${copies.length > 1 ? ` ×${copies.length}` : ''}`).join(' · ');
 
 const SHOW = [{ id: 'all', label: 'All' }, { id: 'owned', label: 'Have' }, { id: 'missing', label: 'Missing' }] as const;
 
 export const PokemonSetDetail: React.FC<{
   language: string; info: SetInfo; cards: PokemonTrackedCard[]; values: Record<string, number | null>; fx: Fx;
-  onBack: () => void; onQuickAdd: (card: PokemonTrackedCard) => void; onOpenCard: (id: string) => void; onAddWithDetails: (card: PokemonTrackedCard) => void;
-}> = ({ language, info, cards, values, fx, onBack, onQuickAdd, onOpenCard, onAddWithDetails }) => {
+  onBack: () => void; onQuickAdd: (card: PokemonTrackedCard) => void; onQuickRemove: (copyIds: string[]) => void; onOpenCard: (id: string) => void; onAddWithDetails: (card: PokemonTrackedCard) => void;
+}> = ({ language, info, cards, values, fx, onBack, onQuickAdd, onQuickRemove, onOpenCard, onAddWithDetails }) => {
   const [detail, setDetail] = useState<CatalogSetDetail | null>(null);
   const [error, setError] = useState('');
   const [show, setShow] = useState<'all' | 'owned' | 'missing'>('all');
@@ -86,7 +97,7 @@ export const PokemonSetDetail: React.FC<{
       : !detail ? <div className="flex items-center justify-center gap-2 rounded-2xl border border-border p-10 text-sm text-secondary"><Loader2 size={16} className="animate-spin" />{language === 'Simplified Chinese' ? 'Loading Chinese cards. The first download may take a minute…' : 'Loading cards…'}</div>
       : !list.length ? <p className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-secondary">The catalog has no card list for this set yet. Use Add card to enter cards by hand.</p>
       : <>
-        <p className="text-xs text-secondary">{shown.length} of {list.length} cards · <b>+</b> adds a raw copy · tap a card you have to open it, or one you don't to add it with grade and details</p>
+        <p className="text-xs text-secondary">{shown.length} of {list.length} cards · <b>+</b> adds a raw copy · <b>−</b> removes one · tap a card you have to open it, or one you don't to add it with grade and details</p>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
           {shown.map(card => {
             const copies = mine.get(card.id) || [];
@@ -95,25 +106,45 @@ export const PokemonSetDetail: React.FC<{
             const priced = copies.some(copy => values[copy.id] !== null && values[copy.id] !== undefined);
             const image = cardThumbnail(card);
             const tracked = () => catalogCardToTracked(card, detail, language);
+            const grades = groupByGrade(copies);
+            const mixed = grades.length > 1 || grades.some(group => group.grade !== 'Raw');
             return <div key={card.id} className={`flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface transition ${owned ? 'border-primary/60 ring-1 ring-primary/30' : 'border-border'}`}>
               <button type="button" onClick={() => owned ? onOpenCard(copies[copies.length - 1].id) : onAddWithDetails(tracked())} aria-label={owned ? `Open ${card.name}` : `Add ${card.name} with details`}
                 className="group relative flex aspect-[5/7] items-center justify-center bg-gradient-to-b from-background to-border/40 p-2">
                 {image ? <img src={image} alt="" loading="lazy" className={`h-full w-full object-contain drop-shadow-md transition group-hover:scale-[1.03] ${owned ? '' : 'opacity-70 group-hover:opacity-100'}`} />
                   : <span className="px-2 text-center text-xs font-bold text-secondary">{card.name}</span>}
-                {owned && <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-white"><Check size={10} />{copies.length > 1 ? `×${copies.length}` : 'Have'}</span>}
+                {owned && <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-white"><Check size={10} />{mixed ? gradeSummary(grades) : copies.length > 1 ? `×${copies.length}` : 'Have'}</span>}
               </button>
               <div className="flex flex-1 flex-col gap-0.5 border-t border-border p-3">
                 <p className="truncate text-sm font-bold text-textMain" title={card.name}>{card.name}</p>
                 <p className="truncate text-[11px] text-secondary">#{card.localId}{detail.cardCount?.official ? `/${detail.cardCount.official}` : ''}{card.rarity ? ` · ${card.rarity}` : ''}</p>
+                {mixed && <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Your copies by grade">
+                  {grades.map(group => {
+                    const groupValue = group.copies.reduce((sum, copy) => sum + (values[copy.id] ?? 0), 0);
+                    const groupPriced = group.copies.some(copy => values[copy.id] !== null && values[copy.id] !== undefined);
+                    const slab = group.grade !== 'Raw';
+                    return <button key={group.grade} type="button" onClick={() => onOpenCard(group.copies[group.copies.length - 1].id)} title={`Open your ${slab ? group.grade : 'raw'} copy`}
+                      className={`inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums hover:border-primary ${slab ? 'border-amber-400/70 bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300' : 'border-border bg-background text-secondary'}`}>
+                      <span>{slab ? group.grade : 'Raw'}{group.copies.length > 1 ? ` ×${group.copies.length}` : ''}</span>
+                      <span className="truncate font-semibold opacity-80">{groupPriced ? formatMoney(groupValue, fx) : '—'}</span>
+                    </button>;
+                  })}
+                </div>}
                 <div className="mt-auto flex items-end justify-between gap-2 pt-2">
                   <div className="min-w-0">
-                    <p className={`text-sm font-extrabold tabular-nums ${priced ? 'text-textMain' : 'text-secondary'}`}>{priced ? formatMoney(value, fx) : '—'}</p>
-                    <p className="text-[11px] text-secondary">Qty {copies.length}</p>
+                    <p className={`truncate text-sm font-extrabold tabular-nums ${priced ? 'text-textMain' : 'text-secondary'}`}>{priced ? formatMoney(value, fx) : '—'}</p>
+                    <p className="text-[11px] text-secondary">Qty {copies.length}{mixed && grades.length > 1 ? ' · total' : ''}</p>
                   </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                  {owned && <button type="button" onClick={() => { onQuickRemove(copies.map(copy => copy.id)); setAdded(null); }} aria-label={`Remove one ${card.name}`} title="Remove one copy"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-border text-secondary transition hover:border-red-500 hover:text-red-500">
+                    <Minus size={15} />
+                  </button>}
                   <button type="button" onClick={() => { onQuickAdd(tracked()); setAdded(card.id); }} aria-label={`Add a raw ${card.name}`} title="Add a raw copy"
                     className={`grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 transition ${added === card.id ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-primary text-primary hover:bg-primary hover:text-white'}`}>
                     {added === card.id ? <Check size={15} /> : <Plus size={15} />}
                   </button>
+                  </div>
                 </div>
               </div>
             </div>;
