@@ -194,3 +194,19 @@ test('book: spot and futures from several exchanges, oldest first', () => {
   ], priceOf, '2026-02-01');
   assert.deepEqual(book.trades.map(t => [t.market, t.side, t.pnlUsd]), [['futures', 'short', 20], ['spot', 'long', -10]]);
 });
+
+test('spot: a buy fee paid in the coin bought is a cost, not cancelled when the fee coins leave', () => {
+  // Buy 1 BTC for 100 USDT, 0.01 BTC fee (worth $2 at $200): 0.99 BTC left, costing $102.
+  const items = [
+    tx('2026-01-01T10:00:00Z', { inAsset: 'BTC', inAmount: '1', outAsset: 'USDT', outAmount: '100', feeAsset: 'BTC', feeAmount: '0.01', note: 'BTC/USDT' }),
+    tx('2026-01-02T10:00:00Z', { outAsset: 'BTC', outAmount: '0.99', inAsset: 'USDT', inAmount: '110', note: 'BTC/USDT' }),
+  ];
+  const { trades, open, uncovered } = spotBook(items, 's', priceOf, '2026-02-01');
+  assert.equal(trades.length, 1);
+  close(trades[0].quantity, 0.99);
+  close(trades[0].costUsd, 102, 'what was paid, fee included');
+  close(trades[0].pnlUsd, 110 - 102);
+  assert.equal(trades[0].partial, false);
+  assert.deepEqual(uncovered, []);
+  assert.equal(open.length, 0);
+});

@@ -155,8 +155,18 @@ export const spotBook = (items: CryptoTransaction[], sourceId: string, priceOf: 
       pos.cost += cost;
       if (item.type === 'reward' && value !== undefined) rewardsUsd += value;
     }
-    // Fee coins (BNB, or the coin just bought) leave at cost.
-    if (item.type === 'trade' && item.feeAsset && num(item.feeAmount) && !isMoney(item.feeAsset)) take(item.feeAsset.toUpperCase(), num(item.feeAmount));
+    // Fee coins leave. Paid in the coin just bought, the fee is already in that buy's cost, so only
+    // the quantity shrinks: the cost stays on what's left (taking it away too would cancel the fee).
+    // Paid in another coin (BNB), those coins leave at their own cost.
+    if (item.type === 'trade' && item.feeAsset && num(item.feeAmount) && !isMoney(item.feeAsset)) {
+      const feeCoin = item.feeAsset.toUpperCase();
+      if (feeCoin === inCoin && !feeCounted) {
+        const pos = position(feeCoin);
+        const gone = Math.min(num(item.feeAmount), pos.qty);
+        pos.qty -= gone;
+        if (num(item.feeAmount) - gone > num(item.feeAmount) * 1e-6) uncovered.add(feeCoin);
+      } else take(feeCoin, num(item.feeAmount));
+    }
   });
 
   // Fills of one coin on one pair close together are one trade.
