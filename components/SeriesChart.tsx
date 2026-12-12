@@ -12,8 +12,8 @@ const SLOTS = {
   dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'],
 };
 const CHROME = {
-  light: { grid: '#cbd5e1', axis: '#64748b', zero: '#94a3b8' },
-  dark: { grid: '#334155', axis: '#94a3b8', zero: '#64748b' },
+  light: { grid: '#cbd5e1', axis: '#64748b', zero: '#94a3b8', surface: '#ffffff' },
+  dark: { grid: '#334155', axis: '#94a3b8', zero: '#64748b', surface: '#0f172a' },
 };
 import { MAX_SERIES, foldParts } from '../services/chartSeries';
 export { MAX_SERIES, foldParts };
@@ -59,7 +59,8 @@ export const SeriesChips: React.FC<{ series: ChartSeries[]; latest: Record<strin
 const SeriesTooltip: React.FC<{ active?: boolean; label?: string | number; payload?: Array<{ dataKey?: string | number; value?: number }>; series: ChartSeries[]; format: (value: number) => string; labelFormat: (value: string | number) => string }> = ({ active, label, payload, series, format, labelFormat }) => {
   if (!active || !payload?.length || label === undefined) return null;
   const byKey = new Map<string, ChartSeries>(series.map(item => [item.key, item]));
-  const rows = payload.filter((item, index, all) => item.dataKey !== undefined && byKey.has(String(item.dataKey)) && all.findIndex(other => other.dataKey === item.dataKey) === index);
+  const rows = payload.filter((item, index, all) => item.dataKey !== undefined && byKey.has(String(item.dataKey)) && all.findIndex(other => other.dataKey === item.dataKey) === index)
+    .sort((a, b) => series.findIndex(s => s.key === String(a.dataKey)) - series.findIndex(s => s.key === String(b.dataKey))); // headline first, whatever the drawing order
   return <div className="min-w-[180px] rounded-xl border border-border bg-surface px-3 py-2 text-xs shadow-lg">
     <p className="mb-1.5 font-semibold text-secondary">{labelFormat(label)}</p>
     {rows.map((item, index) => { const info = byKey.get(String(item.dataKey))!; return <p key={info.key} className="flex items-center justify-between gap-4 py-0.5">
@@ -104,10 +105,13 @@ export const SeriesChart: React.FC<SeriesChartProps> = ({ data, xKey, series, hi
       <YAxis width={76} tickFormatter={axisFormat} tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} domain={['auto', 'auto']} />
       {zeroLine && <ReferenceLine y={0} stroke={chrome.zero} strokeWidth={1.5} />}
       <Tooltip content={<SeriesTooltip series={shown} format={format} labelFormat={labelFormat} />} cursor={{ stroke: chrome.axis, strokeWidth: 1, strokeDasharray: '4 4' }} />
-      {lead && <Area dataKey={lead.key} name={lead.label} type="monotone" stroke={lead.color} strokeWidth={2.5} fill={`url(#${gradient})`}
-        dot={single ? { r: 4, fill: lead.color } : false} activeDot={{ r: 5, stroke: 'var(--color-surface, #fff)', strokeWidth: 2 }} isAnimationActive={false} />}
-      {rest.map(item => <Line key={item.key} dataKey={item.key} name={item.label} type="monotone" stroke={item.color} strokeWidth={2}
-        dot={single ? { r: 4, fill: item.color } : false} activeDot={{ r: 4, stroke: 'var(--color-surface, #fff)', strokeWidth: 2 }} isAnimationActive={false} />)}
+      {/* The headline series is a wide line under its parts, which are thinner and drawn on top: where it
+          equals one part (the others at zero) both stay visible - the part inside the headline's band. */}
+      {lead && <Area dataKey={lead.key} name={lead.label} type="monotone" stroke="none" fill={`url(#${gradient})`} legendType="none" tooltipType="none" activeDot={false} isAnimationActive={false} />}
+      {lead && <Line dataKey={lead.key} name={lead.label} type="monotone" stroke={lead.color} strokeWidth={rest.length ? 4.5 : 2.5}
+        dot={single ? { r: 4, fill: lead.color } : false} activeDot={{ r: 5, stroke: chrome.surface, strokeWidth: 2 }} isAnimationActive={false} />}
+      {rest.map(item => <Line key={item.key} dataKey={item.key} name={item.label} type="monotone" stroke={item.color} strokeWidth={1.75}
+        dot={single ? { r: 4, fill: item.color } : false} activeDot={{ r: 4, stroke: chrome.surface, strokeWidth: 2 }} isAnimationActive={false} />)}
     </ComposedChart>
   </ResponsiveContainer>;
 };

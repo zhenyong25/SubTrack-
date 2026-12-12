@@ -27,9 +27,10 @@ const VIEWS: Array<{ id: TradeView; label: string; icon: React.ElementType }> = 
 interface TradeTabProps {
   holdingSymbols: string[]; // stock tickers held in Investments, scanned alongside the watchlist
   onNotify: (message: string) => void;
+  embedded?: boolean; // shown inside Investments > Stocks, which already supplies the page layout
 }
 
-const TradeTab: React.FC<TradeTabProps> = ({ holdingSymbols, onNotify }) => {
+const TradeTab: React.FC<TradeTabProps> = ({ holdingSymbols, onNotify, embedded = false }) => {
   const [view, setView] = useState<TradeView>('plan');
   const [rules, setRules] = useState<TradeRules>(DEFAULT_RULES);
   const [journal, setJournal] = useState<JournalTrade[]>([]);
@@ -74,7 +75,7 @@ const TradeTab: React.FC<TradeTabProps> = ({ holdingSymbols, onNotify }) => {
   }
 
   return (
-    <div className="desktop-layout trade-layout space-y-4 pb-24">
+    <div className={embedded ? 'space-y-4' : 'desktop-layout trade-layout space-y-4 pb-24'}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="grid w-full grid-cols-4 gap-1 rounded-xl border border-border bg-surface p-1 sm:flex sm:w-auto sm:flex-wrap" role="tablist" aria-label="Trade view">
           {VIEWS.map(({ id, label, icon: Icon }) => (
@@ -85,12 +86,12 @@ const TradeTab: React.FC<TradeTabProps> = ({ holdingSymbols, onNotify }) => {
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span
+          {!embedded && <span
             className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-white"
             title="This feature is still being tested - calculations and layout may change."
           >
             Beta
-          </span>
+          </span>}
           <p className="text-[11px] text-secondary">Still in testing · {rules.budget.toLocaleString()} {rules.currency} budget · {rules.maxLossPerTrade} max loss per trade · paper-trade first</p>
         </div>
       </div>
