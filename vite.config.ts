@@ -3,6 +3,7 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { handleExchangeBalances } from './server/cryptoExchanges';
+import { handleMcp, isMcpPath } from './server/mcp';
 import { handleSolanaRpc } from './server/solanaRpc';
 import { handleEarningsCalendar } from './server/earningsCalendar';
 import { handleHotStocks } from './server/hotStocks';
@@ -24,6 +25,47 @@ export default defineConfig(({ mode }) => {
       },
       plugins: [
         react(),
+        {
+          name: 'subtrack-mcp',
+          configureServer(server) {
+            server.middlewares.use(async (req, res, next) => {
+              const url = new URL(req.url || '/', 'http://localhost:3000');
+              if (!isMcpPath(url.pathname)) return next();
+              try {
+                const chunks: Buffer[] = [];
+                let size = 0;
+                for await (const chunk of req) {
+                  size += chunk.length;
+                  if (size > 32_768) { res.statusCode = 413; res.end('MCP request is too large.'); return; }
+                  chunks.push(chunk as Buffer);
+                }
+                const headers = new Headers();
+                for (const [key, value] of Object.entries(req.headers)) {
+                  if (value !== undefined) headers.set(key, Array.isArray(value) ? value.join(', ') : value);
+                }
+                // Preserve the actual Host header for the MCP handler's host validation.
+                url.host = req.headers.host || 'localhost:3000';
+                const response = await handleMcp(new Request(url, {
+                  method: req.method, headers,
+                  body: req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks).toString('utf8'),
+                }), {
+                  SUPABASE_URL: env.VITE_SUPABASE_URL,
+                  SUPABASE_PUBLISHABLE_KEY: env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY,
+                  MCP_PUBLIC_URL: env.MCP_DEV_PUBLIC_URL || 'http://localhost:3000/mcp',
+                  MCP_ENABLE_WRITES: env.MCP_ENABLE_WRITES || 'true',
+                  MCP_ALLOWED_ORIGINS: env.MCP_ALLOWED_ORIGINS,
+                  MCP_ALLOWED_CLIENT_IDS: env.MCP_ALLOWED_CLIENT_IDS,
+                });
+                res.statusCode = response.status;
+                response.headers.forEach((value, key) => res.setHeader(key, value));
+                res.end(Buffer.from(await response.arrayBuffer()));
+              } catch {
+                res.statusCode = 500;
+                res.end('MCP request failed.');
+              }
+            });
+          },
+        },
         {
           // Mirrors server/index.ts's crypto and earnings routes for local `vite dev`: the same
           // handlers, given a standard Request built from Node's request.

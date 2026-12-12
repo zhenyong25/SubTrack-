@@ -36,6 +36,7 @@ import PortfolioInsights, { type InsightPosition } from './PortfolioInsights';
 import PokerPanel, { type PokerPanelProps } from './PokerPanel';
 import CryptoPanel from './CryptoPanel';
 import PokemonHub from './PokemonHub';
+import { PokemonRecentCards } from './PokemonRecentCards';
 import { usePokemonCollection } from './usePokemonCollectionValue';
 import { collectionHistory } from '../services/pptPriceService';
 import BrokerStatementsPanel from './BrokerStatementsPanel';
@@ -875,6 +876,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
     series.push({ key: 'collection', label: 'Card collection', color: slotColor(series.length, dark) });
     return { ...chartData, rows, series };
   }, [chartData, isPokemon, collectionDays, pokemon.fx.rate, dark]);
+  const recentCards = isPokemon ? pokemon.cards ?? [] : [];
   const collectionNow = isPokemon && pokemon.cards ? { value: pokemon.cards.reduce((sum, card) => sum + (pokemon.values[card.id] ?? 0), 0) * pokemon.fx.rate, priced: pokemon.cards.filter(card => pokemon.values[card.id] !== null).length, count: pokemon.cards.length } : null;
   const chartLatest = (chartView.rows.at(-1) || {}) as Record<string, number>;
 
@@ -1330,20 +1332,30 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
         <div className="flex items-center justify-between gap-3 mb-4">
           <div>
             <h3 className="text-sm font-bold text-textMain uppercase tracking-wide">Recent Entries</h3>
-            <p className="text-xs text-secondary mt-1">Newest transaction logs for the selected portfolio slice.</p>
+            <p className="text-xs text-secondary mt-1">{isPokemon ? 'Cards you added to the tracker, newest first.' : 'Newest transaction logs for the selected portfolio slice.'}</p>
           </div>
           <div className="text-right">
             <p className="text-[10px] font-bold uppercase tracking-wide text-secondary">Entries</p>
-            <p className="text-sm font-bold text-textMain">{selectedTransactions.length}</p>
+            <p className="text-sm font-bold text-textMain">{selectedTransactions.length + recentCards.length}</p>
           </div>
         </div>
 
         {deleteError && <p role="alert" className="mb-3 rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-500">{deleteError}</p>}
-        {selectedTransactions.length === 0 ? (
+        {recentCards.length > 0 && (
+          <PokemonRecentCards
+            cards={recentCards}
+            priceOf={card => {
+              const value = pokemon.values[card.id];
+              return portfolioHidden || value == null ? null : formatMoney(value * pokemon.fx.rate, baseCurrency);
+            }}
+          />
+        )}
+        {recentCards.length > 0 && selectedTransactions.length > 0 && <p className="mb-2 mt-4 text-[10px] font-bold uppercase tracking-wide text-secondary">Transaction logs</p>}
+        {selectedTransactions.length === 0 ? (recentCards.length === 0 && (
           <div className="text-center py-8 text-secondary">
-            <p className="text-sm font-medium">No transaction logs yet.</p>
+            <p className="text-sm font-medium">{!isPokemon ? 'No transaction logs yet.' : pokemon.cards ? 'No cards added yet.' : 'Loading your cards…'}</p>
           </div>
-        ) : (
+        )) : (
           <div className="space-y-2">
             {selectedTransactions.slice(0, 8).map(transaction => {
               const holding = investmentsById.get(transaction.investmentId);

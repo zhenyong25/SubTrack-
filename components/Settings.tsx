@@ -6,6 +6,7 @@ import { saveFriends } from '../services/appDataService';
 import CardLogo from './CardLogo';
 import NotificationSettings from './NotificationSettings';
 import CloudSyncStatus from './CloudSyncStatus';
+import McpConnections from './McpConnections';
 
 interface SettingsProps {
     currentProfile: UserProfile;
@@ -105,6 +106,8 @@ const Settings: React.FC<SettingsProps> = ({ currentProfile, onUpdateProfile, on
         <div className="desktop-layout settings-layout pb-24 animate-fade-in space-y-6">
             <CloudSyncStatus />
             
+            {currentProfile.isLoggedIn && <McpConnections key={currentProfile.email} />}
+
             {/* Account / Login Section */}
             <div className="settings-account bg-surface rounded-xl p-5 border border-border shadow-sm">
                 <div className="flex items-center justify-between mb-4">

@@ -6,6 +6,7 @@
 // through this Worker also means HF_TOKEN never has to be bundled into client-side JS.
 
 import { handleExchangeBalances } from './cryptoExchanges';
+import { handleMcp, isMcpPath, type McpEnv } from './mcp';
 import { handleEarningsCalendar } from './earningsCalendar';
 import { handleHotStocks } from './hotStocks';
 import { handleStockInsights } from './stockInsights';
@@ -18,7 +19,7 @@ import { handlePokemonShops } from './pokemonShops';
 import { handlePokemonEvents } from './pokemonEvents';
 import { handlePptMatch, handlePptPrices, type PptEnv } from './pokemonPriceTracker';
 
-export interface Env {
+export interface Env extends McpEnv {
   HF_TOKEN: string;
   SOLANA_RPC_URL?: string; // optional private Solana RPC (e.g. Helius) - set with: wrangler secret put SOLANA_RPC_URL
   POKEMON_PRICE_TRACKER_API_KEY?: string; // wrangler secret put POKEMON_PRICE_TRACKER_API_KEY
@@ -177,6 +178,23 @@ async function handleStockHistory(url: URL): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    if (isMcpPath(url.pathname)) return handleMcp(request, env);
+
+    // This app has no general SPA route fallback. Serve its consent entry explicitly
+    // so the OAuth authorization URL works on a direct browser navigation.
+    if (url.pathname === '/oauth/consent') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+      // Fetch / rather than /index.html: Cloudflare's HTML normalization redirects
+      // /index.html to /, which would otherwise lose the browser's consent URL.
+      const page = await env.ASSETS.fetch(new Request(new URL('/', request.url), request));
+      const headers = new Headers(page.headers);
+      headers.set('Cache-Control', 'no-store');
+      headers.set('Referrer-Policy', 'no-referrer');
+      headers.set('X-Frame-Options', 'DENY');
+      headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+      return new Response(page.body, { status: page.status, headers });
+    }
 
     if (url.pathname === '/api/hf/chat' && request.method === 'POST') {
       if (!env.HF_TOKEN) {

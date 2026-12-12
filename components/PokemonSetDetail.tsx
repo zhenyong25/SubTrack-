@@ -88,7 +88,12 @@ export const PokemonSetDetail: React.FC<{
         </div>
         <div className="flex gap-1 rounded-xl border border-border bg-background p-1" role="group" aria-label="Show">
           {SHOW.map(option => <button key={option.id} type="button" aria-pressed={show === option.id} onClick={() => setShow(option.id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${show === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{option.label}{option.id === 'owned' ? ` ${ownedCount}` : option.id === 'missing' && list.length ? ` ${list.length - ownedCount}` : ''}</button>)}
+            className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold ${show === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>
+            {option.label}
+            {(option.id === 'owned' || (option.id === 'missing' && list.length > 0)) && <span className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${show === option.id ? 'bg-white/20 text-white' : 'bg-primary/10 text-primary'}`}>
+              {option.id === 'owned' ? ownedCount : list.length - ownedCount}
+            </span>}
+          </button>)}
         </div>
       </div>
     </div>

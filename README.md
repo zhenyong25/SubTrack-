@@ -28,6 +28,8 @@
 
 Global search (`Ctrl+K` / `Cmd+K`) finds subscriptions, expenses, and investment transactions by name, notes, amounts, or tags such as `#travel`.
 
+AI assistants can connect through the authenticated `/mcp` endpoint to search synced records, review financial summaries and subscription bills, and add expenses with duplicate-safe retries. See [MCP setup and client connections](docs/mcp.md) for the required Supabase OAuth configuration and Codex/Claude instructions.
+
 The app supports light/dark themes, labeled mobile navigation, a desktop sidebar, keyboard focus and skip navigation, reduced-motion preferences, and installation as a PWA.
 
 ### Portfolio and market tools

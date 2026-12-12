@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App';
+import McpConsent from './components/McpConsent';
 import LogoAttribution from './components/LogoAttribution';
 import { hasLogoDevKey } from './services/subscriptionLogoService';
 import './styles.css';
@@ -63,7 +64,7 @@ if (!rootElement) {
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
-    <App />
+    {window.location.pathname === '/oauth/consent' ? <McpConsent /> : <App />}
     {hasLogoDevKey && <footer className="bg-background pb-24"><LogoAttribution /></footer>}
   </React.StrictMode>
 );
