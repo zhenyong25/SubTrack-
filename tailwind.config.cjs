@@ -1,6 +1,8 @@
 // Keep the existing theme variables usable with Tailwind opacity modifiers.
 // A bare var(--color-*) cannot be parsed into channels for classes such as bg-primary/10.
-const themeColor = variable => ({ opacityValue }) => opacityValue === undefined
+// Solid backgrounds and text should also work on browsers without color-mix.
+// Only explicit opacity modifiers (e.g. /10) need the mix.
+const themeColor = variable => ({ opacityValue, opacityVariable }) => opacityVariable || opacityValue === undefined
   ? `var(${variable})`
   : `color-mix(in srgb, var(${variable}) calc(${opacityValue} * 100%), transparent)`;
 

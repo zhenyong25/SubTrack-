@@ -78,7 +78,7 @@ const SubscriptionList: React.FC<SubscriptionListProps> = ({ subscriptions, base
   };
 
   return (
-    <div className="pb-1 animate-fade-in relative px-1">
+    <div className="pb-1 relative px-1">
       
       {/* Slim Sticky Header with Currency Selector */}
       <div className="sticky top-[72px] z-10 py-2 -mx-5 px-5 transition-all bg-gradient-to-b from-background via-background/95 to-transparent flex justify-between items-center">

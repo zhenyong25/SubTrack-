@@ -195,6 +195,7 @@ const IncomeTab: React.FC<IncomeTabProps> = ({ incomes, baseCurrency, onCurrency
           {(['Daily', 'Monthly', 'Yearly'] as ViewMode[]).map(mode => (
             <button
               key={mode}
+              aria-pressed={viewMode === mode}
               onClick={() => setViewMode(mode)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${viewMode === mode ? 'bg-primary text-white shadow-sm' : 'text-secondary hover:text-textMain'}`}
             >

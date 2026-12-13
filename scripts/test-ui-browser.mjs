@@ -90,6 +90,52 @@ try {
   const typography = process.argv.includes('--typography');
   const metrics = new Map();
   if (typography) {
+    // Reduced motion hides low-contrast intermediate frames. Test real touch
+    // switches with animations enabled before taking the stable screenshots.
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const tap = async selector => {
+      const target = JSON.stringify(selector);
+      await waitFor(`!!document.querySelector(${target})`);
+      const point = await evaluate(`(async () => {
+        const button = document.querySelector(${target});
+        button.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+        await new Promise(requestAnimationFrame);
+        const r = button.getBoundingClientRect();
+        return {x:r.x+r.width/2,y:r.y+r.height/2};
+      })()`);
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    await evaluate("document.documentElement.classList.remove('dark')");
+    for (const [width, height] of [[820,1180],[1180,820]]) {
+      await send('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile:true});
+      await tap('.app-navigation button[aria-label="Investments"]');
+      await waitFor("!!document.querySelector('.investment-controls')");
+      await evaluate(`document.querySelectorAll('.investment-controls button').forEach(b => {
+        if (b.textContent.trim().startsWith('Pokemon Cards')) b.dataset.testTarget = 'pokemon';
+      })`);
+      await tap('[data-test-target="pokemon"]');
+      await tap('[role=tablist][aria-label="Pokémon cards"] [role=tab]:nth-child(3)');
+      await waitFor(`!!document.querySelector('[role=tablist][aria-label="Pokémon cards"] [role=tab]:nth-child(3)[aria-selected=true]')`);
+      const problems = await evaluate(`(() => {
+        const issues = [];
+        const view = document.querySelector('.investment-layout');
+        if (getComputedStyle(view).animationName === 'fadeIn') issues.push('Page fades from white');
+        for (const b of document.querySelectorAll('.app-navigation button, .investment-controls button[aria-pressed], [role=tab]')) {
+          const css = getComputedStyle(b);
+          if (css.transitionProperty.split(', ').some(p => ['color','background-color','all'].includes(p))) issues.push(b.innerText);
+          if (css.color === 'rgb(255, 255, 255)' && css.backgroundColor !== 'rgb(37, 99, 235)') issues.push('Missing blue fill ' + b.innerText);
+        }
+        return issues;
+      })()`);
+      assert.deepEqual(problems, [], 'Tablet tab contrast at ' + width);
+      await tap('.app-navigation button[aria-label="Cards"]');
+      await waitFor(`!!document.querySelector('.cards-layout')`);
+    }
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await evaluate("localStorage.removeItem('subtrack_pokemon_tab')");
     assert.ok(await evaluate(`document.fonts.load('650 12px "Inter Variable"', 'Investments').then(matches => matches.length > 0)`), 'Bundled variable font loaded');
   }
   for (const width of formsOnly ? [] : widths) {

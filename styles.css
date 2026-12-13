@@ -227,6 +227,20 @@
   }
 }
 
+/* Paint new destinations at full contrast, including on a white tablet canvas.
+   Keep fades for dialogs and individual items within a view. */
+.app-main > .animate-fade-in,
+.app-main .desktop-layout.animate-fade-in {
+  animation: none;
+}
+
+/* A white active label must switch in the same frame as its solid fill.
+   Never tween through pale text on a translucent or white background. */
+.app-navigation > button,
+.app-main button:is([role="tab"], [aria-pressed]) {
+  transition-property: transform, box-shadow;
+}
+
 /* Desktop workspace. Mobile rules above remain unchanged. */
 .app-nav-label { display: block; }
 
