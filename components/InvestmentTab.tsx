@@ -47,6 +47,7 @@ import { collectionHistory } from '../services/pptPriceService';
 import BrokerStatementsPanel from './BrokerStatementsPanel';
 import TradeTab from './TradeTab';
 // Lessons and labs load only when the Learn view is opened.
+const MarketTracker = React.lazy(() => import('./MarketTracker'));
 const StockLearn = React.lazy(() => import('./learn/StockLearn'));
 const PaperTradingTab = React.lazy(() => import('./paper/PaperTradingTab'));
 import { STATEMENTS_CHANGED, openBrokerStatementStore } from '../services/brokerStatementStore';
@@ -190,6 +191,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   crypto,
   onNotify,
 }) => {
+  const [trackerOpen, setTrackerOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<InvestmentCategory>('All');
 
   const valuationsByHolding = useMemo(() => {
@@ -1143,13 +1145,13 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
             <h3 className="text-sm font-bold text-textMain uppercase tracking-wide">Select a Category</h3>
             <p className="text-xs text-secondary mt-1">Choose a portfolio to view and add entries.</p>
           </div>
-          <div className={`${isPoker ? 'hidden' : 'hidden sm:flex'} items-center gap-2 text-secondary text-xs`}>
+          <div className={`${isPoker || trackerOpen ? 'hidden' : 'hidden sm:flex'} items-center gap-2 text-secondary text-xs`}>
             <ChevronDown size={14} />
             {chartData.label}
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2 ${trackerOpen ? 'col-span-full' : ''}`}>
           {CATEGORIES.map(category => {
             const count = category === 'Crypto' ? crypto.sources.length : category === 'All'
               ? accountInvestments.length
@@ -1162,9 +1164,9 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
             return (
               <button
                 key={category}
-                onClick={() => setSelectedCategory(category)}
-                aria-pressed={selectedCategory === category}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-bold transition-colors ${selectedCategory === category ? 'bg-primary text-white border-primary shadow-sm' : 'bg-background text-secondary border-border hover:text-textMain hover:border-primary/40'}`}
+                onClick={() => { setTrackerOpen(false); setSelectedCategory(category); }}
+                aria-pressed={!trackerOpen && selectedCategory === category}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-bold transition-colors ${!trackerOpen && selectedCategory === category ? 'bg-primary text-white border-primary shadow-sm' : 'bg-background text-secondary border-border hover:text-textMain hover:border-primary/40'}`}
               >
                 {(() => { const Icon = CATEGORY_ICONS[category]; return Icon ? <Icon size={14} aria-hidden className="shrink-0" /> : null; })()}
                 {category}
@@ -1172,9 +1174,13 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
               </button>
             );
           })}
+          <button type="button" aria-pressed={trackerOpen} onClick={() => setTrackerOpen(true)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-bold ${trackerOpen ? 'border-primary bg-primary text-white' : 'border-border bg-background text-textMain hover:border-primary/40'}`}>
+            <Crosshair size={14} />Market tracker
+          </button>
         </div>
 
-        {!isPoker && (
+        {!trackerOpen && !isPoker && (
         <div className="mt-4 border-t border-border pt-3">
           <div className="flex items-center justify-between gap-3 mb-2">
             <p className="text-[10px] font-bold uppercase tracking-wide text-secondary">Account</p>
@@ -1234,6 +1240,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
       </div>
 
 
+      {trackerOpen ? <React.Suspense fallback={<p className="text-sm text-secondary">Loading tracker…</p>}><MarketTracker /></React.Suspense> : <>
       {selectedCategory === 'Stocks' && (
         <div role="tablist" aria-label="Stocks" className="grid w-full grid-cols-3 gap-1 rounded-xl border border-border bg-background p-1 sm:flex sm:w-fit">
           {([['portfolio', 'Portfolio', LineChartIcon], ['statements', 'Statements', FileText], ['trade', 'Trade', Crosshair], ['learn', 'Learn', GraduationCap], ['paper', 'Paper trade', Target]] as const).map(([id, label, Icon]) => (
@@ -2328,6 +2335,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
         )}
       </div>
       </>)}
+      </>}
     </div>
   );
 };
