@@ -1,3 +1,4 @@
+import { dailyRawPrice } from './pokemonSetPrices';
 import type { PokemonTrackedCard, CardGrade } from './pokemonCardService';
 export interface PokemonMarketQuote {
   source: string;
@@ -16,7 +17,7 @@ export interface PokemonMarketResult {
   messages: string[];
 }
 export function marketIdentityKey(card: PokemonTrackedCard): string {
-  return JSON.stringify([card.language, card.catalogSetId, card.catalogId, card.set, card.number, card.name, card.englishSpeciesName, card.rarity]);
+  return JSON.stringify([card.language, card.catalogSetId, card.catalogId, card.set, card.number, card.name, card.englishSpeciesName, card.rarity, ...(card.variant ? [card.variant] : [])]);
 }
 export const marketSnapshotKey = (card: PokemonTrackedCard) => `subtrack_pokemon_market_v1:${marketIdentityKey(card)}`;
 // Free-source snapshots kept on this device: newest first, the latest one per day, up to 90 days.
@@ -74,6 +75,13 @@ export function freeMarketPoints(card: PokemonTrackedCard): Array<{ day: string;
   }).reverse();
 }
 export async function fetchPokemonMarket(card: PokemonTrackedCard, signal?: AbortSignal): Promise<PokemonMarketResult> {
+  // The general endpoint can return a different finish under the same number.
+  if (card.variant) {
+    const match = await dailyRawPrice(card);
+    return match || { fetchedAt: new Date().toISOString(), quotes: [], messages: [
+      'No verified ' + card.grade + ' price for ' + card.variant + '. Other printings are excluded.'
+    ] };
+  }
   const response = await fetch('/api/pokemon/market', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: card.name, englishName: card.englishSpeciesName, pokedexNumber: card.pokedexNumber, language: card.language, set: card.set, setCode: card.catalogSetId, number: card.number, catalogId: card.catalogId }),

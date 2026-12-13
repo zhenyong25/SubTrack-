@@ -3,8 +3,9 @@ import type { PokemonMarketResult } from './pokemonMarketService';
 import { normalizeCardNumber } from './pokemonCatalogService';
 
 type Row = [product: number, usd: number | null, finish: string | null];
-interface Feed { updated: string; sets: Record<string, { groupId: number; rows: Record<string, Row> }> }
-export interface SetPrices { updated: string; rows: Record<string, Row> }
+interface Products { rows: Record<string, Row>; variants?: Record<string, Row[]> }
+interface Feed { updated: string; sets: Record<string, Products> }
+export interface SetPrices extends Products { updated: string }
 const cache = new Map<string, { expires: number; data: Promise<Feed> }>();
 
 export async function loadSetPrices(language: string, setId?: string): Promise<SetPrices | null> {
@@ -24,15 +25,20 @@ export async function loadSetPrices(language: string, setId?: string): Promise<S
   try {
     const feed = await entry.data;
     const set = feed.sets[setId];
-    return set?.rows ? { updated: feed.updated, rows: set.rows } : null;
+    return set?.rows ? { updated: feed.updated, rows: set.rows, variants: set.variants } : null;
   } catch {
     if (cache.get(lang) === entry) cache.delete(lang);
     return null;
   }
 }
 
-export function setProduct(feed: SetPrices | null, number: string) {
-  const row = feed?.rows[normalizeCardNumber(number)];
+export function listedVariants(feed: SetPrices | null, number: string): string[] {
+  return feed?.variants?.[normalizeCardNumber(number)]?.flatMap(row => row[2] ? [row[2]] : []) || [];
+}
+
+export function setProduct(feed: SetPrices | null, number: string, variant?: string) {
+  const idKey = normalizeCardNumber(number);
+  const row = variant ? feed?.variants?.[idKey]?.find(item => item[2] === variant) : feed?.rows[idKey];
   if (!row || !Number.isSafeInteger(row[0])) return null;
   const [id, usd, finish] = row;
   return { id, usd: usd && usd > 0 && Number.isFinite(usd) ? usd : null, finish,
@@ -43,11 +49,11 @@ export function setProduct(feed: SetPrices | null, number: string) {
 export async function dailyRawPrice(card: PokemonTrackedCard): Promise<PokemonMarketResult | null> {
   if (card.grade !== 'Raw' || !card.catalogId || card.ppt) return null;
   const feed = await loadSetPrices(card.language, card.catalogSetId);
-  const product = setProduct(feed, card.number);
+  const product = setProduct(feed, card.number, card.variant);
   if (!feed || !product?.usd || Date.now() - Date.parse(feed.updated) > 72 * 3600000) return null;
   return { fetchedAt: feed.updated, messages: [], quotes: [{
     source: 'TCGplayer via TCGCSV', sourceId: String(product.id), grade: 'Raw', amount: product.usd, currency: 'USD',
     variant: product.finish || 'Standard', updatedAt: feed.updated, url: product.url,
-    basis: 'Daily market price for the standard printing'
+    basis: card.variant ? 'Daily market price for the selected printing' : 'Daily market price for the standard printing'
   }] };
 }

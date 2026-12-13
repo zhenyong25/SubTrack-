@@ -20,13 +20,13 @@ try {
       const host = document.createElement('div');
       host.id = 'market-set';
       document.body.appendChild(host);
-      createRoot(host).render(<PokemonSetDetail language="English" info={{id:'sv03.5',name:'151'}} cards={[]} values={{}} fx={{currency:'USD',rate:1}} />);
+      createRoot(host).render(<PokemonSetDetail language="English" info={{id:'sv03.5',name:'151'}} onQuickAdd={card => window.quickCopy = card} cards={[]} values={{}} fx={{currency:'USD',rate:1}} />);
     };
     import PokemonCardPicker from './components/PokemonCardPicker';
     import PokemonCardPanel from './components/PokemonCardPanel';
     window.fetch = async (url) => {
       if (url.endsWith('/sets/sv03.5')) return Response.json({id:'sv03.5', name:'151', cards:[{id:'a',localId:'001',name:'Bulbasaur'},{id:'b',localId:'002',name:'Ivysaur'}]});
-      if (url === '/pokemon-prices/en.json') return Response.json({updated:new Date().toISOString(), sets:{'sv03.5':{rows:{1:[101,1,'Normal'],2:[102,2,'Normal']}}}});
+      if (url === '/pokemon-prices/en.json') return Response.json({updated:new Date().toISOString(), sets:{'sv03.5':{rows:{1:[101,1,'Normal'],2:[102,2,'Normal']},variants:{1:[[101,1,'Normal'],[103,12,'Master Ball']]}}}});
       if (url === '/api/pokemon/market') {
         window.marketCalls = (window.marketCalls || 0) + 1;
         if (window.marketFail) return new Response('', {status:503});
@@ -113,6 +113,12 @@ try {
   await fill('#panel input[placeholder^="e.g. 004"]', '1107/07');
   await waitFor(`document.querySelector('#panel input[placeholder="Select a set and find your card"]').value === '变隐龙'`);
   await waitFor(`document.querySelector('#panel').innerText.includes('English Pokémon name: Kecleon')`);
+  const variantSelector = '#panel select[aria-label="Printing variant"]';
+  await select(variantSelector, 'Holo');
+  await select('#panel form select', 'PSA 10');
+  assert.equal(await evaluate(`document.querySelector('${variantSelector}').value`), 'Holo');
+  await select('#panel form select', 'Raw');
+  await select(variantSelector, '');
   await evaluate(`document.querySelector('#panel button[type="submit"]').click()`);
   const storage = 'subtrack_pokemon_watchlist_v1:' + (slowCloud ? 'fixture' : 'guest');
   await waitFor(`JSON.parse(localStorage.getItem('${storage}') || '[]').length === 1`);
@@ -179,13 +185,39 @@ try {
     assert.equal(await evaluate(`JSON.parse(localStorage.getItem('${storage}')).length`), 7);
     console.log('Slow cloud passed: form and rapid taps completed while upload blocked, failure and retry preserved.');
   }
+  if (!slowCloud) {
+    await evaluate(`[...document.querySelectorAll('#panel button')].find(b => b.textContent.trim() === 'Edit').click()`);
+    await waitFor(`!!document.querySelector('${variantSelector}')`);
+    await select(variantSelector, 'Holo');
+    await evaluate(`document.querySelector('#panel button[type="submit"]').click()`);
+    await waitFor(`JSON.parse(localStorage.getItem('${storage}'))[0].variant === 'Holo'`);
+    await evaluate(`document.querySelector('#panel [aria-label="Close"]').click()`);
+    await evaluate(`[...document.querySelectorAll('#panel button')].find(b => b.textContent === 'Sets').click()`);
+    await waitFor(`!!document.querySelector('#panel [aria-label*="open set"]')`);
+    await evaluate(`document.querySelector('#panel [aria-label*="open set"]').click()`);
+    const pick = '#panel select[aria-label^="Variant for"]';
+    await waitFor(`document.querySelector('${pick}')?.value === 'Holo'`);
+    await select(pick, 'Reverse Holo');
+    await evaluate(`document.querySelector('#panel [aria-label^="Add a raw"]').click()`);
+    await waitFor(`document.querySelector('#panel').innerText.includes('Qty 2')`);
+    await select(pick, 'Holo');
+    await evaluate(`document.querySelector('#panel [aria-label^="Remove one"]').click()`);
+    await waitFor(`JSON.parse(localStorage.getItem('${storage}')).length === 1`);
+    assert.equal(await evaluate(`JSON.parse(localStorage.getItem('${storage}'))[0].variant`), 'Reverse Holo');
+  }
   await evaluate('window.testMarket()');
   await waitFor("document.querySelector('#market-set').innerText.includes('2 of 2 priced')");
   assert.equal(await evaluate("document.querySelector('#market-set a').href"), 'https://www.tcgplayer.com/product/101');
   await evaluate("[...document.querySelectorAll('#market-set button')].find(b => b.textContent.includes('Highest price')).click()");
   await waitFor("document.querySelector('#market-set a').href.endsWith('/102')");
   assert.match(await evaluate("document.querySelector('#market-set img').src"), /102_200w/);
-  console.log('Browser checks passed: set quotes, sorting, image fallback, exact Chinese identity, automatic raw/PSA fetching without price entry, snapshot persistence, and preserving prices on refresh failure.');
+  await select('#market-set select[aria-label^="Variant for Bulbasaur"]', 'Master Ball');
+  await waitFor("!!document.querySelector('#market-set a[href$=\"/103\"]')");
+  await evaluate(`document.querySelector('#market-set [aria-label="Add a raw Bulbasaur"]').click()`);
+  assert.deepEqual(await evaluate('[window.quickCopy.variant, window.quickCopy.grade]'), ['Master Ball', 'Raw']);
+  await select('#market-set select[aria-label^="Variant for Bulbasaur"]', 'Reverse Holo');
+  await waitFor("document.querySelector('#market-set').innerText.includes('No matching raw price')");
+  console.log('Browser checks passed: variant pricing and quick add, set quotes, sorting, image fallback, exact Chinese identity, automatic raw/PSA fetching without price entry, snapshot persistence, and preserving prices on refresh failure.');
 } finally {
   socket?.close();
   if (browser && browser.exitCode === null) { browser.kill(); await Promise.race([new Promise(resolve => browser.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 2000))]); }

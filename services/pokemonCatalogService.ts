@@ -97,6 +97,27 @@ export async function fetchPokemonSet(language: string, setId: string, signal?: 
   const pictures = await fetchCardPictures(language, setId, signal).catch(() => ({} as Record<string, string>));
   return { ...data, cards: data.cards.map(card => card.image || !pictures[card.id] ? card : { ...card, imageUrl: pictures[card.id] }) };
 }
+interface CatalogFinish { type?: string; foil?: string; subtype?: string; stamp?: string[] }
+export function catalogFinishLabel(finish: CatalogFinish) {
+  const type = finish.type?.toLowerCase();
+  const base = type === 'reverse' ? 'Reverse Holo' : type === 'normal' ? 'Normal' : type === 'holo' ? 'Holo' : finish.type;
+  const foil = finish.foil?.toLowerCase().replace(/\s/g, '');
+  const name = foil === 'masterball' ? 'Master Ball' : foil === 'pokeball' || foil === 'pokéball' ? 'Poké Ball'
+    : [finish.foil, base].filter(Boolean).join(' ');
+  return [name, finish.subtype, ...(finish.stamp || [])].filter(Boolean).join(' · ');
+}
+
+// Card details include foil and stamp data omitted from the summary list.
+// Fetch only for a card the user interacts with, never the entire grid.
+export async function catalogFinishes(language: string, setId: string, cardId: string) {
+  const code = POKEMON_LANGUAGES.find(([, name]) => name === language)?.[0];
+  if (!code || code === 'zh-cn' || !cardId || !setId) return [];
+  const data = await request<{ id: string; set?: { id: string }; variants_detailed?: CatalogFinish[] }>(
+    code + '/cards/' + encodeURIComponent(cardId));
+  if (data.id !== cardId || data.set?.id !== setId) return [];
+  return [...new Set((data.variants_detailed || []).map(catalogFinishLabel).filter(Boolean))];
+}
+
 export function normalizeCardNumber(value: string): string {
   return value.trim().split('/')[0].replace(/\s/g, '').toLowerCase().replace(/\d+/g, digits => String(Number(digits)));
 }

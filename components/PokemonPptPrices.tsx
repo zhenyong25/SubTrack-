@@ -92,6 +92,7 @@ function Matcher({ card, onMatch }: { card: PokemonTrackedCard; onMatch: (match:
       <div className="min-w-0"><h4 className="font-bold">Connect live prices</h4><p className="text-xs text-secondary">Find this card on PokemonPriceTracker once - prices, PSA sales and the chart follow from then on.</p></div>
       <div className="flex gap-1 rounded-xl border border-border bg-surface p-1" role="group" aria-label="How to find the card">{tab('search', 'Search')}{tab('id', 'Enter ID')}</div>
     </div>
+    {card.variant && <p className="text-xs font-semibold text-secondary">Only connect a listing that explicitly matches {card.variant}. Some listings combine finishes.</p>}
     {mode === 'search' ? <>
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px_auto]">
         <input className={input} aria-label="Card name to search" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(); }} placeholder="Card name in English, e.g. Pikachu" />

@@ -97,7 +97,7 @@ export const TrendBadge: React.FC<{ trend: PriceTrend | null | undefined }> = ({
 export const CardTile: React.FC<{ card: PokemonTrackedCard; urls: Record<string, string>; price: string | null; trend?: PriceTrend | null; onOpen: () => void }> = ({ card, urls, price, trend, onOpen }) => {
   const image = coverImage(card, urls);
   const own = slabPhoto(card, 'front');
-  return <button type="button" onClick={onOpen} aria-label={`${card.name}, ${card.grade}`}
+  return <button type="button" onClick={onOpen} aria-label={[card.name, card.variant, card.grade].filter(Boolean).join(', ')}
     className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface text-left transition hover:-translate-y-0.5 hover:border-primary hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
     <div className="relative flex aspect-[4/5] items-center justify-center bg-gradient-to-b from-background to-border/40">
       {image ? <img src={image} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-contain p-3 drop-shadow-md transition group-hover:scale-[1.02]" />
@@ -107,6 +107,7 @@ export const CardTile: React.FC<{ card: PokemonTrackedCard; urls: Record<string,
     </div>
     <div className="flex flex-1 flex-col gap-1 border-t border-border p-3">
       <p className="line-clamp-2 text-sm font-bold leading-snug text-textMain">{card.name}</p>
+      {card.variant && <p className="truncate text-xs font-bold text-primary" title={card.variant}>{card.variant}</p>}
       <p className="truncate text-[11px] text-secondary">{[card.set, card.number && `#${card.number}`].filter(Boolean).join(' · ')}</p>
       <div className="mt-auto flex items-end justify-between gap-2 pt-2">
         <span className="flex min-w-0 flex-col">

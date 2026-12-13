@@ -33,6 +33,38 @@ export function buildRows(products, prices) {
   return Object.fromEntries([...rows].filter(([, value]) => value));
 }
 
+// More than one product can share a number (e.g. Japanese 151). Only
+// expose a price when the number AND printing resolve to one listing.
+export function buildVariants(products, prices) {
+  const byProduct = new Map();
+  for (const quote of prices) {
+    if (!byProduct.has(quote.productId)) byProduct.set(quote.productId, []);
+    byProduct.get(quote.productId).push(quote);
+  }
+  const rows = new Map();
+  for (const p of products) {
+    const number = p.extendedData?.find(e => e.name === 'Number')?.value?.split('/')[0].trim();
+    if (!number || !/^[a-z]*\d+[a-z]*$/i.test(number) || !Number.isSafeInteger(p.productId)) continue;
+    if (/code card|jumbo|oversized/i.test(p.name)) continue;
+    const id = number.toLowerCase().replace(/\d+/, n => String(Number(n)));
+    const special = /master\s*ball/i.test(p.name) && /pattern|mirror|reverse/i.test(p.name) ? 'Master Ball'
+      : /pok[eé]\s*ball/i.test(p.name) && /pattern|mirror|reverse/i.test(p.name) ? 'Poké Ball'
+      : /mirror holo/i.test(p.name) ? 'Mirror Holo'
+      : /reverse holo/i.test(p.name) ? 'Reverse Holo'
+      : /stamped|stamp\)|error\)|pattern/i.test(p.name) ? p.name.match(/\(([^()]+)\)$/)?.[1] || 'Stamped' : '';
+    for (const q of byProduct.get(p.productId) || []) {
+      if (!q.subTypeName) continue;
+      const label = special || q.subTypeName.replace(/Holofoil/g, 'Holo');
+      if (!rows.has(id)) rows.set(id, new Map());
+      const options = rows.get(id);
+      const amount = Number.isFinite(q.marketPrice) && q.marketPrice > 0 ? q.marketPrice : null;
+      options.set(label, options.has(label) ? null : [p.productId, amount, label]);
+    }
+  }
+  return Object.fromEntries([...rows].map(([id, options]) => [id, [...options.values()].filter(Boolean)])
+    .filter(([, options]) => options.length));
+}
+
 async function download(path) {
   for (let i = 0; ; i++) {
     try {
@@ -55,13 +87,13 @@ async function sync() {
   for (const [lang, category] of [['en', 3], ['ja', 85]]) {
     const file = root + '/' + lang + '.json';
     const old = JSON.parse(await readFile(file, 'utf8').catch(err => { if (err.code === 'ENOENT') return '{}'; throw err; }));
-    if (old.updated > updated || (old.updated === updated && !process.argv.includes('--extend'))) {
+    if (old.updated > updated || (old.version === 2 && old.updated === updated && !process.argv.includes('--extend'))) {
       console.log(lang, 'already current', old.updated);
       continue;
     }
     const groups = await download('tcgplayer/' + category + '/groups');
     const { sets } = JSON.parse(await readFile('public/pokemon-sets/' + lang + '.json', 'utf8'));
-    const output = { updated, sets: {} };
+    const output = { version: 2, updated, sets: {} };
     const queue = sets.filter(s => matchGroup(lang, s, groups));
     console.log(lang, queue.length, 'matched sets');
     let failed = 0;
@@ -69,14 +101,17 @@ async function sync() {
       while (queue.length) {
         const set = queue.shift();
         const { groupId } = matchGroup(lang, set, groups);
-        if (old.updated === updated && old.sets[set.id]?.groupId === groupId) {
+        if (old.version === 2 && old.updated === updated && old.sets[set.id]?.groupId === groupId) {
           output.sets[set.id] = old.sets[set.id];
           continue;
         }
         const base = 'tcgplayer/' + category + '/' + groupId;
         try {
-          const rows = buildRows(await download(base + '/products'), await download(base + '/prices'));
-          if (Object.keys(rows).length) output.sets[set.id] = { groupId, rows };
+          const products = await download(base + '/products');
+          const prices = await download(base + '/prices');
+          const rows = buildRows(products, prices);
+          const variants = buildVariants(products, prices);
+          if (Object.keys(rows).length || Object.keys(variants).length) output.sets[set.id] = { groupId, rows, variants };
           else if (old.sets?.[set.id]) throw new Error('Empty replacement');
         } catch (err) {
           console.error(lang, set.id, err.message);

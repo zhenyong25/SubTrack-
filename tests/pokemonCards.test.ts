@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { latestPokemonPrices, safeMarketUrl, mergePokemonCards, copyToRemove, isPlainCopy, type PokemonPrice, type PokemonTrackedCard } from '../services/pokemonCardService';
-import { searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, findCardPictures, mergeSetIndex, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
+import { catalogFinishLabel, searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, findCardPictures, mergeSetIndex, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
 import { groupByGrade, gradeSummary } from '../components/PokemonSetDetail';
 import { parseChineseCatalog, CHINESE_CATALOG_URL } from '../services/chinesePokemonCatalog';
 
@@ -33,6 +33,16 @@ test('a card held raw and slabbed is grouped by grade, raw first and best slab n
   assert.deepEqual(groups.map(group => [group.grade, group.copies.map(c => c.id)]), [['Raw', ['b', 'd']], ['PSA 10', ['c', 'e']], ['PSA 9', ['a']]]);
   assert.equal(gradeSummary(groups), '2 raw · PSA 10 ×2 · PSA 9');
   assert.equal(gradeSummary(groupByGrade([copy('a', 'Raw'), copy('b', 'PSA 10')])), '1 raw · PSA 10');
+});
+test('foil identifiers, stamped variants and duplicate raw copies retain separate identities', () => {
+  assert.equal(catalogFinishLabel({ type: 'reverse', foil: 'masterball' }), 'Master Ball');
+  assert.equal(catalogFinishLabel({ type: 'Reverse', foil: 'pokeball' }), 'Poké Ball');
+  assert.equal(catalogFinishLabel({ type: 'Normal', stamp: ['Promo'] }), 'Normal · Promo');
+  const copies: PokemonTrackedCard[] = ['Holo', 'Master Ball', 'Holo'].map((variant, index) => ({
+    id: String(index), name: 'Psyduck', variant, number: '54', grade: 'Raw', language: 'Japanese', set: '151', certificate: '', notes: '', prices: [],
+  }));
+  assert.deepEqual(groupByGrade(copies).map(g => [g.variant, g.copies.length]), [['Holo', 2], ['Master Ball', 1]]);
+  assert.equal(mergePokemonCards([], copies)[1].variant, 'Master Ball');
 });
 test('source links permit web URLs and reject executable schemes', () => {
   assert.equal(safeMarketUrl('javascript:alert(1)'), undefined);

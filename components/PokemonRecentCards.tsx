@@ -22,7 +22,7 @@ export const PokemonRecentCards: React.FC<{ cards: PokemonTrackedCard[]; priceOf
           </div>
           <div className="shrink-0 text-right">
             {price && <p className="text-sm font-bold text-textMain">{price}</p>}
-            <p className="text-[10px] text-secondary">{card.grade}</p>
+            <p className="text-[10px] text-secondary">{[card.variant, card.grade].filter(Boolean).join(' · ')}</p>
           </div>
         </div>
       );

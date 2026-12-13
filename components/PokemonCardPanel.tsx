@@ -9,6 +9,7 @@ import { findCardPictures } from '../services/pokemonCatalogService';
 import { cachedPptPrices, fetchPptPrices, latestOwnedPoint, priceTrend } from '../services/pptPriceService';
 import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import PokemonPptPrices, { formatMoney, type Fx } from './PokemonPptPrices';
+import { VariantField } from './PokemonVariant';
 import PokemonCardPicker from './PokemonCardPicker';
 import { PokemonSetsView } from './PokemonSetsView';
 import { PokemonSetDetail } from './PokemonSetDetail';
@@ -228,7 +229,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   const byGrade = useMemo(() => cards.filter(card => filter === 'All' || (filter === 'PSA' ? card.grade !== 'Raw' : card.grade === 'Raw')), [cards, filter]);
   const matching = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return cards.filter(card => `${card.name} ${card.englishSpeciesName || ''} ${card.set} ${card.number} ${card.language} ${card.certificate}`.toLowerCase().includes(q)
+    return cards.filter(card => `${card.name} ${card.englishSpeciesName || ''} ${card.set} ${card.number} ${card.language} ${card.variant || ''} ${card.certificate}`.toLowerCase().includes(q)
       && (filter === 'All' || (filter === 'PSA' ? card.grade !== 'Raw' : card.grade === 'Raw'))
       && (currentLanguage === 'All' || card.language === currentLanguage));
   }, [cards, query, filter, currentLanguage]);
@@ -370,6 +371,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
           </div>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 rounded-2xl border border-border bg-background p-3 text-xs">
             {open.certificate && <><dt className="text-secondary">PSA cert</dt><dd><a className="inline-flex items-center gap-1 font-semibold text-primary hover:underline" href={psaCertUrl(open.certificate)} target="_blank" rel="noopener noreferrer">{open.certificate}<ExternalLink size={11} /></a></dd></>}
+            <dt className="text-secondary">Variant</dt><dd className="break-words font-semibold">{open.variant || 'Unspecified'}</dd>
             {open.rarity && <><dt className="text-secondary">Rarity</dt><dd className="font-semibold">{open.rarity}</dd></>}
             {open.englishSpeciesName && <><dt className="text-secondary">English name</dt><dd className="font-semibold">{open.englishSpeciesName}</dd></>}
             {safeMarketUrl(open.catalogSourceUrl || '') && <><dt className="text-secondary">Catalog</dt><dd><a className="text-primary hover:underline" href={safeMarketUrl(open.catalogSourceUrl || '')} target="_blank" rel="noopener noreferrer">Card identity source</a></dd></>}
@@ -394,7 +396,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
       </div>
       <form className="space-y-4 overflow-y-auto p-5" onSubmit={async e => {
         e.preventDefault(); const raw = draft.grade === 'Raw';
-        const clean = { ...draft, name: draft.name.trim(), set: draft.set.trim(), certificate: raw ? '' : draft.certificate.trim(), photos: (draft.photos || []).filter(photo => !raw || photo.slot === 'front' || photo.slot === 'back') };
+        const clean = { ...draft, variant: draft.variant?.trim() || undefined, name: draft.name.trim(), set: draft.set.trim(), certificate: raw ? '' : draft.certificate.trim(), photos: (draft.photos || []).filter(photo => !raw || photo.slot === 'front' || photo.slot === 'back') };
         if (!clean.name || !clean.set) { setError('Enter a card name and set.'); return; }
         if (clean.certificate && !/^\d{5,12}$/.test(clean.certificate)) { setError('The PSA certificate number is the 5-12 digits printed on the label.'); return; }
         if (await persist(cards => cards.some(c => c.id === clean.id) ? cards.map(c => c.id === clean.id ? clean : c) : [...cards, clean])) {
@@ -409,7 +411,14 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
           </Field></div>}
         </div>
         <p className="text-xs text-secondary">{draft.grade === 'Raw' ? 'Choose the card below, or enter its details if the catalog is missing it.' : 'Pick the card from the catalog below so prices match the exact printing. PSA no longer offers public lookups, so check the cert on PSA\'s site after saving.'}</p>
-        <PokemonCardPicker key={draft.id} card={draft} onChange={patch => setDraft(current => current ? { ...current, ...patch } : current)} />
+        <PokemonCardPicker key={draft.id} card={draft} onChange={patch => setDraft(current => {
+          if (!current) return current;
+          const next = { ...current, ...patch };
+          const changed = next.language !== current.language || next.catalogSetId !== current.catalogSetId || next.catalogId !== current.catalogId;
+          return changed ? { ...next, variant: undefined, ppt: undefined } : next;
+        })} />
+        <VariantField key={draft.catalogId || draft.catalogSetId || draft.id} card={draft} fx={fx}
+          onChange={variant => setDraft(current => current ? { ...current, variant, ppt: variant === current.variant ? current.ppt : undefined } : current)} />
         <SlabPhotoFields card={draft} urls={urls}
           onUploaded={(photo, preview) => { uploads.current.push(photo.path); requested.current.add(photo.path); setUrls(current => ({ ...current, [photo.path]: preview })); setDraft(current => current && { ...current, photos: [...(current.photos || []).filter(p => p.slot !== photo.slot), photo] }); }}
           onRemove={slot => setDraft(current => current && { ...current, photos: (current.photos || []).filter(p => p.slot !== slot) })} />

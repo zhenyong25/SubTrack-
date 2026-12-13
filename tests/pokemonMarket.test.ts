@@ -9,7 +9,7 @@ test('bulk quotes use one download per language for 200 cards and never substitu
   globalThis.fetch = async url => {
     calls.push(String(url));
     const rows = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [i + 1, [101 + i, 2, 'Normal']]));
-    return Response.json({ updated: new Date().toISOString(), sets: { fixture: { rows } } });
+    return Response.json({ updated: new Date().toISOString(), sets: { fixture: { rows, variants: { 1: [[101, 1, 'Normal'], [101, 4, 'Reverse Holo'], [501, 60, 'Master Ball']] } } } });
   };
   try {
     const card = { id: 'test', language: 'English', catalogId: 'fixture-001', catalogSetId: 'fixture', name: 'Test', number: '001/100', grade: 'Raw' as const, notes: '', certificate: '', prices: [], set: 'Test' };
@@ -19,6 +19,13 @@ test('bulk quotes use one download per language for 200 cards and never substitu
     assert.equal(prices.filter(result => result?.quotes[0].amount === 2).length, 200);
     assert.equal((await dailyRawPrice(card))?.quotes[0].sourceId, '101');
     assert.equal(await dailyRawPrice({ ...card, grade: 'PSA 10' }), null);
+    const { marketIdentityKey, fetchPokemonMarket } = await import('../services/pokemonMarketService');
+    assert.equal((await dailyRawPrice({ ...card, variant: 'Reverse Holo' }))?.quotes[0].amount, 4);
+    assert.equal((await fetchPokemonMarket({ ...card, variant: 'Master Ball' })).quotes[0].amount, 60);
+    assert.equal((await fetchPokemonMarket({ ...card, variant: 'Master Ball', grade: 'PSA 10' })).quotes.length, 0);
+    assert.equal((await fetchPokemonMarket({ ...card, variant: 'Poké Ball' })).quotes.length, 0);
+    assert.notEqual(marketIdentityKey(card), marketIdentityKey({ ...card, variant: 'Normal' }));
+    assert.notEqual(marketIdentityKey({ ...card, variant: 'Reverse Holo' }), marketIdentityKey({ ...card, variant: 'Normal' }));
     assert.equal(await dailyRawPrice({ ...card, language: 'Korean' }), null);
     assert.equal(await dailyRawPrice({ ...card, catalogSetId: 'other' }), null);
     assert.deepEqual(calls, ['/pokemon-prices/en.json', '/pokemon-prices/ja.json']);
