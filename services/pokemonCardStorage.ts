@@ -3,7 +3,34 @@ import { mergePokemonCards, type PokemonTrackedCard } from './pokemonCardService
 
 const sameCards = (a: PokemonTrackedCard[], b: PokemonTrackedCard[]) => JSON.stringify(a) === JSON.stringify(b);
 
-export async function openPokemonCardStore() {
+const syncing = 'Saved on this device. Syncing to your account…';
+const synced = 'Synced to your account.';
+const failed = 'Saved on this device. Account sync failed. Save again to retry.';
+type Upload = { run: () => Promise<boolean>; finish: (notice: string) => void };
+// One writer per account, even if the tracker is closed and reopened mid-upload.
+// Local pending/deletion markers survive a reload before the upload completes.
+const writers = new Map<string, { latest: Upload; listeners: Set<(notice: string) => void> }>();
+function queueUpload(key: string, job: Upload) {
+  const active = writers.get(key);
+  if (active) { active.latest = job; return; }
+  const writer = { latest: job, listeners: new Set<(notice: string) => void>() };
+  writers.set(key, writer);
+  setTimeout(async () => {
+    for (;;) {
+      const current = writer.latest;
+      const ok = await current.run().catch(() => false);
+      // An older response must never clear a newer edit's pending marker.
+      if (writer.latest !== current) continue;
+      writers.delete(key);
+      const message = ok ? synced : failed;
+      current.finish(message);
+      for (const notify of writer.listeners) notify(message);
+      break;
+    }
+  }, 180);
+}
+
+export async function openPokemonCardStore(onSync?: (notice: string) => void) {
   const client = getSupabaseClient();
   const session = client ? await client.auth.getSession() : null;
   if (session?.error) throw session.error;
@@ -27,9 +54,23 @@ export async function openPokemonCardStore() {
   };
   let notice = 'Saved on this device.';
   let cloudAvailable = false;
-  if (client && userId) {
+  const followWriter = () => {
+    const writer = writers.get(key);
+    if (!writer) return false;
+    if (onSync) writer.listeners.add(onSync);
+    cards = JSON.parse(localStorage.getItem(key) || '[]');
+    notice = syncing;
+    cloudAvailable = true;
+    return true;
+  };
+  if (client && userId && !followWriter()) {
     const { data, error } = await client.from('pokemon_card_watchlists').select('cards').eq('user_id', userId).maybeSingle();
-    if (!error) {
+    if (followWriter() || localStorage.getItem(key) !== stored) {
+      // Another open tracker saved while the read was in flight.
+      cards = JSON.parse(localStorage.getItem(key) || '[]');
+      cloudAvailable = !error || cloudAvailable;
+      if (!writers.has(key)) notice = localStorage.getItem(pendingKey) ? failed : synced;
+    } else if (!error) {
       cloudAvailable = true;
       const account: PokemonTrackedCard[] = data && Array.isArray(data.cards) ? data.cards : [];
       // Unsynced device changes, or a device collection the account has never received, are merged
@@ -38,8 +79,12 @@ export async function openPokemonCardStore() {
         const merged = mergePokemonCards(account, cards, readDeleted());
         localStorage.setItem(key, JSON.stringify(merged));
         cards = merged;
-        if (sameCards(merged, account) || await upload(merged)) { markSynced(); notice = 'Synced to your account.'; }
-        else { localStorage.setItem(pendingKey, 'true'); notice = 'This device has changes waiting to sync. Save a card or price to retry account sync.'; }
+        if (sameCards(merged, account)) { markSynced(); notice = synced; }
+        else {
+          localStorage.setItem(pendingKey, 'true');
+          schedule(merged);
+          notice = syncing;
+        }
       } else {
         cards = account;
         localStorage.setItem(key, JSON.stringify(account));
@@ -48,6 +93,19 @@ export async function openPokemonCardStore() {
     } else {
       notice = 'Saved on this device. Account sync is currently unavailable.';
     }
+  }
+  function schedule(next: PokemonTrackedCard[]) {
+    queueUpload(key, {
+      async run() {
+        const current = await client!.auth.getSession();
+        if (current.error || current.data.session?.user.id !== userId) return false;
+        return upload(next);
+      },
+      finish(message) {
+        if (message === synced && localStorage.getItem(key) === JSON.stringify(next)) markSynced();
+      },
+    });
+    if (onSync) writers.get(key)!.listeners.add(onSync);
   }
   let last = cards;
   return {
@@ -60,16 +118,28 @@ export async function openPokemonCardStore() {
       }
       const kept = new Set(next.map(card => card.id));
       const removed = last.filter(card => !kept.has(card.id)).map(card => card.id);
-      last = next;
-      localStorage.setItem(key, JSON.stringify(next));
-      if (userId) {
-        localStorage.setItem(pendingKey, 'true');
-        if (removed.length) localStorage.setItem(deletedKey, JSON.stringify([...new Set([...readDeleted(), ...removed])]));
+      const serialized = JSON.stringify(next);
+      const priorDeleted = localStorage.getItem(deletedKey);
+      const priorPending = localStorage.getItem(pendingKey);
+      try {
+        if (userId) {
+          localStorage.setItem(pendingKey, 'true');
+          if (removed.length) localStorage.setItem(deletedKey, JSON.stringify([...new Set([...readDeleted(), ...removed])]));
+        }
+        localStorage.setItem(key, serialized);
+      } catch (error) {
+        // A quota failure must not leave an uncommitted deletion queued for sync.
+        if (userId) {
+          if (priorDeleted === null) localStorage.removeItem(deletedKey);
+          else localStorage.setItem(deletedKey, priorDeleted);
+          if (priorPending === null) localStorage.removeItem(pendingKey);
+        }
+        throw error;
       }
+      last = next;
       if (client && userId && cloudAvailable) {
-        if (!await upload(next)) return 'Saved on this device; account sync failed. Keep a JSON backup before switching devices.';
-        markSynced();
-        return 'Synced to your account.';
+        schedule(next);
+        return syncing;
       }
       return notice;
     },

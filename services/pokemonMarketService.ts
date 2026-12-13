@@ -20,10 +20,18 @@ export function marketIdentityKey(card: PokemonTrackedCard): string {
 }
 export const marketSnapshotKey = (card: PokemonTrackedCard) => `subtrack_pokemon_market_v1:${marketIdentityKey(card)}`;
 // Free-source snapshots kept on this device: newest first, the latest one per day, up to 90 days.
+// Quantity changes recalculate totals for the whole collection. Reuse parsed histories
+// while the stored bytes match, including across the grid and chart in the same tab.
+const histories = new WeakMap<PokemonTrackedCard, { raw: string; snapshots: PokemonMarketResult[] }>();
 export function readMarketSnapshots(card: PokemonTrackedCard): PokemonMarketResult[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(marketSnapshotKey(card)) || '[]');
-    return Array.isArray(parsed) ? parsed.filter(p => p && typeof p.fetchedAt === 'string' && Array.isArray(p.quotes) && Array.isArray(p.messages)) : [];
+    const raw = localStorage.getItem(marketSnapshotKey(card)) || '[]';
+    const previous = histories.get(card);
+    if (previous?.raw === raw) return previous.snapshots;
+    const parsed = JSON.parse(raw);
+    const snapshots = Array.isArray(parsed) ? parsed.filter(p => p && typeof p.fetchedAt === 'string' && Array.isArray(p.quotes) && Array.isArray(p.messages)) : [];
+    histories.set(card, { raw, snapshots });
+    return snapshots;
   } catch { return []; }
 }
 // Adds a fetch to the history. A fetch with no quotes never replaces a day that had some. Throws if

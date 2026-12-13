@@ -114,7 +114,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
 
   useEffect(() => {
     let active = true;
-    openPokemonCardStore().then(result => { if (active) { setStore(result); setCards(result.cards); setNotice(result.notice); } }).catch(e => { if (active) setError(e.message); });
+    openPokemonCardStore(message => { if (active) setNotice(message); }).then(result => { if (active) { cardsRef.current = result.cards; setStore(result); setCards(result.cards); setNotice(result.notice); } }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, []);
 
@@ -127,24 +127,42 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     uploads.current = [];
     setDraft(null);
   }
-  async function persist(next: PokemonTrackedCard[]) {
+  async function persist(update: (latest: PokemonTrackedCard[]) => PokemonTrackedCard[]) {
     if (!store || busy) return false;
     setBusy(true); setError('');
-    try { const message = await store.save(next); setCards(next); setNotice(message); return true; }
+    const task = addQueue.current.then(async () => {
+      const next = update(cardsRef.current);
+      const message = await store.save(next);
+      cardsRef.current = next;
+      setCards(next);
+      setNotice(message);
+    });
+    addQueue.current = task.catch(() => {});
+    try { await task; return true; }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save cards.'); return false; }
     finally { setBusy(false); }
   }
   // + on a set page: add a raw copy at once. Adds queue up so quick taps never overwrite each other,
   // and each new card gets its free-source price straight away.
-  const cardsRef = useRef(cards); cardsRef.current = cards;
+  const cardsRef = useRef(cards);
   const addQueue = useRef(Promise.resolve());
+  const pricing = useRef(new Set<string>());
+  function priceAddedCard(card: PokemonTrackedCard) {
+    const key = marketIdentityKey(card);
+    if (pricing.current.has(key) || (!freeMarketDue(card) && readMarketSnapshots(card)[0]?.quotes.some(q => q.grade === card.grade))) return;
+    pricing.current.add(key);
+    dailyRawPrice(card).then(price => price || fetchPokemonMarket(card, AbortSignal.timeout(15000)))
+      .then(result => { saveMarketSnapshot(card, result); setPriceTick(n => n + 1); })
+      .catch(() => { /* A later refresh can retry without interrupting the save. */ })
+      .finally(() => pricing.current.delete(key));
+  }
   function quickAdd(card: PokemonTrackedCard) {
     addQueue.current = addQueue.current.then(async () => {
       if (!store) return;
       const next = [...cardsRef.current, card];
       try { const message = await store.save(next); cardsRef.current = next; setCards(next); setNotice(message); }
       catch (e) { setError(e instanceof Error ? e.message : 'Could not save the card.'); return; }
-      dailyRawPrice(card).then(price => price || fetchPokemonMarket(card)).then(result => { saveMarketSnapshot(card, result); setPriceTick(n => n + 1); }).catch(() => {});
+      priceAddedCard(card);
     });
   }
   // Once per visit: catalog pictures for saved cards that have none, saved onto the cards (in the same
@@ -181,7 +199,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   }
   async function remove(card: PokemonTrackedCard) {
     if (!window.confirm(`Delete ${card.name} and its price history?`)) return;
-    if (await persist(cards.filter(c => c.id !== card.id))) { void removeSlabPhotos((card.photos || []).map(photo => photo.path)); setOpenId(null); }
+    if (await persist(cards => cards.filter(c => c.id !== card.id))) { void removeSlabPhotos((card.photos || []).map(photo => photo.path)); setOpenId(null); }
   }
   function backup() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(cards, null, 2)], { type: 'application/json' }));
@@ -358,13 +376,13 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
             {open.notes && <><dt className="text-secondary">Notes</dt><dd className="whitespace-pre-wrap">{open.notes}</dd></>}
           </dl>
           <PokemonPptPrices key={open.id} card={open} fx={fx} onPrices={() => setPriceTick(n => n + 1)}
-            onMatch={match => persist(cards.map(c => c.id === open.id ? { ...c, ppt: match || undefined } : c))} />
+            onMatch={match => persist(cards => cards.map(c => c.id === open.id ? { ...c, ppt: match || undefined } : c))} />
           <details className="rounded-2xl border border-border">
             <summary className="cursor-pointer select-none px-4 py-3 text-xs font-bold text-secondary">Other free sources</summary>
             <div className="px-2 pb-2"><PokemonMarketPanel key={open.id} card={open} fx={fx} onPrices={() => setPriceTick(n => n + 1)} /></div>
           </details>
           <RecordedPrices card={open} open={showRecorded} onToggle={() => setShowRecorded(value => !value)} busy={busy}
-            onDelete={id => { if (window.confirm('Delete this price observation?')) void persist(cards.map(c => c.id === open.id ? { ...c, prices: c.prices.filter(item => item.id !== id) } : c)); }} />
+            onDelete={id => { if (window.confirm('Delete this price observation?')) void persist(cards => cards.map(c => c.id === open.id ? { ...c, prices: c.prices.filter(item => item.id !== id) } : c)); }} />
         </div>
       </div>
     </Modal>}
@@ -379,7 +397,10 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
         const clean = { ...draft, name: draft.name.trim(), set: draft.set.trim(), certificate: raw ? '' : draft.certificate.trim(), photos: (draft.photos || []).filter(photo => !raw || photo.slot === 'front' || photo.slot === 'back') };
         if (!clean.name || !clean.set) { setError('Enter a card name and set.'); return; }
         if (clean.certificate && !/^\d{5,12}$/.test(clean.certificate)) { setError('The PSA certificate number is the 5-12 digits printed on the label.'); return; }
-        if (await persist(cards.some(c => c.id === clean.id) ? cards.map(c => c.id === clean.id ? clean : c) : [...cards, clean])) closeForm(clean);
+        if (await persist(cards => cards.some(c => c.id === clean.id) ? cards.map(c => c.id === clean.id ? clean : c) : [...cards, clean])) {
+          closeForm(clean);
+          if (!clean.ppt && clean.catalogId) priceAddedCard(clean);
+        }
       }}>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Grade"><select className={input} value={draft.grade} onChange={e => setDraft({ ...draft, grade: e.target.value as PokemonTrackedCard['grade'] })}>{CARD_GRADES.map(g => <option key={g} value={g}>{g === 'Raw' ? 'Raw / ungraded' : g}</option>)}</select></Field>

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
+const slowCloud = process.argv.includes('--slow-cloud');
 const executable = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
 if (!executable) throw new Error('A Chromium browser is required.');
 const directory = mkdtempSync(path.join(tmpdir(), 'subtrack-pokemon-browser-'));
@@ -43,7 +44,15 @@ try {
     }
     createRoot(document.getElementById('root')).render(<Harness />);
   `, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, format: 'esm', define: { 'process.env.NODE_ENV': '"development"' }, plugins: [{name: 'offline-storage', setup(builder) {
-    builder.onLoad({ filter: /[\\/]appDataService\.ts$/ }, () => ({ contents: 'export const getSupabaseClient = () => null;', loader: 'js' }));
+    builder.onLoad({ filter: /[\\/]appDataService\.ts$/ }, () => ({ contents: slowCloud ? `
+      window.uploads = [];
+      const db = {
+        auth: { getSession: async () => ({data:{session:{user:{id:'fixture'}}}}) },
+        from: () => db, select: () => db, eq: () => db, maybeSingle: async () => ({data:null}),
+        upsert: ({cards}) => new Promise(resolve => window.uploads.push({cards, resolve})),
+      };
+      export const getSupabaseClient = () => db;
+    ` : 'export const getSupabaseClient = () => null;', loader: 'js' }));
   }}] });
   server = createServer((req, res) => {
     res.setHeader('Content-Type', req.url === '/app.js' ? 'text/javascript' : 'text/html');
@@ -105,8 +114,9 @@ try {
   await waitFor(`document.querySelector('#panel input[placeholder="Select a set and find your card"]').value === '变隐龙'`);
   await waitFor(`document.querySelector('#panel').innerText.includes('English Pokémon name: Kecleon')`);
   await evaluate(`document.querySelector('#panel button[type="submit"]').click()`);
-  await waitFor(`JSON.parse(localStorage.getItem('subtrack_pokemon_watchlist_v1:guest') || '[]').length === 1`);
-  const saved = await evaluate(`JSON.parse(localStorage.getItem('subtrack_pokemon_watchlist_v1:guest'))[0]`);
+  const storage = 'subtrack_pokemon_watchlist_v1:' + (slowCloud ? 'fixture' : 'guest');
+  await waitFor(`JSON.parse(localStorage.getItem('${storage}') || '[]').length === 1`);
+  const saved = await evaluate(`JSON.parse(localStorage.getItem('${storage}'))[0]`);
   assert.equal(saved.grade, 'Raw');
   assert.equal(saved.number, '11 07/07');
   assert.equal(saved.name, '变隐龙');
@@ -131,6 +141,44 @@ try {
   assert.ok(await evaluate(`document.querySelector('#panel').innerText.includes('$6.48')`), 'failed refresh preserves the last quote');
   const snapshotCount = await evaluate(`Object.keys(localStorage).filter(k => k.startsWith('subtrack_pokemon_market_v1:')).length`);
   assert.equal(snapshotCount, 1);
+  if (slowCloud) {
+    await waitFor('window.uploads.length === 1');
+    await evaluate(`document.querySelector('#panel [aria-label="Close"]').click()`);
+    await evaluate(`[...document.querySelectorAll('#panel button')].find(b => b.textContent === 'Sets').click()`);
+    await waitFor(`!!document.querySelector('#panel [aria-label*="open set"]')`);
+    await evaluate(`document.querySelector('#panel [aria-label*="open set"]').click()`);
+    await waitFor(`!!document.querySelector('#panel [aria-label^="Add a raw"]')`);
+    await evaluate(`for(let i=0;i<6;i++) document.querySelector('#panel [aria-label^="Add a raw"]').click()`);
+    await waitFor(`document.querySelector('#panel').innerText.includes('Qty 7')`);
+    await evaluate(`document.querySelector('#panel [aria-label^="Remove one"]').click()`);
+    await waitFor(`document.querySelector('#panel').innerText.includes('Qty 6')`);
+    assert.equal(await evaluate('window.uploads.length'), 1);
+    await evaluate('window.uploads[0].resolve({})');
+    await waitFor('window.uploads.length === 2');
+    assert.equal(await evaluate('new Set(window.uploads[1].cards.map(c => c.id)).size'), 6);
+    assert.equal(await evaluate(`localStorage.getItem('${storage}:pending')`), 'true');
+    await evaluate('window.uploads[1].resolve({error:true})');
+    await waitFor(`document.querySelector('#panel').innerText.includes('sync failed')`);
+    assert.equal(await evaluate(`localStorage.getItem('${storage}:pending')`), 'true');
+    await evaluate(`document.querySelector('#panel [aria-label^="Add a raw"]').click()`);
+    await waitFor('window.uploads.length === 3');
+    assert.equal(await evaluate('window.uploads[2].cards.length'), 7);
+    await evaluate('window.uploads[2].resolve({})');
+    await waitFor(`document.querySelector('#panel').innerText.includes('Synced to your account')`);
+    assert.equal(await evaluate(`localStorage.getItem('${storage}:pending')`), null);
+    await evaluate(`(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key === '${storage}') { Storage.prototype.setItem = write; throw new Error('Fixture quota exceeded'); }
+        return write.call(this, key, value);
+      };
+      document.querySelector('#panel [aria-label^="Remove one"]').click();
+    })()`);
+    await waitFor(`document.querySelector('#panel').innerText.includes('Fixture quota exceeded')`);
+    assert.equal(await evaluate(`localStorage.getItem('${storage}:deleted')`), null);
+    assert.equal(await evaluate(`JSON.parse(localStorage.getItem('${storage}')).length`), 7);
+    console.log('Slow cloud passed: form and rapid taps completed while upload blocked, failure and retry preserved.');
+  }
   await evaluate('window.testMarket()');
   await waitFor("document.querySelector('#market-set').innerText.includes('2 of 2 priced')");
   assert.equal(await evaluate("document.querySelector('#market-set a').href"), 'https://www.tcgplayer.com/product/101');

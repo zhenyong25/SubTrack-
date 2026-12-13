@@ -6,8 +6,19 @@ import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import { cachedPptPrices, fetchPptPrices, matchPptCard, matchPptCardById, parsePptId, pptLanguage, type PptCandidate, type PptPoint, type PptPrices } from '../services/pptPriceService';
 
 export interface Fx { currency: string; rate: number; live: boolean } // units of `currency` per USD
+// A set can render hundreds of prices for each quantity change.
+const moneyFormats = new Map<string, Intl.NumberFormat>();
 export const formatMoney = (usd: number, fx: Fx) => {
-  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: fx.currency, maximumFractionDigits: usd * fx.rate >= 1000 ? 0 : 2 }).format(usd * fx.rate); }
+  try {
+    const digits = usd * fx.rate >= 1000 ? 0 : 2;
+    const key = fx.currency + digits;
+    let format = moneyFormats.get(key);
+    if (!format) {
+      format = new Intl.NumberFormat(undefined, { style: 'currency', currency: fx.currency, maximumFractionDigits: digits });
+      moneyFormats.set(key, format);
+    }
+    return format.format(usd * fx.rate);
+  }
   catch { return `${(usd * fx.rate).toFixed(2)} ${fx.currency}`; }
 };
 // A quote in any currency, shown in your currency. `rates` holds live units-per-USD for other
