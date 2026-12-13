@@ -79,6 +79,7 @@
     "build:pokemon-cards": "node scripts/build-pokemon-card-lists.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
     "@google/genai": "^1.30.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@supabase/supabase-js": "^2.108.1",

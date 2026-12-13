@@ -306,7 +306,7 @@ export default defineConfig(({ mode }) => {
             ],
           },
           injectManifest: {
-            globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+            globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
             // service-logos are fetched on demand; the pdf.js worker is only needed
             // when reconciling a statement, so keep both out of the eager install precache.
             globIgnores: ['**/service-logos/**', '**/pdf.worker*.mjs'],

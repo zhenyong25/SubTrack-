@@ -26,8 +26,12 @@ module.exports = {
         border: themeColor('--color-border'),
         success: themeColor('--color-success'),
       },
+      // Light text on a filled button and blue text on a panel need different contrast.
+      textColor: {
+        primary: themeColor('--color-primary-text'),
+      },
       fontFamily: {
-        sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
+        sans: ['"Inter Variable"', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
       },
     },
   },

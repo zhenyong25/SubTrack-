@@ -30,6 +30,9 @@ try {
   const css = readFileSync(path.join('dist/assets', readdirSync('dist/assets').find(f => f.startsWith('index-') && f.endsWith('.css'))));
   server = createServer((req, res) => {
     if (req.url === '/app.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles.find(f => f.path.endsWith('.js'))?.contents || bundle.outputFiles[0].contents); }
+    else if (/^\/assets\/[\w.-]+\.woff2$/.test(req.url) && existsSync('dist' + req.url)) {
+      res.setHeader('Content-Type', 'font/woff2'); res.end(readFileSync('dist' + req.url));
+    }
     else if (req.url === '/styles.css') { res.setHeader('Content-Type', 'text/css'); res.end(css); }
     else if (req.url === '/' || req.url.startsWith('/?')) { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>'); }
     else { res.writeHead(404); res.end(); }
@@ -84,6 +87,11 @@ try {
     assert.ok(alpha.background >= 25 && alpha.background <= 26, 'Theme background opacity works');
     assert.equal(alpha.border, 51, 'Theme border opacity works');
   }
+  const typography = process.argv.includes('--typography');
+  const metrics = new Map();
+  if (typography) {
+    assert.ok(await evaluate(`document.fonts.load('650 12px "Inter Variable"', 'Investments').then(matches => matches.length > 0)`), 'Bundled variable font loaded');
+  }
   for (const width of formsOnly ? [] : widths) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: width < 640 });
     for (const theme of ['light', 'dark']) {
@@ -93,6 +101,34 @@ try {
         await evaluate(`document.querySelector('.app-navigation button[aria-label="${tab}"]').click(); window.scrollTo(0,0);`);
         await waitFor(`!!document.querySelector('.app-main > *')`);
         await inspect(tab, width, theme, [390, 1440].includes(width));
+        if (typography) {
+          if (tab === 'Investments') {
+            await evaluate(`Array.from(document.querySelectorAll('.investment-controls button')).find(b => b.textContent.trim().startsWith('Pokemon Cards')).click()`);
+            await waitFor(`!!document.querySelector('[aria-label="View"]')`);
+            await evaluate(`document.querySelector('[aria-label="View"]').scrollIntoView({block: 'center'})`);
+            await inspect('Pokemon', width, theme, true);
+          }
+          const samples = await evaluate(`(() => {
+            const rows = {};
+            for (const node of document.querySelectorAll('.app-nav-label,main h2,main h3,main button,main label,main input,main select,main p')) {
+              if (!node.offsetWidth || !node.offsetHeight) continue;
+              const style = getComputedStyle(node);
+              const id = node.tagName + ':' + (node.innerText || node.ariaLabel || node.placeholder || '').trim();
+              if (id.endsWith(':') || id in rows) continue;
+              rows[id] = [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.letterSpacing];
+            }
+            return rows;
+          })()`);
+          const key = width + '-' + tab;
+          if (theme === 'light') metrics.set(key, samples);
+          else {
+            const before = metrics.get(key);
+            const shared = Object.keys(samples).filter(id => before[id]);
+            assert.ok(shared.length, key + ' no matching text');
+            for (const id of shared) assert.deepEqual(samples[id], before[id], key + ' ' + id);
+            console.log(key, shared.length, 'matching text styles');
+          }
+        }
       }
     }
     console.log(`Reviewed ${tabs.length} main screens at ${width}px in light and dark mode.`);
@@ -189,8 +225,10 @@ try {
     }
   }
   // Switching destinations restores the page to the top; resizing keeps navigation visible.
-  await evaluate(`document.querySelector('.app-navigation button[aria-label="Subscriptions"]').click(); window.scrollTo(0, 900); document.querySelector('.app-navigation button[aria-label="Settings"]').click()`);
-  await waitFor('window.scrollY === 0');
+  await evaluate(`document.querySelector('.app-navigation button[aria-label="Subscriptions"]').click()`);
+  await waitFor(`!!document.querySelector('.app-navigation button[aria-label="Subscriptions"][aria-current="page"]')`);
+  await evaluate(`window.scrollTo(0, 900); document.querySelector('.app-navigation button[aria-label="Settings"]').click()`);
+  await waitFor(`!!document.querySelector('.app-navigation button[aria-label="Settings"][aria-current="page"]') && window.scrollY === 0`);
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 1000, deviceScaleFactor: 1, mobile: true });
   await inspect('Settings-after-resize', 320, 'light', false);
   for (const mode of mainOnly ? [] : ['empty', 'auth']) {

@@ -135,8 +135,13 @@ function App() {
       navigation.scrollTo({ left: selected.offsetLeft - (navigation.clientWidth - selected.offsetWidth) / 2, behavior: 'instant' });
     };
     revealDestination();
-    window.addEventListener('resize', revealDestination);
-    return () => window.removeEventListener('resize', revealDestination);
+    // Recheck after layout, including when the web font changes label widths.
+    const observer = new ResizeObserver(revealDestination);
+    if (navigationRef.current) {
+      observer.observe(navigationRef.current);
+      for (const button of navigationRef.current.children) observer.observe(button);
+    }
+    return () => observer.disconnect();
   }, [activeTab, isLoading]);
 
   const searchableRecords = useMemo(() => buildSearchRecords({

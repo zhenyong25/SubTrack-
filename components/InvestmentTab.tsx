@@ -1170,7 +1170,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
               >
                 {(() => { const Icon = CATEGORY_ICONS[category]; return Icon ? <Icon size={14} aria-hidden className="shrink-0" /> : null; })()}
                 {category}
-                <span className="opacity-70">({count})</span>
+                <span>({count})</span>
               </button>
             );
           })}
@@ -1228,7 +1228,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 >
                   {accountsById.get(option.id) && <BrokerageLogo account={accountsById.get(option.id)!} className="h-6 w-6" />}
                   {option.label}
-                  <span className="opacity-70">({option.count})</span>
+                  <span>({option.count})</span>
                 </button>
               ))}
             </div>
@@ -1321,7 +1321,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
               <div className="flex flex-wrap items-center gap-2 text-slate-600 text-sm font-bold dark:text-white/65">
                 <BrokerageLogo account={accountsById.get(selectedAccount)} className="h-9 w-9" />
                 <span className="text-slate-700 dark:text-white/70">Portfolio</span>
-                <span className="text-cyan-600 dark:text-cyan-400">{selectedAccountLabel}</span>
+                <span className="text-cyan-800 dark:text-cyan-300">{selectedAccountLabel}</span>
                 {selectedAccount !== 'all' && selectedAccount !== 'unassigned' && accountsById.get(selectedAccount) && (
                   <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-600 dark:text-cyan-300">
                     {accountsById.get(selectedAccount)!.accountType}
@@ -1329,7 +1329,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 )}
                 {hasQuotableHoldings && (
                   <span
-                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300"
                     title="Stock/crypto prices refresh automatically every 20s while this tab is open and visible"
                   >
                     <span className="relative flex h-1.5 w-1.5">
@@ -1344,9 +1344,9 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-none">{portfolioHidden ? '****' : formatMoney(portfolioValue, baseCurrency)}</h2>
                 <p className="text-sm sm:text-base text-slate-600 font-medium dark:text-white/65">{portfolioHidden ? 'Balance hidden' : 'Total across selected holdings'}</p>
               </div>
-              <div className={`mt-3 inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-bold border ${gainValue >= 0 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-600 dark:text-emerald-400' : 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-300'}`}>
+              <div className={`mt-3 inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-bold border ${gainValue >= 0 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-800 dark:text-emerald-300' : 'bg-red-500/10 border-red-500/25 text-red-800 dark:text-red-300'}`}>
                 <span>{portfolioHidden ? '****' : `${gainValue >= 0 ? '+' : ''}${formatMoney(gainValue, baseCurrency)}`}</span>
-                <span className="opacity-90">{portfolioHidden ? '****' : `${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(2)}% vs. what you paid`}</span>
+                <span>{portfolioHidden ? '****' : `${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(2)}% vs. what you paid`}</span>
               </div>
             </div>
             <button type="button" onClick={() => setPortfolioHidden(value => !value)} aria-pressed={portfolioHidden} className="shrink-0 mt-1 text-slate-500 hover:text-cyan-600 transition-colors dark:text-white/55 dark:hover:text-cyan-300" aria-label="Toggle portfolio visibility">
@@ -1371,7 +1371,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
 
           <div className="rounded-[1.25rem] border border-slate-200 bg-white/90 p-4 shadow-inner shadow-black/5 dark:border-white/10 dark:bg-white/[0.025] dark:shadow-black/20">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-slate-500 font-bold dark:text-white/45">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-secondary font-bold">
                 Portfolio value history
               </p>
               <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-slate-600 dark:text-white/60">
@@ -1426,7 +1426,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 Change over {chartData.label.toLowerCase()}: <span className={`font-bold tabular-nums ${change >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{change > 0 ? '+' : ''}{formatMoney(change, baseCurrency)}{first > 0 ? ` (${change >= 0 ? '+' : ''}${(change / first * 100).toFixed(2)}%)` : ''}</span>
               </p>;
             })()}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-white/50">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-secondary">
               <p>
                 {historyLoading ? 'Loading market price history...' : 'Saved valuations anchor recorded holdings. Other holdings use market prices and current quantities from their acquisition date, where known; current prices fill missing history. Current FX rates apply.' + (historyFailures ? ` Market history unavailable for ${historyFailures} holding(s).` : '')}
               </p>

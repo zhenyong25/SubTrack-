@@ -30,21 +30,23 @@
   :root {
     color-scheme: light;
     --color-primary: #2563eb;
+    --color-primary-text: #1d4ed8;
     --color-success: #10b981;
     --color-background: #ffffff;
     --color-surface: #f8fafc;
-    --color-secondary: #64748b;
+    --color-secondary: #526279;
     --color-text-main: #0f172a;
     --color-border: #e2e8f0;
   }
 
   .dark {
     color-scheme: dark;
-    --color-primary: #3b82f6;
+    --color-primary: #2563eb;
+    --color-primary-text: #93c5fd;
     --color-success: #34d399;
     --color-background: #0f172a;
     --color-surface: #1e293b;
-    --color-secondary: #94a3b8;
+    --color-secondary: #a9b8cc;
     --color-text-main: #f8fafc;
     --color-border: #334155;
   }
@@ -52,7 +54,7 @@
   body {
     background-color: var(--color-background);
     color: var(--color-text-main);
-    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: theme('fontFamily.sans');
     -webkit-tap-highlight-color: transparent;
     transition: background-color 0.3s ease, color 0.3s ease;
   }
@@ -82,6 +84,11 @@
   input, select, textarea {
     min-width: 0;
     max-width: 100%;
+  }
+
+  input::placeholder, textarea::placeholder {
+    color: var(--color-secondary);
+    opacity: 1;
   }
 
   input[type='checkbox'], input[type='radio'] {
@@ -429,7 +436,7 @@
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
   }
   .app-navigation > button > * { margin: 0 !important; }
-  .app-nav-label { font-size: 9px; line-height: 12px; font-weight: 600; white-space: nowrap; }
+  .app-nav-label { font-size: 10px; line-height: 12px; font-weight: 600; white-space: nowrap; }
   .app-main[class] { padding-bottom: calc(env(safe-area-inset-bottom) + 112px); }
 }
 
