@@ -32,6 +32,14 @@ Validation: `node scripts/test-pokemon.mjs`, `node scripts/test-pokemon-browser.
 Set `POKEMON_LIVE_CATALOG=1` when running the unit-test command to verify CBB6C and the example number against the current public source. The default tests and browser checks use small synthetic fixtures and do not redistribute the dataset.
 Set `POKEMON_LIVE_MARKET=1` to verify the exact CBB6C market match against the free Guardian TCG feed. Tests cover wrong language/set/number/name rejection, ambiguous printings, absent grades, request validation, cache reuse, search/detail discrepancies and preserving displayed quotes on source failure.
 
+## Daily raw market data
+
+Run `node scripts/build-pokemon-prices.mjs` to update the English and Japanese snapshots from [TCGCSV](https://tcgcsv.com/docs). The existing card-list workflow checks daily at 21:47 UTC. The importer checks the upstream build time first and skips unchanged feeds. It keeps the previous language file on request failure or a drop of more than 10% in total quote or set coverage. A failed workflow needs review of its log before accepting a large coverage change.
+
+English sets match by normalized title or explicit alias and Japanese sets by unique expansion code. Products join prices by TCGplayer ID. The compact rows in `public/pokemon-prices` are keyed by catalog set and collector number and store product ID, USD market price and finish. Null prices still allow fallback images. Ambiguous numbers are omitted. Set totals include one standard raw copy per priced catalog entry. TCGplayer thumbnails load only as a fallback.
+
+The collection shares one snapshot download per language for an hour. Bulk quotes older than 72 hours are excluded from automatic valuation. The set browser still shows the dated snapshot. Missing cards and slabs use the existing individual sources, and connected PokemonPriceTracker quotes retain priority. Raw prices never fill a PSA grade.
+
 ## PokemonPriceTracker budget
 
 PokemonPriceTracker (PPT) is used on its free tier only: 100 credits a day and 60 requests a minute. A card costs 1 credit, +1 with `includeHistory` and +1 with `includeEbay`, and a request is billed on the `limit` it asks for. `server/pokemonPriceBudget.ts` holds these numbers and the plan:

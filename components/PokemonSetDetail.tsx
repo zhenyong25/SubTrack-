@@ -4,6 +4,7 @@ import type { PokemonTrackedCard } from '../services/pokemonCardService';
 import { POKEMON_LANGUAGES, cardThumbnail, fetchPokemonSet, type CatalogCard, type CatalogSetDetail } from '../services/pokemonCatalogService';
 import type { SetInfo } from '../services/pokemonSetInfo';
 import { formatMoney, type Fx } from './PokemonPptPrices';
+import { loadSetPrices, setProduct, type SetPrices } from '../services/pokemonSetPrices';
 import { SetPicture } from './PokemonSetsView';
 
 // One set's full card list from the catalog: what you have (and how many), what's missing, and a
@@ -34,6 +35,15 @@ export const PokemonSetDetail: React.FC<{
 }> = ({ language, info, cards, values, fx, onBack, onQuickAdd, onQuickRemove, onOpenCard, onAddWithDetails }) => {
   const [detail, setDetail] = useState<CatalogSetDetail | null>(null);
   const [error, setError] = useState('');
+  const [feed, setFeed] = useState<SetPrices | null>(null);
+  const [byPrice, setByPrice] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setFeed(null);
+    setByPrice(false);
+    loadSetPrices(language, info.id).then(data => { if (active) setFeed(data); });
+    return () => { active = false; };
+  }, [language, info.id]);
   const [show, setShow] = useState<'all' | 'owned' | 'missing'>('all');
   const [query, setQuery] = useState('');
   const [added, setAdded] = useState<string | null>(null);
@@ -55,10 +65,13 @@ export const PokemonSetDetail: React.FC<{
     return map;
   }, [cards, language, info.id]);
   const list = detail?.cards || [];
+  const products = useMemo(() => new Map(list.map(card => [card.id, setProduct(feed, card.localId)])), [list, feed]);
+  const prices = [...products.values()].flatMap(product => product?.usd ? [product.usd] : []);
   const ownedCount = list.filter(card => mine.has(card.id)).length;
   const setValue = [...mine.values()].flat().reduce((sum, card) => sum + (values[card.id] ?? 0), 0);
   const shown = list.filter(card => (show === 'all' || (show === 'owned') === mine.has(card.id))
     && (!query.trim() || `${card.name} ${card.localId}`.toLowerCase().includes(query.trim().toLowerCase())));
+  if (byPrice) shown.sort((a, b) => (products.get(b.id)?.usd || 0) - (products.get(a.id)?.usd || 0));
   const total = info.total || list.length;
   const share = total ? Math.min(1, ownedCount / total) : 0;
   const date = info.releaseDate ? new Date(`${info.releaseDate}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
@@ -77,10 +90,18 @@ export const PokemonSetDetail: React.FC<{
               <div className="flex justify-between text-xs"><span className="font-bold text-textMain">{ownedCount} / {total} collected</span><span className="text-secondary">{Math.round(share * 100)}%</span></div>
               <div className="mt-1 h-2 overflow-hidden rounded-full bg-primary/15"><div className="h-full rounded-full bg-primary" style={{ width: `${share * 100}%` }} /></div>
             </div>
-            <div><p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Your value</p><p className="text-lg font-extrabold tabular-nums text-textMain">{formatMoney(setValue, fx)}</p></div>
+            <div><p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Your value</p><p className="text-lg font-extrabold tabular-nums text-textMain">{ownedCount && !setValue ? '—' : formatMoney(setValue, fx)}</p></div>
           </div>
         </div>
       </div>
+      {feed && list.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-secondary">
+        <div>
+          <p className="font-bold text-textMain">Raw market · {prices.length} of {list.length} priced{prices.length > 0 && ' · ' + formatMoney(prices.reduce((sum, price) => sum + price, 0), fx) + ' for priced cards'}</p>
+          <p>TCGplayer via TCGCSV · {new Date(feed.updated).toLocaleDateString()} · One standard copy each</p>
+        </div>
+        {prices.length > 0 && <button type="button" aria-pressed={byPrice} onClick={() => setByPrice(!byPrice)}
+          className="rounded-lg border border-border px-3 py-2 font-bold text-primary">{byPrice ? 'Sort by number' : 'Highest price first'}</button>}
+      </div>}
       <div className="flex flex-wrap items-center gap-3 border-t border-border bg-background/50 px-4 py-3">
         <div className="relative min-w-[200px] flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary" />
@@ -109,20 +130,26 @@ export const PokemonSetDetail: React.FC<{
             const owned = copies.length > 0;
             const value = copies.reduce((sum, copy) => sum + (values[copy.id] ?? 0), 0);
             const priced = copies.some(copy => values[copy.id] !== null && values[copy.id] !== undefined);
-            const image = cardThumbnail(card);
+            const product = products.get(card.id);
+            const image = cardThumbnail(card) || product?.image;
             const tracked = () => catalogCardToTracked(card, detail, language);
             const grades = groupByGrade(copies);
             const mixed = grades.length > 1 || grades.some(group => group.grade !== 'Raw');
             return <div key={card.id} className={`flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface transition ${owned ? 'border-primary/60 ring-1 ring-primary/30' : 'border-border'}`}>
               <button type="button" onClick={() => owned ? onOpenCard(copies[copies.length - 1].id) : onAddWithDetails(tracked())} aria-label={owned ? `Open ${card.name}` : `Add ${card.name} with details`}
                 className="group relative flex aspect-[5/7] items-center justify-center bg-gradient-to-b from-background to-border/40 p-2">
-                {image ? <img src={image} alt="" loading="lazy" className={`h-full w-full object-contain drop-shadow-md transition group-hover:scale-[1.03] ${owned ? '' : 'opacity-70 group-hover:opacity-100'}`} />
+                {image ? <img src={image} alt="" loading="lazy" onError={event => {
+                  const img = event.currentTarget;
+                  if (product && img.src !== product.image) img.src = product.image;
+                  else img.alt = card.name;
+                }} className={`h-full w-full object-contain drop-shadow-md transition group-hover:scale-[1.03] ${owned ? '' : 'opacity-70 group-hover:opacity-100'}`} />
                   : <span className="px-2 text-center text-xs font-bold text-secondary">{card.name}</span>}
                 {owned && <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-white"><Check size={10} />{mixed ? gradeSummary(grades) : copies.length > 1 ? `×${copies.length}` : 'Have'}</span>}
               </button>
               <div className="flex flex-1 flex-col gap-0.5 border-t border-border p-3">
                 <p className="truncate text-sm font-bold text-textMain" title={card.name}>{card.name}</p>
                 <p className="truncate text-[11px] text-secondary">#{card.localId}{detail.cardCount?.official ? `/${detail.cardCount.official}` : ''}{card.rarity ? ` · ${card.rarity}` : ''}</p>
+                {product?.usd && <a href={product.url} target="_blank" rel="noopener noreferrer" className="mt-1 text-xs font-bold text-primary hover:underline" title={'TCGplayer · ' + product.finish}>Raw {formatMoney(product.usd, fx)} ↗</a>}
                 {mixed && <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Your copies by grade">
                   {grades.map(group => {
                     const groupValue = group.copies.reduce((sum, copy) => sum + (values[copy.id] ?? 0), 0);
@@ -137,7 +164,7 @@ export const PokemonSetDetail: React.FC<{
                 </div>}
                 <div className="mt-auto flex items-end justify-between gap-2 pt-2">
                   <div className="min-w-0">
-                    <p className={`truncate text-sm font-extrabold tabular-nums ${priced ? 'text-textMain' : 'text-secondary'}`}>{priced ? formatMoney(value, fx) : '—'}</p>
+                    <p className={`truncate text-sm font-extrabold tabular-nums ${priced ? 'text-textMain' : 'text-secondary'}`}>{priced ? formatMoney(value, fx) : owned ? 'Unpriced' : product?.usd ? '' : '—'}</p>
                     <p className="text-[11px] text-secondary">Qty {copies.length}{mixed && grades.length > 1 ? ' · total' : ''}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">

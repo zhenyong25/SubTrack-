@@ -1,9 +1,9 @@
-# Weekly: picks up new Pokémon sets and card lists (scripts/build-pokemon-card-lists.mjs), commits
-# them to main and starts a deploy - only when something changed. Also has a "Run workflow" button.
+# Refresh prices daily and card lists weekly. Deploy only when data changes.
 name: Refresh Pokemon card lists
 
 on:
   schedule:
+    - cron: '47 21 * * *' # Daily after the TCGCSV build
     - cron: '17 18 * * 0' # Mondays 02:17 Singapore time
   workflow_dispatch:
 
@@ -32,22 +32,26 @@ jobs:
       # A site that fails keeps its saved lists, so what did update is still published below;
       # the job still ends red so GitHub emails about it.
       - name: Fetch new sets
-        id: fetch
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 18 * * 0'
         run: node scripts/build-pokemon-card-lists.mjs
+
+      - name: Refresh market snapshots
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '47 21 * * *'
+        run: node scripts/build-pokemon-prices.mjs
 
       - name: Publish changes
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git add public/pokemon-sets public/pokemon-cards
+          git add public/pokemon-sets public/pokemon-cards public/pokemon-prices/*.json
           if git diff --cached --quiet; then
             echo "No changes."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Pokemon cards: weekly card list refresh"
+          git commit -m "Pokemon cards: refresh catalogs and market snapshots"
           git pull --rebase origin main
           git push origin HEAD:main
           gh workflow run cloudflare-pages.yml --ref main

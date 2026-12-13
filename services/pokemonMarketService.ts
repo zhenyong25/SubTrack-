@@ -31,18 +31,32 @@ export function readMarketSnapshots(card: PokemonTrackedCard): PokemonMarketResu
 export function saveMarketSnapshot(card: PokemonTrackedCard, result: PokemonMarketResult): PokemonMarketResult[] {
   const current = readMarketSnapshots(card);
   if (!result.quotes.length && current[0]?.quotes.length) return current;
-  const next = [result, ...current.filter(s => s.fetchedAt.slice(0, 10) !== result.fetchedAt.slice(0, 10))].slice(0, 90);
+  // A late bulk response must not overwrite a newer quote or erase a sibling grade.
+  const day = result.fetchedAt.slice(0, 10);
+  const sameDay = current.find(s => s.fetchedAt.slice(0, 10) === day);
+  if (sameDay) {
+    const [latest, earlier] = sameDay.fetchedAt > result.fetchedAt ? [sameDay, result] : [result, sameDay];
+    const missing = earlier.quotes.filter(q => !latest.quotes.some(other => other.grade === q.grade));
+    result = { ...latest, quotes: [...latest.quotes, ...missing] };
+  }
+  const next = [result, ...current.filter(s => s.fetchedAt.slice(0, 10) !== day)]
+    .sort((a, b) => b.fetchedAt.localeCompare(a.fetchedAt)).slice(0, 90);
   localStorage.setItem(marketSnapshotKey(card), JSON.stringify(next));
   return next;
 }
 export const freeMarketDue = (card: PokemonTrackedCard, maxAgeMs = 12 * 60 * 60 * 1000) => {
-  const latest = readMarketSnapshots(card)[0];
+  const latest = readMarketSnapshots(card).find(snapshot => card.grade === 'Raw'
+    || snapshot.quotes.length === 0 || snapshot.quotes.some(q => q.source !== 'TCGplayer via TCGCSV'));
   return !latest || Date.now() - Date.parse(latest.fetchedAt) > maxAgeMs;
 };
 const ownedQuote = (card: PokemonTrackedCard, quotes: PokemonMarketQuote[]) => quotes.find(quote => quote.grade === card.grade && quote.amount > 0) || null;
 // The newest saved quote for the grade you own.
 export function cachedOwnedQuote(card: PokemonTrackedCard): PokemonMarketQuote | null {
-  return ownedQuote(card, readMarketSnapshots(card)[0]?.quotes || []);
+  for (const snapshot of readMarketSnapshots(card)) {
+    const quote = ownedQuote(card, snapshot.quotes);
+    if (quote) return quote;
+  }
+  return null;
 }
 // The owned grade's free-source price per day, oldest first, in the source's currency.
 export function freeMarketPoints(card: PokemonTrackedCard): Array<{ day: string; amount: number; currency: string; source: string }> {

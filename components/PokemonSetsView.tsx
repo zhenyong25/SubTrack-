@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import type { PokemonTrackedCard } from '../services/pokemonCardService';
 import { fetchSetIndex, fetchSetInfo, hasNoCardList, setGroupKey, type SetInfo } from '../services/pokemonSetInfo';
+import { loadSetPrices } from '../services/pokemonSetPrices';
 import { formatMoney, type Fx } from './PokemonPptPrices';
 
 // Investments > Pokémon > Sets: every set in one language, newest first. Sets you own cards from
@@ -49,7 +50,16 @@ export const SetPicture: React.FC<{ info: SetInfo; group?: SetGroup }> = ({ info
   </div>;
 };
 
-const SetTile: React.FC<{ info: SetInfo; group?: SetGroup; fx: Fx; onOpen: () => void }> = ({ info, group, fx, onOpen }) => {
+const SetTile: React.FC<{ language: string; info: SetInfo; group?: SetGroup; fx: Fx; onOpen: () => void }> = ({ language, info, group, fx, onOpen }) => {
+  const [market, setMarket] = useState<{ count: number; updated: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    setMarket(null);
+    loadSetPrices(language, info.id).then(feed => {
+      if (active && feed) setMarket({ count: Object.values(feed.rows).filter(row => row[1]).length, updated: feed.updated });
+    });
+    return () => { active = false; };
+  }, [language, info.id]);
   const total = info.total;
   const share = group && total ? Math.min(1, group.owned / total) : null;
   const date = releaseLabel(info.releaseDate);
@@ -68,7 +78,8 @@ const SetTile: React.FC<{ info: SetInfo; group?: SetGroup; fx: Fx; onOpen: () =>
     <div className="flex flex-1 flex-col gap-0.5 border-t border-border p-3">
       <p className={`truncate text-sm font-bold ${group ? 'text-textMain' : 'text-secondary'}`} title={info.name}>{info.name}</p>
       <p className="text-xs text-secondary"><span className={`font-semibold tabular-nums ${group ? 'text-textMain' : ''}`}>{group?.owned ?? 0}{total ? ` / ${total}` : ''}</span> collected{group && group.cards.length > group.owned ? ` · ${group.cards.length} copies` : ''}</p>
-      <p className="mt-auto pt-1 text-xs text-secondary">Value <span className={`text-sm font-extrabold tabular-nums ${group ? 'text-textMain' : ''}`}>{formatMoney(group?.value || 0, fx)}</span>{group && group.priced > 0 && group.priced < group.cards.length ? <span className="text-[11px]"> · {group.priced} of {group.cards.length} priced</span> : null}</p>
+      {market && <p className="text-xs text-secondary">{market.count ? market.count + ' raw quotes · ' + new Date(market.updated).toLocaleDateString() : 'No standard raw quotes'}</p>}
+      <p className="mt-auto pt-1 text-xs text-secondary">Your value <span className={`text-sm font-extrabold tabular-nums ${group ? 'text-textMain' : ''}`}>{group && !group.priced ? '—' : formatMoney(group?.value || 0, fx)}</span>{group && group.priced > 0 && group.priced < group.cards.length ? <span className="text-[11px]"> · {group.priced} of {group.cards.length} priced</span> : null}</p>
     </div>
   </button>;
 };
@@ -124,7 +135,7 @@ export const PokemonSetsView: React.FC<{
     {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
     <p className="text-xs text-secondary">{entries.length} {entries.length === 1 ? 'set' : 'sets'}{!ownedOnly ? ` · ${owned} with your cards` : ''}{!ownedOnly && entries.length > owned ? ' · open any set to see all its cards and add yours' : ''}</p>
     {entries.length ? <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
-      {entries.map(({ info, group }) => <SetTile key={group?.key || `${language}|${info.id}`} info={info} group={group} fx={fx} onOpen={() => onOpenSet(info)} />)}
+      {entries.map(({ info, group }) => <SetTile language={language} key={group?.key || `${language}|${info.id}`} info={info} group={group} fx={fx} onOpen={() => onOpenSet(info)} />)}
     </div> : <div className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-secondary">{ownedOnly ? `No ${language} cards yet.` : 'No sets match.'}</div>}
   </div>;
 };

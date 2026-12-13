@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, Download, ExternalLink, LayoutGrid, Library,
 import { CARD_GRADES, copyToRemove, isPlainCopy, latestPokemonPrices, safeMarketUrl, type PokemonTrackedCard, type PokemonPrice } from '../services/pokemonCardService';
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
 import { removeSlabPhotos, slabPhotoUrls } from '../services/pokemonPhotoService';
-import { fetchPokemonMarket, freeMarketDue, saveMarketSnapshot } from '../services/pokemonMarketService';
+import { dailyRawPrice } from '../services/pokemonSetPrices';
+import { fetchPokemonMarket, freeMarketDue, marketIdentityKey, readMarketSnapshots, saveMarketSnapshot } from '../services/pokemonMarketService';
 import { findCardPictures } from '../services/pokemonCatalogService';
 import { cachedPptPrices, fetchPptPrices, latestOwnedPoint, priceTrend } from '../services/pptPriceService';
 import { fallbackRate, fetchUsdRate } from '../services/fxService';
@@ -66,14 +67,39 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     const today = new Date().toISOString().slice(0, 10);
     const due = cards.filter(card => card.ppt && cachedPptPrices(card)?.cachedOn !== today).slice(0, 10);
     void (async () => { for (const card of due) { try { await fetchPptPrices(card); setPriceTick(n => n + 1); } catch { break; } } })();
-    // Raw cards without a PokemonPriceTracker price are valued from the free sources: refresh any
-    // older than 12 hours, one at a time, at most 25 per visit. Each day's price is kept on this device.
-    // (Not aborted on cleanup: this runs once per visit, and a dev double-run would otherwise cancel it.)
-    const freeDue = cards.filter(card => card.grade === 'Raw' && !latestOwnedPoint(card) && card.name && freeMarketDue(card)).slice(0, 25);
+    // Copies share one history. Bulk quotes cover the whole collection in at most
+    // two downloads. Only misses and slabs need individual requests.
+    const unique = new Map<string, { raw?: PokemonTrackedCard; slab?: PokemonTrackedCard }>();
+    for (const card of cards) {
+      if (!card.name || latestOwnedPoint(card)) continue;
+      const key = marketIdentityKey(card);
+      const group = unique.get(key) || {};
+      if (card.grade === 'Raw') group.raw = card;
+      else group.slab = card;
+      unique.set(key, group);
+    }
     void (async () => {
-      for (const card of freeDue) {
-        try { saveMarketSnapshot(card, await fetchPokemonMarket(card)); setPriceTick(n => n + 1); }
-        catch { /* skip this card; the next visit retries */ }
+      const pending = await Promise.all([...unique.values()].map(async ({ raw, slab }) => {
+        const daily = raw && await dailyRawPrice(raw);
+        const fallback = slab || (!daily && raw);
+        const due = fallback && freeMarketDue(fallback) ? fallback : null;
+        if (raw && daily) {
+          const last = readMarketSnapshots(raw)[0];
+          if (!last || last.fetchedAt < daily.fetchedAt || !last.quotes.some(q => q.grade === 'Raw')) {
+            try { saveMarketSnapshot(raw, daily); } catch { /* device storage full */ }
+          }
+        }
+        return due;
+      }));
+      setPriceTick(n => n + 1);
+      const queue = pending.filter((card): card is PokemonTrackedCard => !!card)
+        .map(card => ({ card, last: readMarketSnapshots(card)[0]?.fetchedAt || '' }))
+        .sort((a, b) => a.last.localeCompare(b.last));
+      for (const { card } of queue) {
+        try {
+          saveMarketSnapshot(card, await fetchPokemonMarket(card, AbortSignal.timeout(15000)));
+          setPriceTick(n => n + 1);
+        } catch { /* retry on next visit */ }
       }
     })();
   }, [store]);
@@ -118,7 +144,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
       const next = [...cardsRef.current, card];
       try { const message = await store.save(next); cardsRef.current = next; setCards(next); setNotice(message); }
       catch (e) { setError(e instanceof Error ? e.message : 'Could not save the card.'); return; }
-      fetchPokemonMarket(card).then(result => { saveMarketSnapshot(card, result); setPriceTick(n => n + 1); }).catch(() => {});
+      dailyRawPrice(card).then(price => price || fetchPokemonMarket(card)).then(result => { saveMarketSnapshot(card, result); setPriceTick(n => n + 1); }).catch(() => {});
     });
   }
   // Once per visit: catalog pictures for saved cards that have none, saved onto the cards (in the same
