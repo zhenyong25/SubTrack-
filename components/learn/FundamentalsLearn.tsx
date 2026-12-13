@@ -3,6 +3,7 @@ import { Bar, CartesianGrid, ComposedChart, ResponsiveContainer, Tooltip, XAxis,
 import { dcf, ratios, type Financials, type Ratios } from '../../services/fundamentalsMath';
 import { chartChrome, slotColor, useDarkMode } from '../SeriesChart';
 import { BOX, Formula, H3, LessonList, NOTE, NumberField, Quiz, Slider, Source, Stat, money, pct, signedPct, tone, type Lesson, type Question } from './LearnKit';
+import { Figures } from './LearnCharts';
 
 const LESSONS: Lesson[] = [
   {
@@ -195,12 +196,12 @@ const Fundamentals: React.FC = () => {
           <Slider label="Terminal growth" value={terminal} min={0} max={4} step={0.5} onChange={setTerminal} format={v => `${v}%`} />
         </div>
         {!result || r.fcf <= 0 ? <p className="mt-3 rounded-xl border border-dashed border-border p-3 text-xs text-secondary">{r.fcf <= 0 ? 'Free cash flow is zero or negative, so a cash-flow valuation doesn\'t work here. Young companies are usually valued on revenue and expected future margins instead.' : 'The discount rate must be above terminal growth.'}</p> : <>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Figures className="mt-3">
             <Stat label="Value per share" value={money(result.perShare)} note={`vs price ${money(f.price)}`} />
             <Stat label="Margin of safety" value={<span className={tone(safety)}>{signedPct(safety, 0)}</span>} note={safety !== undefined && safety > 0 ? 'price is below the estimate' : 'price is above the estimate'} />
             <Stat label="From terminal value" value={pct(result.terminalShare, 0)} note="of the business's value" />
             <Stat label="Equity value" value={`${money(result.equity, 0)}m`} note={`business ${money(result.enterprise, 0)}m − net debt`} />
-          </div>
+          </Figures>
           <p className="mt-4 text-xs font-bold text-textMain">Where the value comes from <span className="font-normal text-secondary">· each year's cash flow in today's money</span></p>
           <div className="mt-1 h-44"><ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={bars} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>

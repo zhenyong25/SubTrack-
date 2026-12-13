@@ -67,7 +67,8 @@ interface YahooChartQuote {
 }
 
 const HISTORY_INTERVALS = new Set(['1m', '5m', '15m', '60m', '1d']);
-const HISTORY_RANGES = new Set(['1d', '5d', '1mo', '60d', '3mo', '1y', 'max']);
+// 2y/5y/10y daily bars feed the Learn tab's backtester; Yahoo turns 'max' into monthly bars.
+const HISTORY_RANGES = new Set(['1d', '5d', '1mo', '60d', '3mo', '1y', '2y', '5y', '10y', 'max']);
 
 const safeHistoryRequest = (requestedInterval: string | null, requestedRange: string | null) => {
   let interval = HISTORY_INTERVALS.has(requestedInterval || '') ? requestedInterval! : '60m';
@@ -79,7 +80,7 @@ const safeHistoryRequest = (requestedInterval: string | null, requestedRange: st
   // Yahoo serves 5m and 15m bars for up to 60 days; the trade simulator needs that much history.
   if (interval === '5m' && !['1d', '5d', '1mo', '60d'].includes(range)) range = '1mo';
   if (interval === '15m' && !['1d', '5d', '1mo', '60d'].includes(range)) range = '1mo';
-  if (interval === '60m' && range === 'max') range = '1y';
+  if (interval === '60m' && ['5y', '10y', 'max'].includes(range)) range = '1y';
 
   return { interval, range };
 };

@@ -1,24 +1,29 @@
 import React, { useState } from 'react';
-import { Activity, Building2, GraduationCap, Layers, RotateCcw, ShieldCheck } from 'lucide-react';
+import { Activity, ArrowRight, Building2, CandlestickChart, FlaskConical, GraduationCap, Layers, RotateCcw, ShieldCheck, Target } from 'lucide-react';
 import TechnicalLearn, { TECHNICAL_LESSONS } from './TechnicalLearn';
 import OptionsLearn, { OPTIONS_LESSONS } from './OptionsLearn';
 import FundamentalsLearn, { FUNDAMENTAL_LESSONS } from './FundamentalsLearn';
 import RiskLearn, { RISK_LESSONS } from './RiskLearn';
+import CandlesLearn, { CANDLE_LESSONS } from './CandlesLearn';
+import QuantLearn, { QUANT_LESSONS } from './QuantLearn';
 import { useLearnProgress, type Lesson } from './LearnKit';
 
-// Investments → Stocks → Learn: technical analysis (MACD, RSI), options, fundamentals and risk,
-// each as lessons, a hands-on lab with real calculations, and a quiz. Progress stays in this browser.
+// Investments → Stocks → Learn: technical analysis, candlesticks, options, fundamentals, risk and
+// quant, each as lessons, a hands-on lab with real calculations and a quiz. Practising it all with
+// pretend money lives in the Paper trade tab next door. Progress stays in this browser.
 
-type Topic = 'technical' | 'options' | 'fundamentals' | 'risk';
+type Topic = 'technical' | 'candles' | 'options' | 'fundamentals' | 'risk' | 'quant';
 const TOPICS: Array<{ id: Topic; label: string; blurb: string; icon: typeof Activity; lessons: Lesson[] }> = [
-  { id: 'technical', label: 'Technical', blurb: 'Moving averages, MACD, RSI', icon: Activity, lessons: TECHNICAL_LESSONS },
+  { id: 'technical', label: 'Technical', blurb: 'MACD, RSI, Bollinger Bands, ATR', icon: Activity, lessons: TECHNICAL_LESSONS },
+  { id: 'candles', label: 'Candlesticks', blurb: 'Patterns, context, do they work?', icon: CandlestickChart, lessons: CANDLE_LESSONS },
   { id: 'options', label: 'Options', blurb: 'Calls, puts, Greeks, strategies', icon: Layers, lessons: OPTIONS_LESSONS },
   { id: 'fundamentals', label: 'Fundamentals', blurb: 'Statements, ratios, DCF', icon: Building2, lessons: FUNDAMENTAL_LESSONS },
   { id: 'risk', label: 'Risk & sizing', blurb: 'Position size, expectancy, drawdowns', icon: ShieldCheck, lessons: RISK_LESSONS },
+  { id: 'quant', label: 'Quant', blurb: 'Strategies, backtests, overfitting', icon: FlaskConical, lessons: QUANT_LESSONS },
 ];
 const TAB_KEY = 'subtrack.stockLearn.tab';
 
-const StockLearn: React.FC<{ holdingSymbols?: string[] }> = ({ holdingSymbols = [] }) => {
+const StockLearn: React.FC<{ holdingSymbols?: string[]; onPractice?: () => void }> = ({ holdingSymbols = [], onPractice }) => {
   const [topic, setTopicState] = useState<Topic>(() => {
     try { const saved = localStorage.getItem(TAB_KEY); return TOPICS.some(t => t.id === saved) ? saved as Topic : 'technical'; } catch { return 'technical'; }
   });
@@ -47,7 +52,7 @@ const StockLearn: React.FC<{ holdingSymbols?: string[] }> = ({ holdingSymbols = 
             {(learned > 0 || Object.keys(progress.quiz).length > 0) && <button type="button" onClick={() => { if (window.confirm('Clear your lesson and quiz progress?')) reset(); }} className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold hover:text-textMain"><RotateCcw size={11} />Reset progress</button>}
           </div>
         </div>
-        <div role="tablist" aria-label="Topics" className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <div role="tablist" aria-label="Topics" className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           {TOPICS.map(({ id, label, blurb, icon: Icon, lessons }) => {
             const done = lessons.filter(l => progress.read.includes(l.id)).length;
             const quiz = progress.quiz[id];
@@ -64,11 +69,19 @@ const StockLearn: React.FC<{ holdingSymbols?: string[] }> = ({ holdingSymbols = 
         </div>
       </section>
 
+      {onPractice && <button type="button" onClick={onPractice} data-practice-link className="flex w-full items-center gap-3 rounded-2xl border border-primary/30 bg-primary/5 p-3 text-left hover:border-primary">
+        <Target size={18} className="shrink-0 text-primary" />
+        <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-textMain">Put it into practice</span><span className="block text-xs text-secondary">Paper trade with a pretend $1,000: replay past charts, trade today's market, and see if you're ready for real money.</span></span>
+        <ArrowRight size={16} className="shrink-0 text-primary" />
+      </button>}
+
       <div role="tabpanel" aria-label={TOPICS.find(t => t.id === topic)!.label}>
         {topic === 'technical' && <TechnicalLearn defaultSymbol={defaultSymbol} />}
         {topic === 'options' && <OptionsLearn defaultSymbol={defaultSymbol} />}
         {topic === 'fundamentals' && <FundamentalsLearn />}
+        {topic === 'candles' && <CandlesLearn defaultSymbol={defaultSymbol} />}
         {topic === 'risk' && <RiskLearn />}
+        {topic === 'quant' && <QuantLearn defaultSymbol={defaultSymbol} />}
       </div>
     </div>
   );

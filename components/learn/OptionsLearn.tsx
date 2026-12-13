@@ -5,6 +5,7 @@ import { fetchStockQuote } from '../../services/stockQuoteService';
 import { blackScholes, CONTRACT, strategyLegs, strategyPnl, summarizeStrategy, type Leg, type OptionType, type StrategyId } from '../../services/optionsLearnMath';
 import { chartChrome, slotColor, Swatch, useDarkMode } from '../SeriesChart';
 import { BOX, Formula, H3, LessonList, NOTE, NumberField, Quiz, Segmented, Slider, Source, Stat, money, pct, tone, type Lesson, type Question } from './LearnKit';
+import { Figures } from './LearnCharts';
 
 const LESSONS: Lesson[] = [
   {
@@ -139,12 +140,12 @@ const Pricer: React.FC<{ spot: number; setSpot: (v: number) => void }> = ({ spot
         <NumberField label="Implied volatility" value={iv} onChange={setIv} min={1} max={300} suffix="%" />
         <NumberField label="Interest rate" value={rate} onChange={setRate} step={0.25} min={0} max={20} suffix="%" />
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Figures className="mt-3">
         <Stat label="Price per share" value={money(q.price)} note={`${money(q.price * CONTRACT)} per contract`} />
         <Stat label="Intrinsic / time" value={<>{money(q.intrinsic)} <span className="text-secondary">/</span> {money(q.timeValue)}</>} note={moneyness} />
         <Stat label="Chance ITM at expiry" value={pct(q.probItm, 0)} note="risk-neutral N(d2), a rough guide" />
         <Stat label="Expected move" value={`±${money(move)}`} note={`1 standard deviation by expiry (±${pct(move / spot)})`} />
-      </div>
+      </Figures>
       <dl className="mt-3 divide-y divide-border rounded-xl border border-border text-xs">
         {greekText(type, q).map(([name, value, text]) => <div key={name} className="grid grid-cols-[4.5rem_4.5rem_1fr] items-baseline gap-2 px-3 py-2">
           <dt className="font-bold text-textMain">{name}</dt><dd className="tabular-nums text-textMain">{value}</dd><dd className="text-secondary">{text}</dd>
@@ -231,12 +232,12 @@ const StrategyLab: React.FC<{ spot: number }> = ({ spot }) => {
           </li>;
         })}
       </ul>
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Figures className="mt-3">
         <Stat label={summary.cost >= 0 ? 'Cost to open' : 'Credit received'} value={money(Math.abs(summary.cost) * CONTRACT)} note={summary.cost >= 0 ? 'you pay (debit)' : 'you collect (credit)'} />
         <Stat label="Max profit" value={<span className={tone(1)}>{limit(summary.maxProfit)}</span>} note="at expiry" />
         <Stat label="Max loss" value={<span className={tone(-1)}>{summary.maxLoss === 'unlimited' ? 'Unlimited' : money(-(summary.maxLoss as number) * CONTRACT)}</span>} note="at expiry" />
         <Stat label="Breakeven" value={summary.breakevens.length ? summary.breakevens.map(b => money(b)).join(' / ') : '—'} note="stock price at expiry" />
-      </div>
+      </Figures>
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-textMain">
         <span className="inline-flex items-center gap-1.5"><Swatch color={slotColor(0, dark)} />At expiry</span>
         <span className="inline-flex items-center gap-1.5"><Swatch color={slotColor(1, dark)} />Halfway ({Math.round(days / 2)} days left)</span>

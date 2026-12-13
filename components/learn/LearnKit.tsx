@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Circle, ExternalLink, Lightbulb, RotateCcw, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, ExternalLink, Lightbulb, Loader2, RotateCcw, Search, XCircle } from 'lucide-react';
+import { normalizeTickerSymbol } from '../../services/stockQuoteService';
+import { useInFigures } from './LearnCharts';
 
 // Shared pieces of the stock Learn tab: lesson cards you can tick off, quizzes that explain each
 // answer, number fields and saved progress (this browser only).
@@ -161,7 +163,7 @@ export const Source: React.FC<{ href: string; children: React.ReactNode }> = ({ 
 );
 
 export const Stat: React.FC<{ label: string; value: React.ReactNode; note?: React.ReactNode; title?: string }> = ({ label, value, note, title }) => (
-  <div className="min-w-0 rounded-xl bg-background p-3" title={title}>
+  <div className={`min-w-0 ${useInFigures() ? 'px-3 py-2' : 'rounded-xl bg-background p-3'}`} title={title}>
     <p className="text-[10px] font-bold uppercase tracking-wide text-secondary">{label}</p>
     <p className="mt-0.5 truncate text-base font-extrabold tabular-nums text-textMain">{value}</p>
     {note && <p className="text-[10px] text-secondary">{note}</p>}
@@ -169,6 +171,21 @@ export const Stat: React.FC<{ label: string; value: React.ReactNode; note?: Reac
 );
 
 export const money = (value: number | undefined, digits = 2) => (value === undefined || !Number.isFinite(value) ? '—' : `${value < 0 ? '−' : ''}$${Math.abs(value).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`);
-export const pct = (value: number | undefined, digits = 1) => (value === undefined || !Number.isFinite(value) ? '—' : `${(value * 100).toFixed(digits)}%`);
+export const pct = (value: number | undefined, digits = 1) => (value === undefined || !Number.isFinite(value) ? '—' : `${value < 0 && Math.abs(value * 100).toFixed(digits) !== (0).toFixed(digits) ? '−' : ''}${Math.abs(value * 100).toFixed(digits)}%`);
 export const signedPct = (value: number | undefined, digits = 1) => (value === undefined || !Number.isFinite(value) ? '—' : `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value * 100).toFixed(digits)}%`);
 export const tone = (value?: number) => (value === undefined || Math.abs(value) < 1e-9 ? 'text-textMain' : value > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400');
+
+// Ticker box used by the labs: normalises HK codes etc. the same way the rest of the app does.
+export const TickerForm: React.FC<{ initial: string; onSubmit: (symbol: string) => void; label?: string }> = ({ initial, onSubmit, label = 'Load' }) => {
+  const [input, setInput] = useState(initial);
+  return (
+    <form className="flex gap-2" onSubmit={e => { e.preventDefault(); const s = normalizeTickerSymbol(input); if (s) onSubmit(s); }}>
+      <label className="relative"><span className="sr-only">Ticker</span><Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary" />
+        <input value={input} onChange={e => setInput(e.target.value)} placeholder="Ticker, e.g. AAPL" className="w-36 rounded-lg border border-border bg-background py-1.5 pl-7 pr-2 text-sm uppercase text-textMain" /></label>
+      <button type="submit" className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white">{label}</button>
+    </form>
+  );
+};
+
+export const Loading: React.FC<{ what: string }> = ({ what }) => <p className="mt-4 flex items-center gap-2 text-xs text-secondary"><Loader2 size={14} className="animate-spin" />Loading {what}…</p>;
+export const LoadError: React.FC<{ error: string }> = ({ error }) => <p className="mt-4 rounded-xl border border-dashed border-border p-4 text-center text-xs text-red-600 dark:text-red-300">{error} Try another ticker (US: AAPL, SPY · HK: 700 · SG: D05.SI).</p>;

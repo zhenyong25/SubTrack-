@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Bar, CartesianGrid, ComposedChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { expectancy, positionSize, recoveryNeeded } from '../../services/fundamentalsMath';
 import { chartChrome, slotColor, useDarkMode } from '../SeriesChart';
 import { BOX, Formula, H3, LessonList, NOTE, NumberField, Quiz, Slider, Stat, money, pct, tone, type Lesson, type Question } from './LearnKit';
+import { Figures, Legend, PlanLadder } from './LearnCharts';
 
 const LESSONS: Lesson[] = [
   {
@@ -77,6 +78,35 @@ const QUESTIONS: Question[] = [
   { q: 'Which portfolio is most diversified?', options: ['Five semiconductor stocks', 'Three bank stocks and two REITs', 'A global index fund plus a bond fund', 'One stock you know well'], answer: 2, why: 'A global equity index spreads across thousands of companies, sectors and countries, and bonds behave differently from stocks.' },
 ];
 
+type McRow = { n: number; expected: number; band: [number, number]; [k: string]: number | [number, number] };
+
+/** Seeded so the picture only changes when the inputs do. */
+const mulberry32 = (seed: number) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+export function simulate(winRate: number, avgWin: number, avgLoss: number, runs = 400, trades = 100, shown = 6) {
+  const rand = mulberry32(42);
+  const paths: number[][] = [], streaks: number[] = [];
+  for (let r = 0; r < runs; r++) {
+    const path = [0]; let streak = 0, worst = 0;
+    for (let t = 0; t < trades; t++) {
+      const win = rand() < winRate;
+      path.push(path[t] + (win ? avgWin : -avgLoss));
+      streak = win ? 0 : streak + 1; worst = Math.max(worst, streak);
+    }
+    paths.push(path); streaks.push(worst);
+  }
+  const edge = winRate * avgWin - (1 - winRate) * avgLoss;
+  const q = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  const samples = Array.from({ length: shown }, (_, i) => `run${i}`);
+  const rows: McRow[] = Array.from({ length: trades + 1 }, (_, n) => {
+    const at = paths.map(p => p[n]);
+    const row: McRow = { n, expected: edge * n, band: [q(at, 0.05), q(at, 0.95)] };
+    samples.forEach((k, i) => { row[k] = paths[i][n]; });
+    return row;
+  });
+  return { rows, samples, downShare: paths.filter(p => p[trades] < 0).length / runs, medianStreak: q(streaks, 0.5) };
+}
+
 const RiskLab: React.FC = () => {
   const dark = useDarkMode();
   const chrome = chartChrome(dark);
@@ -90,6 +120,7 @@ const RiskLab: React.FC = () => {
   const [avgWin, setAvgWin] = useState(300);
   const [avgLoss, setAvgLoss] = useState(150);
   const edge = expectancy(winRate / 100, avgWin, avgLoss);
+  const sim = React.useMemo(() => simulate(winRate / 100, avgWin, avgLoss), [winRate, avgWin, avgLoss]);
   const losses = [10, 20, 30, 40, 50, 60, 70, 80].map(loss => ({ loss: `−${loss}%`, needed: recoveryNeeded(loss / 100) }));
 
   return (
@@ -105,12 +136,13 @@ const RiskLab: React.FC = () => {
           <NumberField label="Target" value={target} onChange={setTarget} step={0.5} min={0.01} suffix="$" />
         </div>
         {!size ? <p className="mt-3 text-xs text-red-600 dark:text-red-300">The stop must differ from the entry.</p> : <>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Figures className="mt-3">
             <Stat label="Shares" value={size.shares.toLocaleString()} note={`${size.long ? 'long' : 'short'} · ${money(size.perShare)} risk each`} />
             <Stat label="Position" value={money(size.positionValue, 0)} note={`${pct(size.positionPct, 0)} of the account`} />
             <Stat label="Lose if stopped" value={<span className={tone(-1)}>{money(-size.shares * size.perShare, 0)}</span>} note={`${riskPct}% of ${money(account, 0)}`} />
             <Stat label="Reward : risk" value={size.rewardRisk !== undefined ? `${size.rewardRisk.toFixed(2)} : 1` : '—'} note={size.breakEvenWinRate !== undefined ? `break even winning ${pct(size.breakEvenWinRate, 0)}` : 'target is on the wrong side'} />
-          </div>
+          </Figures>
+          {size.long && <PlanLadder entry={entry} stop={stop} target={target > entry ? target : undefined} risk={size.shares * size.perShare} reward={target > entry ? size.shares * (target - entry) : undefined} unit="$" />}
           {size.positionPct > 1 && <p className="mt-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">This position is bigger than the account: the stop is very tight. It would need margin, and a gap past the stop would cost far more than {riskPct}%.</p>}
         </>}
       </section>
@@ -122,11 +154,26 @@ const RiskLab: React.FC = () => {
           <Slider label="Average win" value={avgWin} min={10} max={1000} step={10} onChange={setAvgWin} format={v => money(v, 0)} />
           <Slider label="Average loss" value={avgLoss} min={10} max={1000} step={10} onChange={setAvgLoss} format={v => money(v, 0)} />
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <Figures className="mt-3">
           <Stat label="Expectancy per trade" value={<span className={tone(edge)}>{edge >= 0 ? '+' : ''}{money(edge)}</span>} />
           <Stat label="Over 100 trades" value={<span className={tone(edge)}>{edge >= 0 ? '+' : ''}{money(edge * 100, 0)}</span>} note="before costs" />
           <Stat label="Break-even win rate" value={pct(avgLoss / (avgWin + avgLoss), 0)} note={`for ${(avgWin / avgLoss).toFixed(2)} : 1 wins to losses`} />
-        </div>
+        </Figures>
+        <p className="mt-4 text-xs font-bold text-textMain">400 simulated runs of 100 trades</p>
+        <Legend items={[['Expected (expectancy × trades)', slotColor(0, dark)], ['Middle 90% of runs', slotColor(0, dark) + '55'], ['Sample runs', chrome.axis]]} />
+        <div className="mt-1 h-56" data-monte-carlo><ResponsiveContainer width="100%" height="100%">
+          <ComposedChart data={sim.rows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+            <CartesianGrid stroke={chrome.grid} strokeOpacity={0.6} vertical={false} />
+            <XAxis dataKey="n" type="number" domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tick={{ fontSize: 10, fill: chrome.axis }} tickLine={false} axisLine={false} />
+            <YAxis width={56} tickFormatter={v => money(Number(v), 0)} tick={{ fontSize: 10, fill: chrome.axis }} tickLine={false} axisLine={false} />
+            <ReferenceLine y={0} stroke={chrome.zero} />
+            <Tooltip cursor={{ stroke: chrome.axis, strokeDasharray: '3 3' }} content={({ active, payload }) => { const row = active ? payload?.[0]?.payload as McRow | undefined : undefined; return row ? <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs shadow-lg"><p className="mb-1 font-semibold text-textMain">After {row.n} trades</p><p className="text-textMain">Expected <b className="tabular-nums">{money(row.expected, 0)}</b></p><p className="text-secondary">90% of runs between {money(row.band[0], 0)} and {money(row.band[1], 0)}</p></div> : null; }} />
+            <Area dataKey="band" stroke="none" fill={slotColor(0, dark)} fillOpacity={0.18} isAnimationActive={false} />
+            {sim.samples.map(k => <Line key={k} dataKey={k} stroke={chrome.axis} strokeOpacity={0.45} strokeWidth={1} dot={false} isAnimationActive={false} />)}
+            <Line dataKey="expected" stroke={slotColor(0, dark)} strokeWidth={2.5} dot={false} isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer></div>
+        <p className={NOTE} data-monte-carlo-read>Same rules, different luck: {pct(sim.downShare, 0)} of runs finished 100 trades in the red, and the typical worst losing streak was {sim.medianStreak} in a row. A positive expectancy wins in the long run, not on every run, which is why you size small enough to survive the bad ones.</p>
       </section>
 
       <section className={BOX} aria-labelledby="recovery-lab">

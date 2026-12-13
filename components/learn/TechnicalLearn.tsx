@@ -6,6 +6,8 @@ import { averageSeries, cleanCandles } from '../../services/tickerTechnicalServi
 import { macdCrosses, macdSeries, rsiSeries, signalOutcomes } from '../../services/indicatorMath';
 import { chartChrome, slotColor, Swatch, useDarkMode } from '../SeriesChart';
 import { BOX, Formula, H3, LessonList, NOTE, Quiz, Segmented, Slider, Stat, signedPct, type Lesson, type Question } from './LearnKit';
+import BollingerLab from './BollingerLab';
+import { OutcomeDots } from './LearnCharts';
 
 const LESSONS: Lesson[] = [
   {
@@ -86,6 +88,59 @@ const LESSONS: Lesson[] = [
     </>,
     takeaway: 'Look for agreement between different kinds of evidence, then decide in advance where you\'re wrong (your stop).',
   },
+  {
+    id: 'ta-bollinger', title: 'Bollinger Bands', summary: 'A moving average with a volatility envelope around it.',
+    body: <>
+      <p>John Bollinger's bands put an envelope around a 20-day simple moving average, <b>2 standard deviations</b> above and below it. When the price is calm the bands narrow; when it swings they widen.</p>
+      <Formula>Middle = SMA(20) · Upper = SMA + 2σ · Lower = SMA − 2σ<br />%B = (close − lower) ÷ (upper − lower) · Bandwidth = (upper − lower) ÷ middle</Formula>
+      <ul>
+        <li><b>%B</b> tells you where the close sits: 1 is the upper band, 0 the lower, above 1 or below 0 is outside.</li>
+        <li>In a <b>range</b>, closes outside the bands tend to snap back to the middle. That's the mean-reversion use.</li>
+        <li>In a <b>trend</b>, price can "walk the band": close after close along the upper band. Selling every touch of the upper band then loses money.</li>
+        <li>A <b>squeeze</b> (the narrowest bands in months) means volatility has dried up. Big moves often follow, but the squeeze doesn't say which way.</li>
+      </ul>
+    </>,
+    takeaway: 'The bands measure volatility, not value. A touch of the upper band is strength, not automatically "too high".',
+  },
+  {
+    id: 'ta-atr', title: 'ATR: how much a stock normally moves', summary: 'Average True Range, the yardstick for stops and position size.',
+    body: <>
+      <p>Wilder's <b>Average True Range</b> is the average daily range, counting gaps. The true range of a day is the largest of: high − low, |high − yesterday's close| and |low − yesterday's close|.</p>
+      <Formula>ATR(14) = Wilder average of the true range over 14 days</Formula>
+      <ul>
+        <li>A stock with a $2 ATR routinely moves $2 a day. A $0.50 stop on it will be hit by normal noise.</li>
+        <li>Many traders put stops <b>1.5–3 ATRs</b> from the entry, then size the position so that distance equals their fixed risk (see Risk & sizing).</li>
+        <li>ATR has no direction. Rising ATR means bigger swings, which is common in sell-offs.</li>
+      </ul>
+    </>,
+    takeaway: 'Set stops in ATRs, not in round dollars or percentages, so they respect how much this stock actually moves.',
+  },
+  {
+    id: 'ta-stoch', title: 'Stochastic oscillator', summary: 'Where the close sits in its recent high–low range.',
+    body: <>
+      <p>George Lane's stochastic asks: is the price closing near the top or the bottom of its recent range?</p>
+      <Formula>%K = (close − lowest low of 14 days) ÷ (highest high − lowest low) × 100<br />%D = 3-day average of %K</Formula>
+      <ul>
+        <li>Above <b>80</b> is overbought and below <b>20</b> oversold. As with RSI, strong trends can stay there.</li>
+        <li>%K crossing %D is a short-term signal; it fires often, so most traders only take it in the direction of the trend.</li>
+        <li>RSI measures the size of gains against losses; the stochastic measures position in the range. They often agree because both are momentum.</li>
+      </ul>
+    </>,
+    takeaway: 'Stochastic is fast and noisy: useful for timing entries inside a trend you have already identified.',
+  },
+  {
+    id: 'ta-fib', title: 'Pullbacks and Fibonacci retracements', summary: 'Where trends often pause: 38.2%, 50%, 61.8%.',
+    body: <>
+      <p>After a move from a low to a high, traders mark how much of it a pullback gives back. The popular levels are <b>38.2%, 50% and 61.8%</b> (from the Fibonacci ratio).</p>
+      <Formula>Level = high − (high − low) × ratio, e.g. move 100 → 150: 61.8% retracement = 150 − 50 × 0.618 ≈ 119.1</Formula>
+      <ul>
+        <li>There's no law of nature here. The levels work, when they do, partly because many people watch them.</li>
+        <li>They're more useful when they line up with something else: an old support level, a rising 50-day average, or a lower Bollinger Band.</li>
+        <li>A pullback that breaks well past 61.8% suggests the trend may be over.</li>
+      </ul>
+    </>,
+    takeaway: 'Treat retracement levels as areas to watch for a reaction, not exact prices to buy at.',
+  },
 ];
 
 const QUESTIONS: Question[] = [
@@ -93,6 +148,9 @@ const QUESTIONS: Question[] = [
   { q: 'The MACD histogram is shrinking while still above zero. What does that tell you?', options: ['The price is falling', 'Upward momentum is slowing', 'A bearish crossover has happened', 'RSI is overbought'], answer: 1, why: 'The histogram is MACD minus its signal. Shrinking means MACD is converging on the signal line: momentum is still up but fading. No crossover has happened yet.' },
   { q: 'RSI has been above 70 for three weeks during a strong rally. The best reading is…', options: ['Sell now, it must fall', 'Strong trend; overbought can persist', 'The indicator is broken', 'Buy more because RSI is high'], answer: 1, why: 'In strong trends RSI can stay overbought for a long time. It describes recent strength; on its own it is not a timing signal.' },
   { q: 'Price makes a higher high, but MACD makes a lower high. This is…', options: ['A bullish divergence', 'A golden cross', 'A bearish divergence', 'A zero-line cross'], answer: 2, why: 'A higher price high with weaker momentum is a bearish divergence: the move is losing strength. It is a warning, not a guarantee.' },
+  { q: 'The close is above the upper Bollinger Band for five days in a row. The best reading is…', options: ['It must fall back to the middle', 'A strong trend can walk the band; it isn\'t a sell signal by itself', 'The bands are calculated wrong', 'Volatility is shrinking'], answer: 1, why: 'Closes outside the bands are common in strong trends ("walking the band"). Mean reversion works in ranges, not in every market.' },
+  { q: 'A stock has a 14-day ATR of $3. Where would a typical volatility-based stop for a long at $100 go?', options: ['$99.50', 'Around $94 (2 ATRs below)', '$100.03', '$70'], answer: 1, why: '1.5–3 ATRs is a common distance: far enough that normal daily noise ($3 a day) doesn\'t hit it. 2 × $3 = $6 below the entry.' },
+  { q: 'What does a Bollinger "squeeze" tell you?', options: ['The price will rise', 'The price will fall', 'Volatility is unusually low, and a big move often follows, in either direction', 'Volume is high'], answer: 2, why: 'Narrow bands mean the price has been quiet. Quiet spells often end in a sharp move, but the squeeze itself has no direction.' },
   { q: 'Why do MACD crossovers often fail in a sideways market?', options: ['MACD only works on crypto', 'With no trend, the averages keep crossing back and forth', 'The 9-day signal is too slow', 'Volume is always low'], answer: 1, why: 'MACD is a trend-following momentum tool. In a range the fast and slow averages weave around each other, producing many short-lived crosses ("whipsaws").' },
 ];
 
@@ -248,12 +306,11 @@ const MacdLab: React.FC<{ defaultSymbol: string }> = ({ defaultSymbol }) => {
               <p className="text-xs font-bold text-textMain">Did the crossovers work on {symbol}?</p>
               <Segmented label="Look ahead" value={horizon} onChange={setHorizon} options={[['10', '10 days'], ['20', '20 days'], ['60', '60 days']]} />
             </div>
-            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <Stat label="Bullish crosses" value={view.outcomes.bullish.count ? `${view.outcomes.bullish.worked} / ${view.outcomes.bullish.count}` : '—'} note={`price higher ${horizon} days later`} />
-              <Stat label="Avg after bullish" value={<span>{signedPct(view.outcomes.bullish.avgChange)}</span>} />
-              <Stat label="Bearish crosses" value={view.outcomes.bearish.count ? `${view.outcomes.bearish.worked} / ${view.outcomes.bearish.count}` : '—'} note={`price lower ${horizon} days later`} />
-              <Stat label="Avg after bearish" value={signedPct(view.outcomes.bearish.avgChange)} />
-            </div>
+            <p className="mt-2 text-xs text-textMain" data-cross-summary>{view.outcomes.bullish.count ? <>The price was higher {horizon} days after <b>{view.outcomes.bullish.worked} of {view.outcomes.bullish.count}</b> bullish crosses (average {signedPct(view.outcomes.bullish.avgChange)}). </> : 'No bullish crosses with enough days after them. '}{view.outcomes.bearish.count ? <>It was lower after <b>{view.outcomes.bearish.worked} of {view.outcomes.bearish.count}</b> bearish ones (average {signedPct(view.outcomes.bearish.avgChange)}).</> : ''}</p>
+            <OutcomeDots id="macd" xLabel={`Move over ${horizon} days`} format={v => signedPct(v, 0)} groups={(['bullish', 'bearish'] as const).map(kind => ({
+              label: kind === 'bullish' ? 'Bullish crosses' : 'Bearish crosses', color: kind === 'bullish' ? up : down,
+              points: view.outcomes.outcomes.filter(o => o.kind === kind && o.change !== undefined).map(o => ({ value: o.change!, note: `${kind === 'bullish' ? '▲' : '▼'} ${new Date(view.rows[o.index].t).toLocaleDateString()}` })),
+            }))} />
             <p className={`${NOTE} mt-2`}>Crosses too recent to have {horizon} days after them aren't counted. One stock over one year is a small sample: treat this as a feel for how noisy the signal is, not as a tested strategy.</p>
           </>}
     </section>
@@ -264,6 +321,7 @@ const TechnicalLearn: React.FC<{ defaultSymbol: string }> = ({ defaultSymbol }) 
   <div className="space-y-4">
     <LessonList lessons={LESSONS} />
     <MacdLab defaultSymbol={defaultSymbol} />
+    <BollingerLab defaultSymbol={defaultSymbol} />
     <Quiz id="technical" questions={QUESTIONS} />
   </div>
 );
