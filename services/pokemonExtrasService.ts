@@ -1,3 +1,4 @@
+import { writeWithSpace } from './deviceStorage';
 import { getSupabaseClient } from './appDataService';
 
 // Your own Pokémon card records beyond the tracker: card shows and events you add, cards sent
@@ -112,8 +113,7 @@ export async function openPokemonExtrasStore() {
         const current = await client.auth.getSession();
         if (current.error || current.data.session?.user.id !== userId) throw new Error('Your session changed. Reload before saving.');
       }
-      localStorage.setItem(key, JSON.stringify(next));
-      if (userId) localStorage.setItem(pendingKey, 'true');
+      writeWithSpace(() => { localStorage.setItem(key, JSON.stringify(next)); if (userId) localStorage.setItem(pendingKey, 'true'); });
       if (client && userId && cloudAvailable) {
         try {
           const { error } = await client.from('pokemon_card_extras').upsert({ user_id: userId, data: next, updated_at: new Date().toISOString() });

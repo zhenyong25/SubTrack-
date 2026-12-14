@@ -1,5 +1,6 @@
 import { getSupabaseClient } from './appDataService';
 import { mergePokemonCards, type PokemonTrackedCard } from './pokemonCardService';
+import { writeWithSpace } from './deviceStorage';
 
 const sameCards = (a: PokemonTrackedCard[], b: PokemonTrackedCard[]) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -122,11 +123,13 @@ export async function openPokemonCardStore(onSync?: (notice: string) => void) {
       const priorDeleted = localStorage.getItem(deletedKey);
       const priorPending = localStorage.getItem(pendingKey);
       try {
-        if (userId) {
-          localStorage.setItem(pendingKey, 'true');
-          if (removed.length) localStorage.setItem(deletedKey, JSON.stringify([...new Set([...readDeleted(), ...removed])]));
-        }
-        localStorage.setItem(key, serialized);
+        writeWithSpace(() => {
+          if (userId) {
+            localStorage.setItem(pendingKey, 'true');
+            if (removed.length) localStorage.setItem(deletedKey, JSON.stringify([...new Set([...readDeleted(), ...removed])]));
+          }
+          localStorage.setItem(key, serialized);
+        });
       } catch (error) {
         // A quota failure must not leave an uncommitted deletion queued for sync.
         if (userId) {

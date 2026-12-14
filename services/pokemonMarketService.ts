@@ -1,4 +1,5 @@
 import { dailyRawPrice } from './pokemonSetPrices';
+import { writeWithSpace } from './deviceStorage';
 import type { PokemonTrackedCard, CardGrade } from './pokemonCardService';
 export interface PokemonMarketQuote {
   source: string;
@@ -50,7 +51,7 @@ export function saveMarketSnapshot(card: PokemonTrackedCard, result: PokemonMark
   }
   const next = [result, ...current.filter(s => s.fetchedAt.slice(0, 10) !== day)]
     .sort((a, b) => b.fetchedAt.localeCompare(a.fetchedAt)).slice(0, 90);
-  localStorage.setItem(marketSnapshotKey(card), JSON.stringify(next));
+  writeWithSpace(() => localStorage.setItem(marketSnapshotKey(card), JSON.stringify(next)));
   return next;
 }
 export const freeMarketDue = (card: PokemonTrackedCard, maxAgeMs = 12 * 60 * 60 * 1000) => {
