@@ -26,6 +26,18 @@ export interface CardSubmission {
   tracking: string;
   result: string; // e.g. "PSA 9", "Pressed - crease gone"
   notes: string;
+  // Added later; absent on older submissions, which fall back to `card` and `status`.
+  reference?: string; // the shop's or grader's submission number
+  shop?: string; // who you handed the cards to, when it isn't the grader itself
+  tier?: string; // service level, e.g. "Value Bulk"
+  cardIds?: string[]; // cards from your tracked collection
+  stages?: string[]; // this submission's progress steps
+  stageIndex?: number; // the step it's at now; earlier steps are done
+  paid?: boolean;
+  location?: string; // drop-off or pickup address
+  latestUpdate?: string;
+  expectedGrade?: string; // the grade the value estimate assumes, e.g. "PSA 9"
+  cardGrades?: Record<string, string>; // per-card overrides, or the actual grades once back
 }
 
 export interface FlaggedSeller {
@@ -121,11 +133,44 @@ export async function openPokemonExtrasStore() {
 
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
+// Progress steps to start a submission with. You tick them off yourself.
+export const STAGE_PRESETS = [
+  { id: 'shop', label: 'Through a shop', stages: ['Collating', 'Sent to grader', 'Queued', 'Grading', 'Grade ready', 'Returning to store', 'Ready for pickup', 'Picked up'] },
+  { id: 'direct', label: 'Direct to grader', stages: ['Preparing', 'Shipped', 'Received by grader', 'Grading', 'Shipped back', 'Received'] },
+  { id: 'service', label: 'Repair or cleaning', stages: ['Preparing', 'Dropped off', 'In progress', 'Ready', 'Collected'] },
+] as const;
+
+export const submissionStages = (item: CardSubmission): string[] => (item.stages?.length ? item.stages : [...SUBMISSION_STATUSES]);
+
+export const submissionStageIndex = (item: CardSubmission) => {
+  const stages = submissionStages(item);
+  const index = typeof item.stageIndex === 'number' ? item.stageIndex : SUBMISSION_STATUSES.indexOf(item.status);
+  return Math.min(Math.max(index, 0), stages.length - 1);
+};
+
+export const isSubmissionComplete = (item: CardSubmission) => submissionStageIndex(item) === submissionStages(item).length - 1;
+
+// Moves a submission to a step, keeping the older `status` field and the dates in step with it.
+export const withStage = (item: CardSubmission, index: number, today: string): CardSubmission => {
+  const stages = submissionStages(item);
+  const stageIndex = Math.min(Math.max(index, 0), stages.length - 1);
+  const complete = stageIndex === stages.length - 1;
+  const status: SubmissionStatus = complete ? 'Returned' : stageIndex === 0 ? 'Preparing' : 'In progress';
+  return {
+    ...item,
+    stages,
+    stageIndex,
+    status,
+    sentDate: stageIndex > 0 && !item.sentDate ? today : item.sentDate,
+    returnedDate: complete ? item.returnedDate || today : '',
+  };
+};
+
 export const submissionSummary = (submissions: CardSubmission[]) => {
-  const active = submissions.filter(item => item.status !== 'Returned');
+  const active = submissions.filter(item => !isSubmissionComplete(item));
   const spent = new Map<string, number>();
   submissions.forEach(item => { if (item.cost) spent.set(item.currency, (spent.get(item.currency) || 0) + item.cost); });
-  const turnarounds = submissions.filter(item => item.status === 'Returned' && item.sentDate && item.returnedDate).map(item => daysBetween(item.sentDate, item.returnedDate)).filter(days => days >= 0);
+  const turnarounds = submissions.filter(item => isSubmissionComplete(item) && item.sentDate && item.returnedDate).map(item => daysBetween(item.sentDate, item.returnedDate)).filter(days => days >= 0);
   return {
     active: active.length,
     returned: submissions.length - active.length,
@@ -136,7 +181,7 @@ export const submissionSummary = (submissions: CardSubmission[]) => {
 
 // Days a submission has been out, or how far past its expected date it is.
 export const submissionTiming = (item: CardSubmission, today: string) => {
-  if (item.status === 'Returned' || !item.sentDate) return null;
+  if (isSubmissionComplete(item) || !item.sentDate) return null;
   const out = daysBetween(item.sentDate, today);
   const overdue = item.expectedDate && item.expectedDate < today ? daysBetween(item.expectedDate, today) : 0;
   return { out, overdue };
