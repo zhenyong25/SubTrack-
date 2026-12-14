@@ -86,6 +86,30 @@
     max-width: 100%;
   }
 
+  /* iOS Safari ignores width on native date/time inputs and sizes them to their
+     intrinsic content, which overflows narrow form columns. */
+  input:is([type='date'], [type='datetime-local'], [type='month'], [type='time']) {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    min-width: 0;
+  }
+
+  input:is([type='date'], [type='datetime-local'], [type='month'], [type='time'])::-webkit-date-and-time-value {
+    text-align: left;
+    margin: 0;
+  }
+
+  /* Mobile browsers zoom the page when a focused field's text is under 16px.
+     Keep editable text at 16px on touch devices so focusing only shows a caret. */
+  @media (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+
   input::placeholder, textarea::placeholder {
     color: var(--color-secondary);
     opacity: 1;

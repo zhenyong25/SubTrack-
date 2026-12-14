@@ -63,7 +63,7 @@ const applyCategoryColorsToExpenses = (items: Expense[]): Expense[] =>
 function App() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const closeGlobalSearch = useCallback(() => setIsSearchOpen(false), []);
-  const [activeTab, setActiveTab] = useState<Tab>(Tab.Dashboard);
+  const [activeTab, setActiveTab] = useState<Tab>(Tab.Expenses);
   const navigationRef = useRef<HTMLElement>(null);
   const [worldReviewRequested, setWorldReviewRequested] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
@@ -446,7 +446,7 @@ function App() {
       setIsAddingIncome(false);
       setEditingExpense(undefined);
       setIsAddingExpense(false);
-      setActiveTab(Tab.Dashboard);
+      setActiveTab(Tab.Expenses);
       showToast('Signed out.');
   };
 
@@ -1608,15 +1608,15 @@ function App() {
         style={{ bottom: 'calc(env(safe-area-inset-bottom) + 1.5rem)' }}
       >
         <button 
-          aria-label="Subscriptions"
-          aria-current={activeTab === Tab.Dashboard ? 'page' : undefined}
-          onClick={() => setActiveTab(Tab.Dashboard)}
-          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Dashboard ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
+          aria-label="Expenses"
+          aria-current={activeTab === Tab.Expenses ? 'page' : undefined}
+          onClick={() => setActiveTab(Tab.Expenses)}
+          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Expenses ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
         >
-          <div className={`p-1 rounded-lg ${activeTab === Tab.Dashboard ? 'bg-primary/10' : 'bg-transparent'}`}>
-             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></svg>
+          <div className={`p-1 rounded-lg ${activeTab === Tab.Expenses ? 'bg-primary/10' : 'bg-transparent'}`}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18" /><path d="M6 7h12" /><path d="M8 17h8" /></svg>
           </div>
-          <span className="app-nav-label">Subscriptions</span>
+          <span className="app-nav-label">Expenses</span>
         </button>
         <button 
           aria-label="Cards"
@@ -1630,15 +1630,15 @@ function App() {
           <span className="app-nav-label">Cards</span>
         </button>
         <button 
-          aria-label="Expenses"
-          aria-current={activeTab === Tab.Expenses ? 'page' : undefined}
-          onClick={() => setActiveTab(Tab.Expenses)}
-          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Expenses ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
+          aria-label="Subscriptions"
+          aria-current={activeTab === Tab.Dashboard ? 'page' : undefined}
+          onClick={() => setActiveTab(Tab.Dashboard)}
+          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Dashboard ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
         >
-          <div className={`p-1 rounded-lg ${activeTab === Tab.Expenses ? 'bg-primary/10' : 'bg-transparent'}`}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18" /><path d="M6 7h12" /><path d="M8 17h8" /></svg>
+          <div className={`p-1 rounded-lg ${activeTab === Tab.Dashboard ? 'bg-primary/10' : 'bg-transparent'}`}>
+             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></svg>
           </div>
-          <span className="app-nav-label">Expenses</span>
+          <span className="app-nav-label">Subscriptions</span>
         </button>
         <button 
           aria-label="Income"
