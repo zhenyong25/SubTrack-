@@ -255,6 +255,21 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
     if (opened?.service === 'Grading') void refreshPrices(cardsOf(opened), false);
     // Once per opened submission; the button covers manual refreshes.
   }, [opened?.id, collection.length]);
+  // Returns across every grading submission, each at its own expected or actual grades.
+  const gradingSubmissions = extras.submissions.filter(item => item.service === 'Grading' && cardsOf(item).length > 0);
+  const estimates = new Map(gradingSubmissions.map(item => [item.id, estimateFor(item, cardsOf(item))]));
+  const returns = [...estimates.values()].reduce((sum, e) => ({
+    cards: sum.cards + e.rows.length, priced: sum.priced + e.priced, current: sum.current + e.current,
+    graded: sum.graded + e.graded, fee: sum.fee + e.fee, net: sum.net + e.net,
+  }), { cards: 0, priced: 0, current: 0, graded: 0, fee: 0, net: 0 });
+  const returnsRoi = returns.current + returns.fee > 0 ? returns.net / (returns.current + returns.fee) : null;
+  const ranked = gradingSubmissions.filter(item => estimates.get(item.id)!.priced > 0).sort((a, b) => estimates.get(b.id)!.net - estimates.get(a.id)!.net);
+  const gradingCardIds = gradingSubmissions.flatMap(item => item.cardIds ?? []).sort().join(',');
+  useEffect(() => {
+    void refreshPrices(gradingSubmissions.flatMap(cardsOf), false);
+    // When the set of submitted cards changes; refreshPrices skips cards priced recently.
+  }, [gradingCardIds, collection.length]);
+
   const openedCards = opened ? cardsOf(opened) : [];
   const openedEstimate = opened && opened.service === 'Grading' && openedCards.length ? estimateFor(opened, openedCards) : null;
   const rowEstimate = new Map(openedEstimate?.rows.map(row => [row.card.id, row]) ?? []);
@@ -319,7 +334,14 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
               ))}
             </div>
             <p className="mt-2 flex flex-wrap justify-between gap-x-3 text-[11px] text-secondary">
-              <span>{stages[current]}</span>
+              <span>
+                {stages[current]}
+                {estimates.get(item.id)?.priced ? (
+                  <span className={`ml-1.5 font-bold ${estimates.get(item.id)!.net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                    · {complete ? '' : 'est. '}{signedMoney(estimates.get(item.id)!.net, fx)}
+                  </span>
+                ) : null}
+              </span>
               {timing?.overdue ? <span className="font-bold text-red-500">{timing.overdue}d past estimate</span>
                 : item.expectedDate && !complete ? <span>Est. {shortDate(item.expectedDate)}</span>
                 : complete && item.result ? <span className="font-bold text-textMain">{item.result}</span> : null}
@@ -353,6 +375,61 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
               <p className="mt-0.5 text-base font-extrabold tabular-nums">{value}</p>
             </div>
           ))}
+        </div>
+      )}
+
+      {returns.priced > 0 && (
+        <div className="rounded-2xl border border-border bg-background p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-secondary">
+                {returns.net >= 0 ? <TrendingUp size={13} className="text-emerald-500" /> : <TrendingDown size={13} className="text-rose-500" />} Grading returns
+              </p>
+              <p className="mt-0.5 text-xs text-secondary">Estimated across {gradingSubmissions.length} submission{gradingSubmissions.length === 1 ? '' : 's'} at each one's expected grades</p>
+            </div>
+            <div className="text-right">
+              <p className={`text-2xl font-extrabold tabular-nums ${returns.net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{signedMoney(returns.net, fx)}</p>
+              {returnsRoi != null && <p className="text-[11px] font-bold text-secondary">{returnsRoi >= 0 ? '+' : ''}{Math.round(returnsRoi * 100)}% on value plus fees</p>}
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {[
+              ['Raw value', formatMoney(returns.current, fx)],
+              ['Fees', formatMoney(returns.fee, fx)],
+              ['Value graded', formatMoney(returns.graded, fx)],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl border border-border bg-surface px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-secondary">{label}</p>
+                <p className="mt-0.5 text-sm font-extrabold tabular-nums">{value}</p>
+              </div>
+            ))}
+          </div>
+          {/* Where the value comes from: one bar per submission, longest gain first. */}
+          {ranked.length > 1 && (
+            <ul className="mt-3 space-y-1.5">
+              {ranked.map(item => {
+                const net = estimates.get(item.id)!.net;
+                const widest = Math.max(...ranked.map(other => Math.abs(estimates.get(other.id)!.net)), 1);
+                return (
+                  <li key={item.id}>
+                    <button type="button" onClick={() => setOpenId(item.id)} className="grid w-full grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-2 text-left text-[11px] hover:opacity-80 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto]">
+                      <span className="truncate text-secondary">{titleOf(item)}</span>
+                      <span className="h-1.5 overflow-hidden rounded-full bg-border/60">
+                        <span className={`block h-full rounded-full ${net >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} style={{ width: `${(Math.abs(net) / widest) * 100}%` }} />
+                      </span>
+                      <span className={`font-bold tabular-nums ${net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{signedMoney(net, fx)}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-secondary">
+            <span>Priced {returns.priced} of {returns.cards} card{returns.cards === 1 ? '' : 's'}</span>
+            <button type="button" onClick={() => refreshPrices(gradingSubmissions.flatMap(cardsOf), true)} disabled={refreshing} className="inline-flex items-center gap-1 font-bold text-primary disabled:opacity-60">
+              {refreshing ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />} {refreshing ? 'Updating prices…' : 'Update prices'}
+            </button>
+          </p>
         </div>
       )}
 
