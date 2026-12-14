@@ -109,6 +109,11 @@ try {
   await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Enter manually')).click()`);
   await waitFor(`!document.querySelector('input[placeholder="Enter card name"]').readOnly`);
   assert.equal((await state()).catalogId, undefined);
+  const trackerMenu = '#panel [aria-label="Card tracker"] button';
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${trackerMenu}')].map(b => b.textContent.trim())`),
+    ['Overview', 'Cards', 'Sets', 'Rising']);
+  assert.equal(await evaluate(`document.querySelector('${trackerMenu}[aria-pressed="true"]').textContent.trim()`), 'Overview');
+  await evaluate(`document.querySelectorAll('${trackerMenu}')[1].click()`);
   await evaluate(`[...document.querySelectorAll('#panel button')].find(b => b.textContent.includes('Add card')).click()`);
   await waitFor(`Boolean(document.querySelector('#panel form'))`);
   assert.equal(await evaluate(`document.querySelector('#panel form select').value`), 'Raw');

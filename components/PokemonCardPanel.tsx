@@ -60,7 +60,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const [sort, setSort] = useState('added');
-  const [view, setView] = useState<'cards' | 'sets' | 'overview' | 'rising'>('cards');
+  const [view, setView] = useState<'overview' | 'cards' | 'sets' | 'rising'>('overview');
   const [setsSort, setSetsSort] = useState('release');
   const [language, setLanguage] = useState('All');
   const [chosenSet, setChosenSet] = useState('All');
@@ -291,7 +291,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     </div>
 
     <div className="grid grid-cols-2 gap-1 sm:flex rounded-xl border border-border bg-background p-1" role="group" aria-label="Card tracker">
-      {([['cards', 'Cards', LayoutGrid], ['sets', 'Sets', Library], ['overview', 'Overview', ChartPie], ['rising', 'Rising', TrendingUp]] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id); setOpenSet(null); }}
+      {([['overview', 'Overview', ChartPie], ['cards', 'Cards', LayoutGrid], ['sets', 'Sets', Library], ['rising', 'Rising', TrendingUp]] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id); setOpenSet(null); }}
         className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${view === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}><Icon size={13} />{label}</button>)}
     </div>
 
