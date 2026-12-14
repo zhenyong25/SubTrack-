@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Landmark, Plus, Pencil, Trash2, Wallet, Globe2, LayoutDashboard } from 'lucide-react';
+import { Landmark, Plus, Pencil, Trash2, Wallet, Globe2, LayoutDashboard, ArrowRight, Plane } from 'lucide-react';
 import CardPlanningBoard from './CardPlanningBoard';
 import CreditCardMarket from './CreditCardMarket';
 import type { MarketCountry } from '../services/creditCardMarketService';
 import { CardBenefit, CardPointTransaction, Expense, PaymentCard, Subscription } from '../types';
 import { getCardExpiryStatus, getCardMonthlySpend } from '../services/storageService';
 import CardLogo from './CardLogo';
-import { getCardMilesSummary, getCardPointsSummary } from '../services/cardBenefitsService';
+import { getCardPointsSummary } from '../services/cardBenefitsService';
 import { formatAmount } from '../services/formatting';
 
 interface CardsTabProps {
@@ -22,6 +22,9 @@ interface CardsTabProps {
   onEditCard: (card: PaymentCard) => void;
   onDeleteCard: (card: PaymentCard) => void | Promise<void>;
 }
+
+const MILES_COLORS = ['#60a5fa', '#34d399', '#fbbf24', '#f472b6', '#a78bfa'];
+const formatWhole = (value: number) => Math.round(value).toLocaleString('en-US');
 
 const CardsTab: React.FC<CardsTabProps> = ({ ownerKey = 'local', cards, subscriptions, expenses, cardBenefits = [], cardPointTransactions, baseCurrency, onAddCard, onViewCard, onEditCard, onDeleteCard }) => {
   const [filter, setFilter] = useState<'All' | 'Debit' | 'Credit' | 'MultiCurrency'>('All');
@@ -55,8 +58,7 @@ const CardsTab: React.FC<CardsTabProps> = ({ ownerKey = 'local', cards, subscrip
           available,
           currentBalance: card.currentBalance ?? 0,
           linkedCount: subscriptions.filter(sub => sub.cardId === card.id || sub.cardName === card.name).length,
-          currentPoints: pointsSummary.currentPoints,
-          krisflyerMiles: pointsSummary.krisflyerMiles,
+          pointsSummary,
           expiryStatus: getCardExpiryStatus(card),
         };
       })
@@ -69,8 +71,11 @@ const CardsTab: React.FC<CardsTabProps> = ({ ownerKey = 'local', cards, subscrip
   }, [cardRows, filter]);
 
   const totalMonthlySpend = filteredRows.reduce((sum, row) => sum + row.monthlySpend, 0);
-  const totalExchangeableMiles = cardRows.reduce((sum, row) => sum + row.krisflyerMiles, 0);
-  const totalPoints = cardRows.reduce((sum, row) => sum + row.currentPoints, 0);
+  // Each issuer's points are a different currency (UNI$, Citi Miles...), so they're only
+  // ever added up after converting to KrisFlyer miles.
+  const milesRows = cardRows.filter(row => row.card.rewardType !== 'Cashback' && row.pointsSummary.currentPoints > 0);
+  const totalMiles = milesRows.reduce((sum, row) => sum + row.pointsSummary.krisflyerMiles, 0);
+  const totalTransferableMiles = milesRows.reduce((sum, row) => sum + row.pointsSummary.transferableMiles, 0);
 
   return (
     <div className="desktop-layout cards-layout pb-24 animate-fade-in space-y-6">
@@ -87,25 +92,57 @@ const CardsTab: React.FC<CardsTabProps> = ({ ownerKey = 'local', cards, subscrip
       {view === 'board' ? <CardPlanningBoard key={ownerKey} owner={ownerKey} ownCards={cards} baseCurrency={baseCurrency} /> : view !== 'mine' ? <CreditCardMarket country={view} ownCardNames={baseCurrency === (view === 'sg' ? 'MYR' : 'SGD') ? [] : ownCardNames} /> : (<>
       <div className="cards-overview bg-gradient-to-br from-[#1f2a44] via-[#18233a] to-[#11182b] rounded-2xl border border-white/5 p-5 shadow-[0_20px_60px_-30px_rgba(59,130,246,0.45)] text-white">
         <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-2xl font-bold text-white">{formatAmount(totalMonthlySpend)} {baseCurrency}</h2>
-              <p className="text-xs text-white/70 mt-1">
-                Current month linked expenses across {filter === 'All' ? 'all cards' : `${filter.toLowerCase()} cards`}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                This month · {filter === 'All' ? 'all cards' : `${filter === 'MultiCurrency' ? 'multi-currency' : filter.toLowerCase()} cards`}
               </p>
-              <p className="text-xs text-white/70 mt-1">Points balance: {totalPoints.toFixed(0)}</p>
-              <p className="text-xs text-white/70 mt-1">
-                Exchangeable KrisFlyer miles: {totalExchangeableMiles.toFixed(0)}
-              </p>
+              <h2 className="mt-1 text-2xl font-bold tabular-nums text-white">{formatAmount(totalMonthlySpend)} {baseCurrency}</h2>
+              <p className="mt-0.5 text-xs text-white/60">Linked expenses and subscriptions</p>
             </div>
             <button
               onClick={onAddCard}
-              className="bg-primary text-white px-4 py-3 rounded-xl font-bold shadow-lg shadow-blue-500/20 flex items-center"
+              className="bg-primary text-white px-4 py-3 rounded-xl font-bold shadow-lg shadow-blue-500/20 flex shrink-0 items-center"
             >
               <Plus size={16} className="mr-2" />
               Add
             </button>
           </div>
+
+          {milesRows.length > 0 && (
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5">
+              <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+                <div>
+                  <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55"><Plane size={12} /> KrisFlyer miles</p>
+                  <p className="mt-1 text-xl font-bold tabular-nums text-white">{formatWhole(totalMiles)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-white/55">Transferable now</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-white/90">{formatWhole(totalTransferableMiles)}</p>
+                </div>
+              </div>
+              <div className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
+                {milesRows.map((row, index) => (
+                  <span key={row.card.id} className="h-full" style={{ width: `${(row.pointsSummary.krisflyerMiles / Math.max(totalMiles, 1)) * 100}%`, backgroundColor: MILES_COLORS[index % MILES_COLORS.length] }} />
+                ))}
+              </div>
+              <ul className="mt-3 space-y-1.5">
+                {milesRows.map((row, index) => (
+                  <li key={row.card.id} className="flex items-center justify-between gap-3 text-xs">
+                    <span className="flex min-w-0 items-center gap-2 text-white/80">
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: MILES_COLORS[index % MILES_COLORS.length] }} />
+                      <span className="truncate">{row.card.name}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-white/55">
+                      {formatWhole(row.pointsSummary.currentPoints)} {row.pointsSummary.pointsName}
+                      <ArrowRight size={11} />
+                      <span className="font-bold text-white">{formatWhole(row.pointsSummary.krisflyerMiles)} mi</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-2">
             {(['All', 'Debit', 'Credit', 'MultiCurrency'] as const).map(option => (
@@ -140,9 +177,11 @@ const CardsTab: React.FC<CardsTabProps> = ({ ownerKey = 'local', cards, subscrip
         </div>
       ) : (
         <div className="desktop-collection cards-collection space-y-3">
-          {filteredRows.map(({ card, monthlySpend, isCreditCard, limitOrBalance, debt, available, currentBalance, linkedCount, currentPoints, krisflyerMiles, expiryStatus }) => (
+          {filteredRows.map(({ card, monthlySpend, isCreditCard, limitOrBalance, debt, available, currentBalance, linkedCount, pointsSummary, expiryStatus }) => (
             (() => {
-              const milesSummary = getCardMilesSummary(card.name, cardBenefits);
+              const milesSummary = pointsSummary;
+              const block = pointsSummary.transferBlockPoints;
+              const blockProgress = block > 0 ? (block - pointsSummary.pointsToNextBlock) / block : 1;
               return (
             <div
               key={card.id}
@@ -252,37 +291,41 @@ const CardsTab: React.FC<CardsTabProps> = ({ ownerKey = 'local', cards, subscrip
 
               {card.rewardType !== 'Cashback' && milesSummary.benefits.length > 0 && (
                 <div className="mt-4 pt-4 border-t border-border/60">
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-[10px] uppercase tracking-wide text-secondary font-bold">Miles Benefits</p>
-                    <p className="text-[10px] text-secondary">Transfer ratio {milesSummary.transferLabel}</p>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-[10px] uppercase tracking-wide text-secondary font-bold">Miles</p>
+                    <p className="text-[10px] text-secondary">{milesSummary.pointsName} → KrisFlyer {milesSummary.transferLabel}</p>
                   </div>
-                  <div className="space-y-2">
-                    {milesSummary.benefits.map(benefit => (
-                      <div key={benefit.id} className="bg-background rounded-lg border border-border px-3 py-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-textMain truncate">{benefit.category}</p>
-                            <p className="text-[10px] text-secondary truncate">{benefit.title}</p>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <p className="text-xs font-bold text-textMain">{(benefit.earnRateMpd ?? 0).toFixed(1)} miles per SGD</p>
-                            <p className="text-[10px] text-secondary">
-                              {benefit.krisflyerTransferRatio ? `KrisFlyer ${benefit.krisflyerTransferRatio < 1 ? `1:${(1 / benefit.krisflyerTransferRatio).toFixed(0)}` : `${benefit.krisflyerTransferRatio.toFixed(1)}:1`}` : 'KrisFlyer 1:1'}
-                            </p>
-                          </div>
+                  <div className="rounded-xl border border-border bg-background p-3">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-secondary">{milesSummary.pointsName}</p>
+                        <p className="mt-0.5 text-lg font-bold tabular-nums text-textMain">{formatWhole(pointsSummary.currentPoints)}</p>
+                      </div>
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full border border-border text-secondary" aria-hidden="true"><ArrowRight size={12} /></span>
+                      <div className="min-w-0 text-right">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-secondary">KrisFlyer miles</p>
+                        <p className="mt-0.5 text-lg font-bold tabular-nums text-primary">{formatWhole(pointsSummary.krisflyerMiles)}</p>
+                      </div>
+                    </div>
+                    {block > 0 && pointsSummary.currentPoints > 0 && (
+                      <div className="mt-3">
+                        <div className="h-1.5 overflow-hidden rounded-full bg-border/60">
+                          <div className="h-full rounded-full bg-primary" style={{ width: `${blockProgress * 100}%` }} />
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-[10px] text-secondary">
+                          <span><span className="font-bold text-textMain">{formatWhole(pointsSummary.transferableMiles)}</span> miles transferable now</span>
+                          <span>{formatWhole(pointsSummary.pointsToNextBlock)} {milesSummary.pointsName} to next block of {formatWhole(block)}</span>
                         </div>
                       </div>
-                    ))}
+                    )}
                   </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2 text-[10px] text-secondary">
-                    <div className="rounded-lg bg-background border border-border px-3 py-2">
-                      <p className="uppercase font-bold">Points balance</p>
-                      <p className="text-sm font-semibold text-textMain mt-1">{currentPoints.toFixed(0)}</p>
-                    </div>
-                    <div className="rounded-lg bg-background border border-border px-3 py-2">
-                      <p className="uppercase font-bold">KrisFlyer miles</p>
-                      <p className="text-sm font-semibold text-textMain mt-1">{krisflyerMiles.toFixed(0)}</p>
-                    </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {milesSummary.benefits.map(benefit => (
+                      <span key={benefit.id} title={benefit.title} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1 text-[11px]">
+                        <span className="font-semibold text-textMain">{benefit.category}</span>
+                        <span className="tabular-nums text-secondary">{(benefit.earnRateMpd ?? 0).toFixed(1)} mpd</span>
+                      </span>
+                    ))}
                   </div>
                 </div>
               )}

@@ -586,9 +586,8 @@ const CardDetail: React.FC<CardDetailProps> = ({
                             </div>
 
                             <div className="mb-3 text-[10px] text-secondary">
-                                {milesSummary.transferLabel === '1:1'
-                                  ? '1 point = 1 KrisFlyer mile'
-                                  : `1 point = ${milesSummary.exchangeRate.toFixed(1)} KrisFlyer miles`}
+                                {milesSummary.pointsName} → KrisFlyer {milesSummary.transferLabel}
+                                {milesSummary.transferBlockPoints > 0 && ` · transfers in blocks of ${milesSummary.transferBlockPoints.toLocaleString('en-US')}`}
                             </div>
 
                             <div className="border-t border-border pt-4">
