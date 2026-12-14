@@ -183,13 +183,26 @@ export interface DueStatus {
 // Due dates run monthly on `paymentDay` from the first one after tracking starts. The Nth
 // payment logged covers the Nth due date, so paying early moves the next due date along, and a
 // due date with no payment to match it is overdue.
-// A statement card instead owes its statement balance by the first due day after the statement.
+// A statement card instead owes its statement balance by the statement's own due date when one
+// was entered (banks shift it some months), else by the first due day after the statement.
+const firstDueAfter = (start: number, day: number) => {
+  const sameMonth = addMonthsClamped(start, 0, day);
+  return sameMonth > start ? sameMonth : addMonthsClamped(start, 1, day);
+};
+
+// The due date a statement on `statementDate` gets from the loan's due day, if it has one.
+export const defaultStatementDue = (loan: Pick<Loan, 'paymentDay'>, statementDate: string): number | undefined =>
+  loan.paymentDay && statementDate ? firstDueAfter(dateKeyToUtc(statementDate), loan.paymentDay) : undefined;
+
 export const dueStatus = (loan: Loan, payments: LoanPayment[], asOf: number): DueStatus | null => {
-  if (!loan.paymentDay || loanStatus(loan, payments).cleared) return null;
-  const start = startingPoint(loan, payments).date;
-  let firstDue = addMonthsClamped(start, 0, loan.paymentDay);
-  if (firstDue <= start) firstDue = addMonthsClamped(start, 1, loan.paymentDay);
-  if (isStatementLoan(loan)) return { nextDue: firstDue, overdue: firstDue < asOf, behind: firstDue < asOf ? 1 : 0 };
+  if (loanStatus(loan, payments).cleared) return null;
+  const start = startingPoint(loan, payments);
+  if (isStatementLoan(loan)) {
+    const due = start.statement?.dueDate ? dateKeyToUtc(start.statement.dueDate) : loan.paymentDay ? firstDueAfter(start.date, loan.paymentDay) : undefined;
+    return due === undefined ? null : { nextDue: due, overdue: due < asOf, behind: due < asOf ? 1 : 0 };
+  }
+  if (!loan.paymentDay) return null;
+  const firstDue = firstDueAfter(start.date, loan.paymentDay);
   const paidCount = paymentsForLoan(loan, payments).length;
   const nextDue = addMonthsClamped(firstDue, paidCount, loan.paymentDay);
   let behind = 0;

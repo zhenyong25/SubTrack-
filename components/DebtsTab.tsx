@@ -9,6 +9,7 @@ import BankLogo from './BankLogo';
 import ReceivablesPanel from './ReceivablesPanel';
 import { dateKeyToUtc } from '../services/portfolioAnalyticsService';
 import {
+  defaultStatementDue,
   dueStatus,
   flatEquivalentRate,
   flatTotalInterest,
@@ -21,6 +22,7 @@ import {
   standardInstalment,
   DUE_SOON_DAYS,
   isLikelyNewStatement,
+  latestStatement,
   type DueStatus,
   type LoanStatus,
   type Projection,
@@ -33,6 +35,7 @@ interface DebtsTabProps {
   onSaveLoan: (loan: Loan) => void;
   onDeleteLoan: (loanId: string) => void;
   onAddPayment: (payment: LoanPayment) => void;
+  onUpdatePayment: (payment: LoanPayment) => void;
   onDeletePayment: (paymentId: string) => void;
   cards: PaymentCard[];
   cardStatements: AccountStatement[]; // statement files uploaded on the Cards tab
@@ -84,6 +87,17 @@ const SELECT_CLASS = `${INPUT_CLASS} [color-scheme:light] dark:[color-scheme:dar
 const LABEL_CLASS = 'block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1';
 
 const todayKey = () => new Date().toLocaleDateString('en-CA');
+const ordinal = (day: number) => {
+  const tens = day % 100;
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][day % 10] || 'th';
+  return `${day}${suffix}`;
+};
+const utcToKey = (timestamp: number) => new Date(timestamp).toISOString().slice(0, 10);
+// The due date a statement gets from the card's due day, as a date key ('' without one).
+const defaultDueKey = (loan: Loan, statementDate: string) => {
+  const due = defaultStatementDue(loan, statementDate);
+  return due === undefined ? '' : utcToKey(due);
+};
 const formatMoney = (value: number, currency: string) =>
   `${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
 // Loan dates are UTC midnights, so they're shown in UTC to keep the calendar day intact.
@@ -261,11 +275,14 @@ const Modal: React.FC<{ title: string; onClose: () => void; children: React.Reac
 // Tab
 // ---------------------------------------------------------------------------------------------
 
-const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSaveLoan, onDeleteLoan, onAddPayment, onDeletePayment, cards, cardStatements, focusCardId, onFocusHandled, focusLoanId, onLoanFocusHandled }) => {
+const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSaveLoan, onDeleteLoan, onAddPayment, onUpdatePayment, onDeletePayment, cards, cardStatements, focusCardId, onFocusHandled, focusLoanId, onLoanFocusHandled }) => {
   const [direction, setDirection] = useState<'owe' | 'collect' | 'all'>('all');
   React.useEffect(() => { if (focusCardId || focusLoanId) setDirection('owe'); }, [focusCardId, focusLoanId]);
   const [loanForm, setLoanForm] = useState<LoanFormState | null>(null);
-  const [paymentForm, setPaymentForm] = useState<{ loanId: string; entryType: LoanEntryType; date: string; amount: string; notes: string } | null>(null);
+  // dueDate (statements only) follows the statement date until it's changed by hand.
+  const [paymentForm, setPaymentForm] = useState<{ loanId: string; entryType: LoanEntryType; date: string; amount: string; notes: string; dueDate: string; dueTouched: boolean } | null>(null);
+  // Changing the due date of the statement a card is counting down.
+  const [dueEdit, setDueEdit] = useState<{ statement: LoanPayment; loan: Loan; date: string } | null>(null);
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
   const [extraPayment, setExtraPayment] = useState('');
   const [showAllSchedule, setShowAllSchedule] = useState(false);
@@ -367,18 +384,41 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
       ? (view.status.outstanding > 0 ? view.status.outstanding.toFixed(2) : '')
       : view.instalment ? Math.min(view.instalment, view.status.outstanding).toFixed(2) : '',
     notes: '',
+    dueDate: '',
+    dueTouched: false,
   });
   // A linked card's statement date defaults to when its latest statement closed; an uploaded
   // statement file lends its period as the note.
   const openStatement = (view: LoanView, upload?: AccountStatement) => {
     const statementDay = linkedCard(view.loan)?.statementDay;
+    const date = statementDay ? utcToKey(latestMonthlyDate(statementDay, asOf)) : todayKey();
     setPaymentForm({
       loanId: view.loan.id,
       entryType: 'statement',
-      date: statementDay ? new Date(latestMonthlyDate(statementDay, asOf)).toISOString().slice(0, 10) : todayKey(),
+      date,
       amount: '',
       notes: upload?.statementPeriod || '',
+      dueDate: defaultDueKey(view.loan, date),
+      dueTouched: false,
     });
+  };
+
+  // The statement being counted down, so its due date can be changed.
+  const openDueEdit = (view: LoanView) => {
+    const statement = latestStatement(view.loan, payments);
+    if (!statement) return;
+    setDueEdit({ statement, loan: view.loan, date: statement.dueDate || defaultDueKey(view.loan, statement.paymentDate) });
+  };
+
+  // Only a due date that differs from the card's usual due day is stored, so changing the due day
+  // later still moves statements that never had their own.
+  const ownDueDate = (loan: Loan, statementDate: string, dueDate: string) =>
+    dueDate && dueDate !== defaultDueKey(loan, statementDate) ? dueDate : undefined;
+
+  const saveDueEdit = () => {
+    if (!dueEdit) return;
+    onUpdatePayment({ ...dueEdit.statement, dueDate: ownDueDate(dueEdit.loan, dueEdit.statement.paymentDate, dueEdit.date) });
+    setDueEdit(null);
   };
 
   const saveLoanForm = () => {
@@ -399,6 +439,9 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
       entryType: paymentForm.entryType,
       paymentDate: paymentForm.date,
       amount: Number(paymentForm.amount),
+      dueDate: paymentForm.entryType === 'statement' && paymentLoan
+        ? ownDueDate(paymentLoan.loan, paymentForm.date, paymentForm.dueDate)
+        : undefined,
       notes: paymentForm.notes.trim() || undefined,
       // Orders same-day entries, e.g. a payment logged right after that day's statement.
       createdAt: new Date().toISOString(),
@@ -517,6 +560,11 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
             <dd className={`mt-1 flex items-center gap-1 text-xs font-bold ${due && isDueSoon(due, asOf) ? 'text-red-500' : 'text-textMain'}`}>
               {due && isDueSoon(due, asOf) && <AlertTriangle size={12} className="shrink-0" />}
               {status.cleared ? (statementCard ? 'Nothing due' : '—') : due ? `${formatDate(due.nextDue)}${due.overdue ? ' (overdue)' : ''}` : 'No due day set'}
+              {statementCard && !status.cleared && status.statement && (
+                <button type="button" onClick={() => openDueEdit(view)} className="ml-auto rounded p-0.5 text-secondary hover:text-primary" aria-label="Change this statement's due date" title="Change this statement's due date">
+                  <Pencil size={11} />
+                </button>
+              )}
             </dd>
           </div>
           {statementCard ? (
@@ -1024,6 +1072,24 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
         </Modal>
       )}
 
+      {dueEdit && (
+        <Modal title={`Due date · ${dueEdit.loan.name}`} onClose={() => setDueEdit(null)}>
+          <div>
+            <label className={LABEL_CLASS} htmlFor="statement-due">Payment due for the {formatDate(dateKeyToUtc(dueEdit.statement.paymentDate))} statement</label>
+            <input id="statement-due" type="date" autoFocus min={dueEdit.statement.paymentDate} value={dueEdit.date} onChange={event => setDueEdit({ ...dueEdit, date: event.target.value })} className={`${SELECT_CLASS} h-12 min-w-0`} />
+            <p className="mt-1 text-[10px] text-secondary">Only this statement changes. Later statements still use the card's due day{dueEdit.loan.paymentDay ? ` (${ordinal(dueEdit.loan.paymentDay)})` : ''}.</p>
+          </div>
+          {dueEdit.loan.paymentDay && dueEdit.date !== defaultDueKey(dueEdit.loan, dueEdit.statement.paymentDate) && (
+            <button type="button" onClick={() => setDueEdit({ ...dueEdit, date: defaultDueKey(dueEdit.loan, dueEdit.statement.paymentDate) })} className="text-xs font-bold text-primary">
+              Reset to the usual due day
+            </button>
+          )}
+          <button type="button" onClick={saveDueEdit} disabled={!dueEdit.date && !dueEdit.loan.paymentDay} className="w-full rounded-xl bg-primary py-3 text-sm font-bold text-white shadow-lg disabled:opacity-40">
+            Save due date
+          </button>
+        </Modal>
+      )}
+
       {paymentForm && paymentLoan && (
         <Modal title={`${paymentForm.entryType === 'statement' ? 'New statement' : 'Log payment'} · ${paymentLoan.loan.name}`} onClose={() => setPaymentForm(null)}>
           <div className="grid grid-cols-2 gap-3">
@@ -1033,9 +1099,20 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
             </div>
             <div>
               <label className={LABEL_CLASS} htmlFor="payment-date">{paymentForm.entryType === 'statement' ? 'Statement date' : 'Paid on'}</label>
-              <input id="payment-date" type="date" value={paymentForm.date} onChange={event => setPaymentForm({ ...paymentForm, date: event.target.value })} className={`${SELECT_CLASS} h-12 min-w-0`} />
+              <input id="payment-date" type="date" value={paymentForm.date} onChange={event => setPaymentForm({ ...paymentForm, date: event.target.value, dueDate: paymentForm.dueTouched ? paymentForm.dueDate : defaultDueKey(paymentLoan.loan, event.target.value) })} className={`${SELECT_CLASS} h-12 min-w-0`} />
             </div>
           </div>
+          {paymentForm.entryType === 'statement' && (
+            <div>
+              <label className={LABEL_CLASS} htmlFor="payment-due">Payment due</label>
+              <input id="payment-due" type="date" min={paymentForm.date} value={paymentForm.dueDate} onChange={event => setPaymentForm({ ...paymentForm, dueDate: event.target.value, dueTouched: true })} className={`${SELECT_CLASS} h-12 min-w-0`} />
+              <p className="mt-1 text-[10px] text-secondary">
+                {paymentLoan.loan.paymentDay
+                  ? `Filled in from the card's due day (${ordinal(paymentLoan.loan.paymentDay)}). Change it if the bank moved it this month.`
+                  : 'Optional. Set a due day on the card to fill this in each month.'}
+              </p>
+            </div>
+          )}
           <div>
             <label className={LABEL_CLASS} htmlFor="payment-notes">Notes</label>
             <input id="payment-notes" type="text" value={paymentForm.notes} onChange={event => setPaymentForm({ ...paymentForm, notes: event.target.value })} placeholder={paymentForm.entryType === 'statement' ? 'Optional, e.g. Nov statement' : 'Optional, e.g. extra payment'} className={INPUT_CLASS} />

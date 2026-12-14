@@ -455,6 +455,9 @@ export interface LoanPayment {
   entryType?: LoanEntryType; // absent = 'payment'
   paymentDate: string; // ISO date string
   amount: number;
+  // Statements only: when this statement must be paid, when it differs from the loan's usual
+  // due day. Absent = the first paymentDay after the statement date.
+  dueDate?: string;
   notes?: string;
   createdAt?: string;
 }

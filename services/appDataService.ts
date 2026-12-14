@@ -521,6 +521,7 @@ type LoanPaymentRow = {
   entry_type?: LoanEntryType | null; // absent until the updated supabase_loans_schema.sql is run
   payment_date: string;
   amount: number;
+  due_date?: string | null; // absent until the updated supabase_loans_schema.sql is run
   notes: string | null;
   created_at?: string;
 };
@@ -591,10 +592,13 @@ const mapLoanPaymentRow = (row: LoanPaymentRow): LoanPayment => ({
   entryType: row.entry_type === 'statement' ? 'statement' : 'payment',
   paymentDate: dateOnly(row.payment_date),
   amount: Number(row.amount),
+  dueDate: row.due_date ? dateOnly(row.due_date) : undefined,
   notes: row.notes || undefined,
   createdAt: row.created_at,
 });
 
+// due_date is only sent when set, so saving keeps working on a database without the column
+// until a statement actually needs one.
 const mapLoanPaymentToRow = (payment: LoanPayment, userId: string) => ({
   id: payment.id,
   user_id: userId,
@@ -602,6 +606,7 @@ const mapLoanPaymentToRow = (payment: LoanPayment, userId: string) => ({
   entry_type: payment.entryType ?? 'payment',
   payment_date: dateOnly(payment.paymentDate),
   amount: payment.amount,
+  ...(payment.dueDate ? { due_date: dateOnly(payment.dueDate) } : {}),
   notes: payment.notes || null,
 });
 
@@ -1944,7 +1949,7 @@ export const saveLoans = async (loans: Loan[]) => {
 export const saveLoanPayments = async (payments: LoanPayment[]) => {
   writeLocalJson(LOAN_PAYMENTS_STORAGE_KEY, payments);
   const failure = await replaceUserRows('loan_payments', payments, mapLoanPaymentToRow);
-  return failure?.includes('entry_type')
+  return failure?.includes('entry_type') || failure?.includes('due_date')
     ? 'card statements need the database update - run supabase_loans_schema.sql again in Supabase'
     : failure;
 };

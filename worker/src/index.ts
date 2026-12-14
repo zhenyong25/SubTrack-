@@ -163,6 +163,7 @@ async function loadReminders(env: Env, userId: string, today: string, leadDays: 
   }) as Loan);
   const paymentList = payments.map(row => ({
     id: row.id, loanId: row.loan_id, entryType: row.entry_type === 'statement' ? 'statement' : 'payment', paymentDate: day(row.payment_date), amount: Number(row.amount),
+    dueDate: row.due_date ? day(row.due_date) : undefined,
   }) as LoanPayment);
   return buildSmartReminders({ today, days: leadDays, subscriptions, loans: loanList, payments: paymentList, goals: [], entries: [] }).reminders;
 }

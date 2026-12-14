@@ -895,6 +895,12 @@ function App() {
     void saveLoanPayments(updated).then(failure => failure ? reportSyncFailure(failure) : showToast('Payment logged.'));
   };
 
+  const handleUpdateLoanPayment = (payment: LoanPayment) => {
+    const updated = loanPayments.map(existing => (existing.id === payment.id ? payment : existing));
+    setLoanPayments(updated);
+    void saveLoanPayments(updated).then(failure => failure ? reportSyncFailure(failure) : showToast('Saved.'));
+  };
+
   const handleDeleteLoanPayment = (paymentId: string) => {
     const updated = loanPayments.filter(payment => payment.id !== paymentId);
     setLoanPayments(updated);
@@ -1530,6 +1536,7 @@ function App() {
                 onSaveLoan={handleSaveLoan}
                 onDeleteLoan={handleDeleteLoan}
                 onAddPayment={handleAddLoanPayment}
+                onUpdatePayment={handleUpdateLoanPayment}
                 onDeletePayment={handleDeleteLoanPayment}
                 cards={cards}
                 cardStatements={accountStatements.filter(statement => statement.accountKind === 'Card')}
