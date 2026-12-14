@@ -10,7 +10,6 @@ import {
   EyeOff,
   FileQuestion,
   GitCompare,
-  ListFilter,
   Loader2,
   Plus,
   ReceiptText,
@@ -516,6 +515,101 @@ const DiffRowView: React.FC<DiffRowViewProps> = ({
     }
   };
 
+  const formatMoney = (sign: string, currency: string, amount: number) => `${sign}${getCurrencySymbol(currency)}${amount.toFixed(2)}`;
+  const amountText = row.statementTxn
+    ? formatMoney(isCredit ? '+' : '', row.statementTxn.currency, row.statementTxn.amount)
+    : matchedRecord
+      ? formatMoney(row.income ? '+' : '', matchedRecord.currency, matchedRecord.amount)
+      : '';
+  const statementName = row.statementTxn?.description ?? '';
+  const recordedNameDiffers = !!matchedRecord && !!row.statementTxn
+    && matchedRecord.name.trim().toLowerCase() !== statementName.trim().toLowerCase();
+  const recordedDateDiffers = !!matchedRecord && !!row.statementTxn
+    && matchedRecord.date.slice(0, 10) !== row.statementTxn.transactionDate.slice(0, 10);
+  const categoryColor = row.expense?.color || row.income?.color || (matchedRecord ? getExpenseCategoryColor(matchedRecord.category) : undefined);
+
+  const unlinkedNotice = row.matchedViaUnlinkedExpense && (
+    <div className="mx-3.5 mb-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl bg-background/70 px-3 py-2 text-[11px] text-secondary sm:mx-4">
+      <AlertTriangle size={12} className="shrink-0 text-amber-500" />
+      <span>Matched by date and amount, but not linked to this card.</span>
+      <button
+        type="button"
+        onClick={handleLinkToCard}
+        disabled={isLinking}
+        className="font-bold text-primary disabled:opacity-60"
+      >
+        {isLinking ? 'Linking...' : 'Link now'}
+      </button>
+    </div>
+  );
+
+  const categoryEditor = isEditingCategory && (
+    <div className="space-y-2 border-t border-border px-3.5 py-3 sm:px-4">
+      {row.income ? (
+        <InlineIncomeCategoryPicker value={editCategory} onChange={setEditCategory} />
+      ) : (
+        <InlineCategoryPicker value={editCategory} onChange={setEditCategory} />
+      )}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleConfirmEdit}
+          disabled={isSaving}
+          className="bg-primary text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 disabled:opacity-60"
+        >
+          {isSaving ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+          Save category
+        </button>
+        <button type="button" onClick={onCancelEditCategory} disabled={isSaving} className="text-secondary text-xs px-1">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+
+  // Matched lines need no action, and the statement and the record usually say the same
+  // thing - show them as one compact line and only call out what actually differs.
+  if (row.type === 'matched') {
+    return (
+      <article className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+        <div className="flex items-start gap-3 px-3.5 py-3 sm:px-4">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" title={status.detail}>
+            <CheckCircle2 size={15} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="line-clamp-2 break-words text-sm font-bold leading-snug text-textMain" title={statementName || matchedRecord?.name}>
+              {statementName || matchedRecord?.name}
+            </p>
+            {recordedNameDiffers && (
+              <p className="mt-0.5 truncate text-[11px] text-secondary" title={matchedRecord!.name}>Recorded as “{matchedRecord!.name}”</p>
+            )}
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-secondary">
+              <span>{formatDate(row.date)}</span>
+              {recordedDateDiffers && <span>· recorded {formatDate(matchedRecord!.date)}</span>}
+              {matchedRecord && (
+                <button
+                  type="button"
+                  onClick={onStartEditCategory}
+                  disabled={isEditingCategory}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-1.5 py-0.5 font-semibold text-textMain transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-60"
+                  aria-label={`Change category, currently ${matchedRecord.category}`}
+                  title="Change category"
+                >
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: categoryColor }} />
+                  {matchedRecord.category}
+                  <Edit3 size={10} className="opacity-60" />
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="shrink-0 text-sm font-bold tabular-nums text-textMain">{amountText}</p>
+        </div>
+        {unlinkedNotice}
+        {categoryEditor}
+      </article>
+    );
+  }
+
   return (
     <article className={`overflow-hidden rounded-2xl border shadow-sm ${borderClass} ${bgClass}`}>
       <div className="flex items-center justify-between gap-3 border-b border-current/10 px-3.5 py-2.5 sm:px-4">
@@ -528,22 +622,19 @@ const DiffRowView: React.FC<DiffRowViewProps> = ({
             <p className="truncate text-[10px] text-secondary">{status.detail}</p>
           </div>
         </div>
-        <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${status.badgeClass}`}>
-          {formatDate(row.date)}
-        </span>
+        <div className="shrink-0 text-right">
+          <p className={`text-sm font-bold tabular-nums ${isCredit ? 'text-emerald-600 dark:text-emerald-400' : 'text-textMain'}`}>{amountText}</p>
+          <p className="text-[10px] text-secondary">{formatDate(row.date)}</p>
+        </div>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)] gap-1 px-3.5 py-3.5 sm:grid-cols-[minmax(0,1fr)_40px_minmax(0,1fr)] sm:gap-2 sm:px-4">
+      <div className="grid grid-cols-1 gap-3 px-3.5 py-3.5 sm:grid-cols-[minmax(0,1fr)_40px_minmax(0,1fr)] sm:gap-2 sm:px-4">
         <div className="min-w-0">
-          <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-secondary"><ReceiptText size={12} /> Statement</p>
+          <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-secondary"><ReceiptText size={12} /> Statement</p>
           {row.statementTxn ? (
             <>
-              <p className="truncate text-sm font-bold text-textMain" title={row.statementTxn.description}>{row.statementTxn.description}</p>
-              <p className="mt-1.5 text-[11px] text-secondary">
-                {formatDate(row.statementTxn.transactionDate)} · {row.statementTxn.direction === 'credit' ? '+' : ''}
-                {getCurrencySymbol(row.statementTxn.currency)}
-                {row.statementTxn.amount.toFixed(2)}
-              </p>
+              <p className="line-clamp-2 break-words text-sm font-bold leading-snug text-textMain" title={row.statementTxn.description}>{row.statementTxn.description}</p>
+              <p className="mt-1 text-[11px] text-secondary">{formatDate(row.statementTxn.transactionDate)}</p>
             </>
           ) : (
             <div className="flex min-h-10 items-center gap-2 rounded-lg border border-dashed border-current/20 px-2.5 text-xs text-secondary">
@@ -551,44 +642,17 @@ const DiffRowView: React.FC<DiffRowViewProps> = ({
             </div>
           )}
         </div>
-        <div className="flex items-center justify-center text-secondary/60" aria-hidden="true">
+        <div className="hidden items-center justify-center text-secondary/60 sm:flex" aria-hidden="true">
           <span className="flex h-6 w-6 items-center justify-center rounded-full border border-current/20 bg-background/70"><ArrowRight size={12} /></span>
         </div>
         <div className="min-w-0">
-          <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-secondary"><WalletCards size={12} /> {row.income ? 'Income' : 'SubTrack'}</p>
+          <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-secondary"><WalletCards size={12} /> {row.income ? 'Income' : 'SubTrack'}</p>
           {matchedRecord ? (
             <>
-              <p className="truncate text-sm font-bold text-textMain" title={matchedRecord.name}>{matchedRecord.name}</p>
-              <div className="mt-1.5 flex items-center gap-1.5">
-                <p className="text-[11px] text-secondary">
-                  {formatDate(matchedRecord.date)} · {row.income ? '+' : ''}{getCurrencySymbol(matchedRecord.currency)}
-                  {matchedRecord.amount.toFixed(2)} · {matchedRecord.category}
-                </p>
-                {row.type === 'matched' && !isEditingCategory && (
-                  <button
-                    type="button"
-                    onClick={onStartEditCategory}
-                    className="shrink-0 rounded p-0.5 text-secondary transition-colors hover:bg-primary/10 hover:text-primary"
-                    aria-label="Edit category"
-                    title="Edit category"
-                  >
-                    <Edit3 size={11} />
-                  </button>
-                )}
-              </div>
-              {row.matchedViaUnlinkedExpense && (
-                <div className="mt-2 rounded-lg bg-background/60 p-2 text-[10px] text-secondary">
-                  <span>Matched by date and amount, but not linked to a card. </span>
-                  <button
-                    type="button"
-                    onClick={handleLinkToCard}
-                    disabled={isLinking}
-                    className="font-bold text-primary disabled:opacity-60"
-                  >
-                    {isLinking ? 'Linking...' : 'Link now'}
-                  </button>
-                </div>
-              )}
+              <p className="line-clamp-2 break-words text-sm font-bold leading-snug text-textMain" title={matchedRecord.name}>{matchedRecord.name}</p>
+              <p className="mt-1 text-[11px] text-secondary">
+                {formatDate(matchedRecord.date)} · {matchedRecord.category}
+              </p>
             </>
           ) : (
             <div className="flex min-h-10 items-center gap-2 rounded-lg border border-dashed border-current/20 px-2.5 text-xs text-secondary">
@@ -602,34 +666,6 @@ const DiffRowView: React.FC<DiffRowViewProps> = ({
         <div className="mx-3.5 mb-3 flex items-start gap-2 rounded-xl bg-purple-100/70 p-2.5 text-[11px] text-purple-700 dark:bg-purple-400/10 dark:text-purple-300 sm:mx-4">
           <AlertTriangle size={14} className="mt-0.5 shrink-0" />
           <p><span className="font-bold">Check before adding.</span> This looks like your “{row.subscriptionMatch!.name}” subscription and may already be included in card spend.</p>
-        </div>
-      )}
-
-      {row.type === 'matched' && (
-        <div className={isEditingCategory ? 'border-t border-current/10 px-3.5 py-3 sm:px-4' : ''}>
-          {isEditingCategory && (
-            <div className="space-y-2">
-              {row.income ? (
-                <InlineIncomeCategoryPicker value={editCategory} onChange={setEditCategory} />
-              ) : (
-                <InlineCategoryPicker value={editCategory} onChange={setEditCategory} />
-              )}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleConfirmEdit}
-                  disabled={isSaving}
-                  className="bg-primary text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 disabled:opacity-60"
-                >
-                  {isSaving ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-                  Save category
-                </button>
-                <button type="button" onClick={onCancelEditCategory} disabled={isSaving} className="text-secondary text-xs px-1">
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -777,22 +813,102 @@ const StatementReconcilePanel: React.FC<StatementReconcilePanelProps> = ({
     return rows.filter(r => r.type === activeFilter);
   }, [rows, activeFilter]);
 
-  const activeFilterLabel: Record<FilterKey, string> = {
-    all: 'All transactions',
-    matched: 'Matched',
-    missing: 'Needs recording',
-    subscription: 'Possible duplicates',
-    extra: 'Recorded only',
-  };
+  const attentionCount = summary.missing + summary.subscription + summary.extra;
+  const matchedPercent = rows.length ? Math.round((summary.matched / rows.length) * 100) : 0;
+  // Ordered by how much action each status asks for; matched lines go last.
+  const filterOptions: { key: FilterKey; label: string; count: number; dot: string }[] = [
+    { key: 'all', label: 'All', count: rows.length, dot: '' },
+    { key: 'missing', label: 'Needs recording', count: summary.missing, dot: 'bg-amber-500' },
+    { key: 'subscription', label: 'Possible duplicate', count: summary.subscription, dot: 'bg-purple-500' },
+    { key: 'extra', label: 'Recorded only', count: summary.extra, dot: 'bg-sky-500' },
+    { key: 'matched', label: 'Matched', count: summary.matched, dot: 'bg-emerald-500' },
+  ];
+  const attentionRows = useMemo(() => rows.filter(r => r.type !== 'matched'), [rows]);
+  const matchedRows = useMemo(() => rows.filter(r => r.type === 'matched'), [rows]);
 
   const toggleFilter = (key: FilterKey) => {
-    setActiveFilter(prev => (prev === key ? 'all' : key));
+    setActiveFilter(prev => (prev === key && key !== 'all' ? 'all' : key));
   };
 
-  const filterTileClass = (key: FilterKey) =>
-    `group relative overflow-hidden rounded-2xl border bg-surface p-3 text-left shadow-sm transition-all active:scale-[0.98] ${
-      activeFilter === key ? 'border-primary ring-2 ring-primary/20' : 'border-border hover:-translate-y-0.5 hover:border-primary/40'
-    }`;
+  const renderRow = (row: DiffRow) => {
+    const key = row.type === 'extra' ? `extra-${row.expense!.id}` : row.statementTxn!.id;
+    const isMissing = row.type === 'missing';
+    const isMatched = row.type === 'matched';
+    const matchedRecordId = row.expense?.id ?? row.income?.id ?? null;
+    return (
+      <DiffRowView
+        key={key}
+        row={row}
+        isAdding={isMissing && addingRowId === row.statementTxn!.id}
+        isEditingCategory={isMatched && matchedRecordId !== null && editingCategoryRecordId === matchedRecordId}
+        onStartAdd={() => isMissing && setAddingRowId(row.statementTxn!.id)}
+        onCancelAdd={() => setAddingRowId(null)}
+        onConfirmAdd={async (name, category, color) => {
+          if (!isMissing) return;
+          const txn = row.statementTxn!;
+          if (txn.direction === 'credit') {
+            // No FK column links a statement row to an Income (only to
+            // expenses), so there's nothing to persist here beyond the Income
+            // itself - the row flips to "matched" once the heuristic in
+            // buildDiffRows finds it by date/amount/currency on next render.
+            await onAddIncome({
+              name,
+              amount: txn.amount,
+              currency: txn.currency,
+              incomeType: IncomeKind.Active,
+              incomeMode: 'One-time',
+              incomeCycle: IncomeCycle.Monthly,
+              firstIncomeDate: txn.transactionDate,
+              nextIncomeDate: txn.transactionDate,
+              incomeDate: txn.transactionDate,
+              category,
+              color,
+              notes: `Imported from ${statement.fileName}`,
+              status: 'Active',
+            });
+            setAddingRowId(null);
+            return;
+          }
+          const created = await onAddExpense({
+            name,
+            amount: txn.amount,
+            currency: txn.currency,
+            expenseDate: txn.transactionDate,
+            category,
+            color,
+            linkedCardId: card.id,
+            linkedCardName: card.name,
+            notes: `Imported from ${statement.fileName}`,
+          });
+          await markStatementTransactionMatched(txn.id, created.id);
+          setTransactions(prev => prev.map(t => (t.id === txn.id ? { ...t, matchedExpenseId: created.id } : t)));
+          setAddingRowId(null);
+        }}
+        onStartEditCategory={() => isMatched && matchedRecordId !== null && setEditingCategoryRecordId(matchedRecordId)}
+        onCancelEditCategory={() => setEditingCategoryRecordId(null)}
+        onConfirmEditCategory={async (category, color) => {
+          if (!isMatched) return;
+          if (row.income) {
+            await onUpdateIncome({ ...row.income, category, color });
+          } else {
+            await onUpdateExpense({ ...row.expense!, category, color });
+          }
+          setEditingCategoryRecordId(null);
+        }}
+        onLinkToCard={async () => {
+          if (!isMatched || !row.expense) return;
+          await onUpdateExpense({ ...row.expense, linkedCardId: card.id, linkedCardName: card.name });
+        }}
+        onDismiss={async () => {
+          if (!isMissing) return;
+          const txn = row.statementTxn!;
+          await markStatementTransactionDismissed(txn.id, true);
+          setTransactions(prev => prev.map(t => (t.id === txn.id ? { ...t, dismissed: true } : t)));
+          setAddingRowId(prev => (prev === txn.id ? null : prev));
+        }}
+      />
+    );
+  };
 
   return (
     <div className="fixed inset-0 bg-background z-[60] flex flex-col overflow-hidden animate-slide-up">
@@ -855,38 +971,55 @@ const StatementReconcilePanel: React.FC<StatementReconcilePanelProps> = ({
           </div>
         ) : (
           <>
-            <div className="mb-3 flex items-end justify-between gap-3">
-              <div>
-                <p className="text-sm font-bold text-textMain">Review transactions</p>
-                <p className="text-[11px] text-secondary">Select a status to narrow the list.</p>
+            <section className="mb-4 rounded-2xl border border-border bg-surface p-4 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-textMain">Review transactions</p>
+                  <p className="mt-0.5 text-[11px] text-secondary">
+                    {attentionCount === 0
+                      ? 'Everything on this statement is accounted for.'
+                      : `${attentionCount} of ${rows.length} ${attentionCount === 1 ? 'needs' : 'need'} your attention`}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-xl font-black leading-none tabular-nums text-textMain">{matchedPercent}%</p>
+                  <p className="mt-1 text-[10px] font-bold uppercase tracking-wider text-secondary">Matched</p>
+                </div>
               </div>
-              {activeFilter !== 'all' && (
-                <button type="button" onClick={() => setActiveFilter('all')} className="shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-primary hover:bg-primary/10">
-                  Clear filter
-                </button>
-              )}
-            </div>
-            <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <button type="button" onClick={() => toggleFilter('matched')} aria-pressed={activeFilter === 'matched'} className={filterTileClass('matched')}>
-                <span className="mb-3 flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-500"><CheckCircle2 size={17} /></span>
-                <p className="text-xl font-black leading-none text-textMain">{summary.matched}</p>
-                <p className="mt-1 text-[11px] font-bold text-secondary">Matched</p>
-              </button>
-              <button type="button" onClick={() => toggleFilter('missing')} aria-pressed={activeFilter === 'missing'} className={filterTileClass('missing')}>
-                <span className="mb-3 flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-500"><AlertCircle size={17} /></span>
-                <p className="text-xl font-black leading-none text-textMain">{summary.missing}</p>
-                <p className="mt-1 text-[11px] font-bold text-secondary">Needs recording</p>
-              </button>
-              <button type="button" onClick={() => toggleFilter('subscription')} aria-pressed={activeFilter === 'subscription'} className={filterTileClass('subscription')}>
-                <span className="mb-3 flex h-8 w-8 items-center justify-center rounded-xl bg-purple-500/10 text-purple-500"><Copy size={17} /></span>
-                <p className="text-xl font-black leading-none text-textMain">{summary.subscription}</p>
-                <p className="mt-1 text-[11px] font-bold text-secondary">Possible duplicate</p>
-              </button>
-              <button type="button" onClick={() => toggleFilter('extra')} aria-pressed={activeFilter === 'extra'} className={filterTileClass('extra')}>
-                <span className="mb-3 flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/10 text-sky-500"><FileQuestion size={17} /></span>
-                <p className="text-xl font-black leading-none text-textMain">{summary.extra}</p>
-                <p className="mt-1 text-[11px] font-bold text-secondary">Recorded only</p>
-              </button>
+              <div
+                className="mt-3 flex h-2 gap-0.5 overflow-hidden rounded-full bg-background"
+                role="img"
+                aria-label={filterOptions.filter(o => o.key !== 'all').map(o => `${o.count} ${o.label.toLowerCase()}`).join(', ')}
+              >
+                {filterOptions.filter(o => o.key !== 'all' && o.count > 0).map(o => (
+                  <span key={o.key} className={`h-full ${o.dot}`} style={{ width: `${(o.count / Math.max(rows.length, 1)) * 100}%` }} />
+                ))}
+              </div>
+            </section>
+
+            <div className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Filter by status">
+              {filterOptions.map(o => {
+                const isActive = activeFilter === o.key;
+                const isEmpty = o.count === 0 && o.key !== 'all';
+                return (
+                  <button
+                    key={o.key}
+                    type="button"
+                    onClick={() => toggleFilter(o.key)}
+                    aria-pressed={isActive}
+                    disabled={isEmpty && !isActive}
+                    className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors disabled:cursor-default disabled:opacity-45 ${
+                      isActive
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-border bg-surface text-secondary hover:border-primary/40 hover:text-textMain'
+                    }`}
+                  >
+                    {o.key !== 'all' && <span className={`h-2 w-2 rounded-full ${o.dot}`} aria-hidden="true" />}
+                    {o.label}
+                    <span className={`rounded-full px-1.5 text-[10px] tabular-nums ${isActive ? 'bg-primary/15' : 'bg-background'}`}>{o.count}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {parseTruncated && (
@@ -901,104 +1034,29 @@ const StatementReconcilePanel: React.FC<StatementReconcilePanelProps> = ({
               </p>
             )}
 
-            <div className="mb-2.5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-textMain">
-                <ListFilter size={14} className="text-secondary" />
-                {activeFilterLabel[activeFilter]}
-              </div>
-              <span className="rounded-full bg-surface px-2.5 py-1 text-[10px] font-bold text-secondary">
-                {visibleRows.length} {visibleRows.length === 1 ? 'item' : 'items'}
-              </span>
-            </div>
-
             {visibleRows.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-border bg-surface px-6 py-10 text-center">
                 <CheckCircle2 size={24} className="mx-auto mb-2 text-emerald-500" />
                 <p className="text-sm font-bold text-textMain">Nothing to review here</p>
                 <p className="mt-1 text-xs text-secondary">Choose another status to keep reconciling.</p>
               </div>
-            ) : (
-              <div className="space-y-3">
-                {visibleRows.map(row => {
-                  const key = row.type === 'extra' ? `extra-${row.expense!.id}` : row.statementTxn!.id;
-                  const isMissing = row.type === 'missing';
-                  const isMatched = row.type === 'matched';
-                  const matchedRecordId = row.expense?.id ?? row.income?.id ?? null;
-                  return (
-                    <DiffRowView
-                      key={key}
-                      row={row}
-                      isAdding={isMissing && addingRowId === row.statementTxn!.id}
-                      isEditingCategory={isMatched && matchedRecordId !== null && editingCategoryRecordId === matchedRecordId}
-                      onStartAdd={() => isMissing && setAddingRowId(row.statementTxn!.id)}
-                      onCancelAdd={() => setAddingRowId(null)}
-                      onConfirmAdd={async (name, category, color) => {
-                        if (!isMissing) return;
-                        const txn = row.statementTxn!;
-                        if (txn.direction === 'credit') {
-                          // No FK column links a statement row to an Income (only to
-                          // expenses), so there's nothing to persist here beyond the Income
-                          // itself - the row flips to "matched" once the heuristic in
-                          // buildDiffRows finds it by date/amount/currency on next render.
-                          await onAddIncome({
-                            name,
-                            amount: txn.amount,
-                            currency: txn.currency,
-                            incomeType: IncomeKind.Active,
-                            incomeMode: 'One-time',
-                            incomeCycle: IncomeCycle.Monthly,
-                            firstIncomeDate: txn.transactionDate,
-                            nextIncomeDate: txn.transactionDate,
-                            incomeDate: txn.transactionDate,
-                            category,
-                            color,
-                            notes: `Imported from ${statement.fileName}`,
-                            status: 'Active',
-                          });
-                          setAddingRowId(null);
-                          return;
-                        }
-                        const created = await onAddExpense({
-                          name,
-                          amount: txn.amount,
-                          currency: txn.currency,
-                          expenseDate: txn.transactionDate,
-                          category,
-                          color,
-                          linkedCardId: card.id,
-                          linkedCardName: card.name,
-                          notes: `Imported from ${statement.fileName}`,
-                        });
-                        await markStatementTransactionMatched(txn.id, created.id);
-                        setTransactions(prev => prev.map(t => (t.id === txn.id ? { ...t, matchedExpenseId: created.id } : t)));
-                        setAddingRowId(null);
-                      }}
-                      onStartEditCategory={() => isMatched && matchedRecordId !== null && setEditingCategoryRecordId(matchedRecordId)}
-                      onCancelEditCategory={() => setEditingCategoryRecordId(null)}
-                      onConfirmEditCategory={async (category, color) => {
-                        if (!isMatched) return;
-                        if (row.income) {
-                          await onUpdateIncome({ ...row.income, category, color });
-                        } else {
-                          await onUpdateExpense({ ...row.expense!, category, color });
-                        }
-                        setEditingCategoryRecordId(null);
-                      }}
-                      onLinkToCard={async () => {
-                        if (!isMatched || !row.expense) return;
-                        await onUpdateExpense({ ...row.expense, linkedCardId: card.id, linkedCardName: card.name });
-                      }}
-                      onDismiss={async () => {
-                        if (!isMissing) return;
-                        const txn = row.statementTxn!;
-                        await markStatementTransactionDismissed(txn.id, true);
-                        setTransactions(prev => prev.map(t => (t.id === txn.id ? { ...t, dismissed: true } : t)));
-                        setAddingRowId(prev => (prev === txn.id ? null : prev));
-                      }}
-                    />
-                  );
-                })}
+            ) : activeFilter === 'all' ? (
+              <div className="space-y-5">
+                {attentionRows.length > 0 && (
+                  <section>
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-secondary">Needs attention · {attentionRows.length}</p>
+                    <div className="space-y-3">{attentionRows.map(renderRow)}</div>
+                  </section>
+                )}
+                {matchedRows.length > 0 && (
+                  <section>
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-secondary">Matched · {matchedRows.length}</p>
+                    <div className="space-y-2">{matchedRows.map(renderRow)}</div>
+                  </section>
+                )}
               </div>
+            ) : (
+              <div className={activeFilter === 'matched' ? 'space-y-2' : 'space-y-3'}>{visibleRows.map(renderRow)}</div>
             )}
           </>
         )}
