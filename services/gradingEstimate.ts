@@ -29,7 +29,7 @@ export function latestGradePrices(card: PokemonTrackedCard): Record<string, Grad
 export interface CardEstimate {
   card: PokemonTrackedCard;
   grade: string;
-  current: number | null; // value as it is now (raw, or its current grade), in USD
+  current: number | null; // raw (ungraded) value, in USD
   graded: number | null; // value at `grade`, in USD
   feeShare: number; // this card's share of the fee, in USD
   net: number | null; // graded - current - feeShare
@@ -56,7 +56,10 @@ export function estimateSubmission(
   const rows = cards.map(card => {
     const prices = latestGradePrices(card);
     const grade = gradeFor(card);
-    const before = prices[card.grade];
+    // Grading starts from a raw card, so the raw price is the baseline even for a card your
+    // collection already lists as graded. Only a card with no raw price (e.g. a slab sent for a
+    // regrade) falls back to its current grade.
+    const before = prices.Raw ?? prices[card.grade];
     const after = prices[grade];
     const current = before ? toUsd(before.amount, before.currency) : null;
     const graded = after ? toUsd(after.amount, after.currency) : null;

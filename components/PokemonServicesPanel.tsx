@@ -125,6 +125,7 @@ const EstimatePanel: React.FC<{
 }> = ({ item, estimate, cardTotal, fx, busy, refreshing, onExpected, onRefresh }) => {
   const expected = item.expectedGrade || DEFAULT_EXPECTED_GRADE;
   const mixed = Object.keys(item.cardGrades ?? {}).length > 0;
+  const hasGraded = estimate.rows.some(row => row.card.grade !== 'Raw');
   const gain = estimate.net >= 0;
   const refresh = (
     <button type="button" onClick={onRefresh} disabled={refreshing} className="inline-flex items-center gap-1 font-bold text-primary disabled:opacity-60">
@@ -136,7 +137,7 @@ const EstimatePanel: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-secondary">Value estimate</p>
-          <p className="mt-0.5 text-xs text-secondary">{mixed ? 'Using the grade set on each card below' : 'If every card comes back as'}</p>
+          <p className="mt-0.5 text-xs text-secondary">{mixed ? 'Using the grade set on each card below' : hasGraded ? 'Raw cards come back as · graded cards use their grade' : 'If every card comes back as'}</p>
         </div>
         <div role="group" aria-label="Expected grade" className="flex rounded-xl border border-border bg-surface p-0.5">
           {QUICK_GRADES.map(grade => (
@@ -157,7 +158,7 @@ const EstimatePanel: React.FC<{
         <>
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[
-              ['Value now', formatMoney(estimate.current, fx), ''],
+              ['Raw value', formatMoney(estimate.current, fx), ''],
               [estimate.priced < cardTotal ? 'Fee (priced cards)' : 'Grading fee', formatMoney(estimate.fee, fx), ''],
               ['Value graded', formatMoney(estimate.graded, fx), ''],
               ['Net', signedMoney(estimate.net, fx), gain ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'],
@@ -218,7 +219,8 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
   ], [collection, extras.submissions, priceTick]);
   const rates = useUsdRates(priceCurrencies);
   const toUsd = (amount: number, currency: string) => quoteToUsd(amount, currency, fx, rates);
-  const gradeFor = (item: CardSubmission) => (card: PokemonTrackedCard) => item.cardGrades?.[card.id] || item.expectedGrade || DEFAULT_EXPECTED_GRADE;
+  // A card your collection already lists as graded uses that grade; the rest use the expected grade.
+  const gradeFor = (item: CardSubmission) => (card: PokemonTrackedCard) => item.cardGrades?.[card.id] || (card.grade !== 'Raw' ? card.grade : item.expectedGrade || DEFAULT_EXPECTED_GRADE);
   const estimateFor = (item: CardSubmission, cards: PokemonTrackedCard[]) => estimateSubmission(cards, gradeFor(item), item.cost ? toUsd(item.cost, item.currency) : 0, toUsd);
 
   // Fetches the free market quotes (raw and PSA 8-10) for cards that have none recent.
@@ -258,7 +260,9 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
   const rowEstimate = new Map(openedEstimate?.rows.map(row => [row.card.id, row]) ?? []);
   const setCardGrade = (item: CardSubmission, cardId: string, grade: string) => {
     const cardGrades = { ...(item.cardGrades ?? {}) };
-    if (grade === (item.expectedGrade || DEFAULT_EXPECTED_GRADE)) delete cardGrades[cardId]; else cardGrades[cardId] = grade;
+    const card = byId.get(cardId);
+    const fallback = card && card.grade !== 'Raw' ? card.grade : item.expectedGrade || DEFAULT_EXPECTED_GRADE;
+    if (grade === fallback) delete cardGrades[cardId]; else cardGrades[cardId] = grade;
     put({ ...item, cardGrades });
   };
 
@@ -483,7 +487,7 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
                           {row && (
                             <p className="mt-1 flex items-center justify-between gap-2 text-[11px]">
                               <span className="truncate tabular-nums text-secondary" title={row.sources.join(', ')}>
-                                {row.current != null ? formatMoney(row.current, fx) : 'No price now'} → {row.graded != null ? formatMoney(row.graded, fx) : `no ${row.grade} price`}
+                                {row.current != null ? `Raw ${formatMoney(row.current, fx)}` : 'No raw price'} → {row.graded != null ? formatMoney(row.graded, fx) : `no ${row.grade} price`}
                               </span>
                               {row.net != null && <span className={`shrink-0 font-bold tabular-nums ${row.net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{signedMoney(row.net, fx)}</span>}
                             </p>
