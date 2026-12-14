@@ -87,19 +87,24 @@ export function ownedValuePoints(card: PokemonTrackedCard, toUsd: (amount: numbe
   return { source: free.length ? 'free' : null, points: free };
 }
 
-// Each card's price for the grade you own, by day, from the prices this device has fetched.
-// Today's cards at each day's price; before a card's first price it is held at that first price.
+// What you held on each day, at that day's prices: each card's price for the grade you own, from
+// the prices this device has fetched. A card counts from the day it was added (cards saved before
+// that was recorded count throughout), so adding one shows as a step up. Before a card's first
+// price it is held at that first price. Days before you held any priced card are left out.
 export function collectionHistory(cards: PokemonTrackedCard[], pointsFor: (card: PokemonTrackedCard) => PptPoint[] = card => cachedPptPrices(card)?.points || []): Array<{ date: string; total: number; slabs: number; raw: number }> {
-  const byCard = cards.map(card => ({ slab: card.grade !== 'Raw', points: pointsFor(card).filter(point => point.grade === card.grade).sort((a, b) => a.day.localeCompare(b.day)) }))
+  const byCard = cards.map(card => ({ slab: card.grade !== 'Raw', since: card.addedAt?.slice(0, 10) || '', points: pointsFor(card).filter(point => point.grade === card.grade).sort((a, b) => a.day.localeCompare(b.day)) }))
     .filter(card => card.points.length);
-  const days = [...new Set(byCard.flatMap(card => card.points.map(point => point.day)))].sort();
-  return days.map(date => {
+  const days = [...new Set([...byCard.flatMap(card => card.points.map(point => point.day)), ...byCard.map(card => card.since).filter(Boolean)])].sort();
+  const rows = days.map(date => {
     let slabs = 0, raw = 0;
     for (const card of byCard) {
+      if (card.since && date < card.since) continue;
       let amount = card.points[0].amount;
       for (const point of card.points) { if (point.day > date) break; amount = point.amount; }
       if (card.slab) slabs += amount; else raw += amount;
     }
     return { date, total: slabs + raw, slabs, raw };
   });
+  const first = rows.findIndex(row => row.total > 0);
+  return first < 0 ? [] : rows.slice(first);
 }
