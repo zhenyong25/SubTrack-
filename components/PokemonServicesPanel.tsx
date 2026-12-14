@@ -53,12 +53,12 @@ const StatusPill: React.FC<{ item: CardSubmission }> = ({ item }) => {
 const Thumbnail: React.FC<{ cards: PokemonTrackedCard[]; className?: string }> = ({ cards, className = '' }) => {
   const image = cards.find(card => card.imageUrl)?.imageUrl;
   return (
-    <div className={`relative shrink-0 overflow-hidden bg-slate-900 ${className}`}>
+    <span className={`relative block shrink-0 overflow-hidden bg-slate-900 ${className}`}>
       {image
         ? <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" />
-        : <div className="flex h-full w-full items-center justify-center text-white/40"><Layers size={22} /></div>}
+        : <span className="flex h-full w-full items-center justify-center text-white/40"><Layers size={22} /></span>}
       {cards.length > 1 && <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white">+{cards.length - 1}</span>}
-    </div>
+    </span>
   );
 };
 
@@ -383,7 +383,10 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-secondary">
-                {returns.net >= 0 ? <TrendingUp size={13} className="text-emerald-500" /> : <TrendingDown size={13} className="text-rose-500" />} Grading returns
+                <span aria-hidden="true" className={`rounded-lg p-1.5 ${returns.net >= 0 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'}`}>
+                  {returns.net >= 0 ? <TrendingUp size={17} /> : <TrendingDown size={17} />}
+                </span>
+                Grading returns
               </p>
               <p className="mt-0.5 text-xs text-secondary">Estimated across {gradingSubmissions.length} submission{gradingSubmissions.length === 1 ? '' : 's'} at each one's expected grades</p>
             </div>
@@ -412,8 +415,11 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
                 const widest = Math.max(...ranked.map(other => Math.abs(estimates.get(other.id)!.net)), 1);
                 return (
                   <li key={item.id}>
-                    <button type="button" onClick={() => setOpenId(item.id)} className="grid w-full grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-2 text-left text-[11px] hover:opacity-80 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto]">
-                      <span className="truncate text-secondary">{titleOf(item)}</span>
+                    <button type="button" onClick={() => setOpenId(item.id)} className="grid w-full grid-cols-[minmax(0,42%)_minmax(0,1fr)_auto] items-center gap-2 text-left text-[11px] hover:opacity-80 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]">
+                      <span className="flex min-w-0 items-center gap-2 text-secondary">
+                        <Thumbnail cards={cardsOf(item).filter(card => card.imageUrl).slice(0, 1)} className="h-8 w-6 rounded [&_svg]:size-4" />
+                        <span className="truncate">{titleOf(item)}</span>
+                      </span>
                       <span className="h-1.5 overflow-hidden rounded-full bg-border/60">
                         <span className={`block h-full rounded-full ${net >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} style={{ width: `${(Math.abs(net) / widest) * 100}%` }} />
                       </span>

@@ -68,10 +68,11 @@ export function cachedOwnedQuote(card: PokemonTrackedCard): PokemonMarketQuote |
   return null;
 }
 // The owned grade's free-source price per day, oldest first, in the source's currency.
-export function freeMarketPoints(card: PokemonTrackedCard): Array<{ day: string; amount: number; currency: string; source: string }> {
+export function freeMarketPoints(card: PokemonTrackedCard) {
   return readMarketSnapshots(card).flatMap(snapshot => {
     const quote = ownedQuote(card, snapshot.quotes);
-    return quote ? [{ day: snapshot.fetchedAt.slice(0, 10), amount: quote.amount, currency: quote.currency, source: quote.source }] : [];
+    return quote ? [{ day: snapshot.fetchedAt.slice(0, 10), amount: quote.amount, currency: quote.currency,
+      source: quote.source, sourceId: quote.sourceId, variant: quote.variant }] : [];
   }).reverse();
 }
 export async function fetchPokemonMarket(card: PokemonTrackedCard, signal?: AbortSignal): Promise<PokemonMarketResult> {

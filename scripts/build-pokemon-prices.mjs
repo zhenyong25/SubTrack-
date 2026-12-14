@@ -68,6 +68,7 @@ export function buildVariants(products, prices) {
 async function download(path) {
   for (let i = 0; ; i++) {
     try {
+      await wait(350); // Three workers share the upstream request rate.
       const res = await fetch('https://tcgcsv.com/' + path, { headers: { 'User-Agent': 'SubTrack/1.0' }, signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error(path + ' HTTP ' + res.status);
       if (path.endsWith('.txt')) return new Date((await res.text()).trim()).toISOString();
@@ -81,8 +82,76 @@ async function download(path) {
   }
 }
 
+// Carry one previous quote alongside each matching product and printing.
+// Keep the tuple bounded even after many refreshes.
+export function attachPreviousPrices(old, output) {
+  if (!(old.updated < output.updated)) return;
+  output.previousUpdated = old.updated;
+  function attach(row, prior) {
+    if (row[1] > 0 && row[2] && prior?.[0] === row[0] && prior[2] === row[2] && prior[1] > 0) {
+      row[3] = prior[1];
+    }
+  }
+  for (const [id, set] of Object.entries(output.sets)) {
+    const previous = old.sets[id];
+    if (!previous || previous.groupId !== set.groupId) continue;
+    for (const [number, row] of Object.entries(set.rows)) attach(row, previous.rows[number]);
+    for (const [number, rows] of Object.entries(set.variants || {})) {
+      for (const row of rows) attach(row, previous.variants?.[number]?.find(p => p[0] === row[0] && p[2] === row[2]));
+    }
+  }
+}
+
+// The rolling history stays outside public/. Only leaderboards ship to browsers.
+// A missing day is never interpolated or substituted for a requested period.
+const dayBefore = (date, days) => new Date(Date.parse(date) - days * 86400000).toISOString().slice(0, 10);
+
+export function rollHistory(history, feed) {
+  const today = feed.updated.slice(0, 10);
+  const dates = [...history.dates.filter(date => date >= dayBefore(today, 30) && date < today), today];
+  const indexes = dates.slice(0, -1).map(day => history.dates.indexOf(day));
+  const prices = {};
+  for (const set of Object.values(feed.sets)) {
+    for (const [id, price, finish] of Object.values(set.rows)) {
+      if (!finish) continue;
+      const key = id + ':' + finish;
+      const prior = history.prices[key];
+      const cents = price > 0 ? Math.round(price * 100) : null;
+      prices[key] = [...indexes.map(i => prior?.[i] ?? null), cents];
+    }
+  }
+  return { dates, prices };
+}
+
+export function marketRankings(history, feed, sets, names) {
+  const labels = new Map(sets.map(set => [set.id, set.name]));
+  const periods = {};
+  for (const days of [1, 7, 30]) {
+    const since = dayBefore(feed.updated, days);
+    const index = history.dates.indexOf(since);
+    if (index < 0) continue;
+    const gainers = [];
+    let compared = 0;
+    for (const [setId, set] of Object.entries(feed.sets)) {
+      for (const [number, [id, price, finish]] of Object.entries(set.rows)) {
+        const before = history.prices[id + ':' + finish]?.[index] / 100;
+        if (!(before > 0 && price > 0)) continue;
+        compared++;
+        if (price > before) gainers.push({ id, name: names.get(id), set: labels.get(setId), number, finish, before, price });
+      }
+    }
+    if (!compared) continue;
+    const top = score => gainers.sort((a, b) => score(b) - score(a) || a.id - b.id).slice(0, 20);
+    periods[days] = { since, compared, count: gainers.length,
+      amount: top(row => Math.round((row.price - row.before) * 100)),
+      percent: top(row => row.price / row.before) };
+  }
+  return periods;
+}
+
 async function sync() {
   await mkdir(root, { recursive: true });
+  await mkdir('data/pokemon-history', { recursive: true });
   const updated = await download('last-updated.txt');
   for (const [lang, category] of [['en', 3], ['ja', 85]]) {
     const file = root + '/' + lang + '.json';
@@ -94,6 +163,7 @@ async function sync() {
     const groups = await download('tcgplayer/' + category + '/groups');
     const { sets } = JSON.parse(await readFile('public/pokemon-sets/' + lang + '.json', 'utf8'));
     const output = { version: 2, updated, sets: {} };
+    const names = new Map();
     const queue = sets.filter(s => matchGroup(lang, s, groups));
     console.log(lang, queue.length, 'matched sets');
     let failed = 0;
@@ -110,6 +180,7 @@ async function sync() {
           const products = await download(base + '/products');
           const prices = await download(base + '/prices');
           const rows = buildRows(products, prices);
+          for (const product of products) names.set(product.productId, product.name);
           const variants = buildVariants(products, prices);
           if (Object.keys(rows).length || Object.keys(variants).length) output.sets[set.id] = { groupId, rows, variants };
           else if (old.sets?.[set.id]) throw new Error('Empty replacement');
@@ -129,6 +200,20 @@ async function sync() {
       continue;
     }
     output.sets = Object.fromEntries(ids.map(id => [id, output.sets[id]]));
+    if (old.updated === updated) output.previousUpdated = old.previousUpdated;
+    else attachPreviousPrices(old, output);
+    if (old.updated === updated) output.rising = old.rising;
+    else {
+      const path = 'data/pokemon-history/' + lang + '.json';
+      const prior = await readFile(path, 'utf8').then(JSON.parse).catch(err => {
+        if (err.code !== 'ENOENT') throw err;
+        return { dates: [], prices: {} };
+      });
+      const history = rollHistory(prior, output);
+      output.rising = marketRankings(history, output, sets, names);
+      await writeFile(path + '.tmp', JSON.stringify(history) + '\n');
+      await rename(path + '.tmp', path);
+    }
     await writeFile(file + '.tmp', JSON.stringify(output) + '\n');
     await rename(file + '.tmp', file);
     console.log(lang, ids.length, 'sets saved');

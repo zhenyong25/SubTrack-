@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, ExternalLink, LayoutGrid, Library, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import PokemonRising from './PokemonRising';
+import { ChartPie, TrendingUp, ChevronLeft, ChevronRight, Download, ExternalLink, LayoutGrid, Library, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { CARD_GRADES, copyToRemove, isPlainCopy, latestPokemonPrices, safeMarketUrl, type PokemonTrackedCard, type PokemonPrice } from '../services/pokemonCardService';
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
 import { removeSlabPhotos, slabPhotoUrls } from '../services/pokemonPhotoService';
-import { dailyRawPrice } from '../services/pokemonSetPrices';
+import { dailyRawHistory } from '../services/pokemonSetPrices';
 import { fetchPokemonMarket, freeMarketDue, marketIdentityKey, readMarketSnapshots, saveMarketSnapshot } from '../services/pokemonMarketService';
 import { findCardPictures } from '../services/pokemonCatalogService';
 import { cachedPptPrices, fetchPptPrices, latestOwnedPoint, priceTrend } from '../services/pptPriceService';
@@ -31,6 +32,23 @@ const FILTERS = [{ id: 'All', label: 'All' }, { id: 'PSA', label: 'Slabs' }, { i
 const SORTS = [{ id: 'added', label: 'Recently added' }, { id: 'name', label: 'Name' }, { id: 'grade', label: 'Grade' }, { id: 'value', label: 'Value' }];
 const SET_SORTS = [{ id: 'release', label: 'Newest set' }, { id: 'progress', label: 'Most complete' }, { id: 'value', label: 'Value' }, { id: 'name', label: 'Name' }];
 
+async function cacheDailyQuotes(card: PokemonTrackedCard) {
+  const [daily, previous] = await dailyRawHistory(card);
+  if (!daily) return false;
+  const history = readMarketSnapshots(card);
+  const last = history[0];
+  try {
+    if (!last || last.fetchedAt < daily.fetchedAt || !last.quotes.some(q => q.grade === 'Raw')) {
+      saveMarketSnapshot(card, daily);
+    }
+    // Preserve any actual quote already recorded for that day.
+    if (previous && !history.some(entry => entry.fetchedAt.slice(0, 10) === previous.fetchedAt.slice(0, 10))) {
+      saveMarketSnapshot(card, previous);
+    }
+  } catch { /* device storage full */ }
+  return true;
+}
+
 export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: string }) {
   const [store, setStore] = useState<Awaited<ReturnType<typeof openPokemonCardStore>> | null>(null);
   const [cards, setCards] = useState<PokemonTrackedCard[]>([]);
@@ -42,7 +60,7 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const [sort, setSort] = useState('added');
-  const [view, setView] = useState<'cards' | 'sets'>('cards');
+  const [view, setView] = useState<'cards' | 'sets' | 'overview' | 'rising'>('cards');
   const [setsSort, setSetsSort] = useState('release');
   const [language, setLanguage] = useState('All');
   const [chosenSet, setChosenSet] = useState('All');
@@ -81,16 +99,9 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     }
     void (async () => {
       const pending = await Promise.all([...unique.values()].map(async ({ raw, slab }) => {
-        const daily = raw && await dailyRawPrice(raw);
+        const daily = raw && await cacheDailyQuotes(raw);
         const fallback = slab || (!daily && raw);
-        const due = fallback && freeMarketDue(fallback) ? fallback : null;
-        if (raw && daily) {
-          const last = readMarketSnapshots(raw)[0];
-          if (!last || last.fetchedAt < daily.fetchedAt || !last.quotes.some(q => q.grade === 'Raw')) {
-            try { saveMarketSnapshot(raw, daily); } catch { /* device storage full */ }
-          }
-        }
-        return due;
+        return fallback && freeMarketDue(fallback) ? fallback : null;
       }));
       setPriceTick(n => n + 1);
       const queue = pending.filter((card): card is PokemonTrackedCard => !!card)
@@ -152,8 +163,10 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
     const key = marketIdentityKey(card);
     if (pricing.current.has(key) || (!freeMarketDue(card) && readMarketSnapshots(card)[0]?.quotes.some(q => q.grade === card.grade))) return;
     pricing.current.add(key);
-    dailyRawPrice(card).then(price => price || fetchPokemonMarket(card, AbortSignal.timeout(15000)))
-      .then(result => { saveMarketSnapshot(card, result); setPriceTick(n => n + 1); })
+    cacheDailyQuotes(card).then(async cached => {
+      if (!cached) saveMarketSnapshot(card, await fetchPokemonMarket(card, AbortSignal.timeout(15000)));
+      setPriceTick(n => n + 1);
+    })
       .catch(() => { /* A later refresh can retry without interrupting the save. */ })
       .finally(() => pricing.current.delete(key));
   }
@@ -259,9 +272,10 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   const priced = cards.filter(card => values[card.id] !== null).length;
   const slabsPriced = slabs.filter(card => values[card.id] !== null).length;
 
-  const openIndex = visible.findIndex(card => card.id === openId);
-  const open = openIndex >= 0 ? visible[openIndex] : null;
-  const step = (by: number) => { if (open && visible.length > 1) { setOpenId(visible[(openIndex + by + visible.length) % visible.length].id); setShowRecorded(false); } };
+  const detailCards = view === 'cards' ? visible : cards;
+  const openIndex = detailCards.findIndex(card => card.id === openId);
+  const open = openIndex >= 0 ? detailCards[openIndex] : null;
+  const step = (by: number) => { if (open && detailCards.length > 1) { setOpenId(detailCards[(openIndex + by + detailCards.length) % detailCards.length].id); setShowRecorded(false); } };
   const closeDetail = () => { setOpenId(null); setShowRecorded(false); setPriceTick(n => n + 1); };
 
   return <section className="space-y-5 rounded-3xl border border-border bg-surface p-4 text-textMain sm:p-6">
@@ -276,7 +290,15 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
       </div>
     </div>
 
-    {cards.length > 0 && <div className="grid gap-3 sm:grid-cols-3">
+    <div className="grid grid-cols-2 gap-1 sm:flex rounded-xl border border-border bg-background p-1" role="group" aria-label="Card tracker">
+      {([['cards', 'Cards', LayoutGrid], ['sets', 'Sets', Library], ['overview', 'Overview', ChartPie], ['rising', 'Rising', TrendingUp]] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id); setOpenSet(null); }}
+        className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${view === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}><Icon size={13} />{label}</button>)}
+    </div>
+
+    {error && !draft && <p role="alert" className="text-sm text-red-500">{error}</p>}
+    {view === 'rising' && <PokemonRising cards={cards} valued={valued} fx={fx} onOpen={setOpenId} />}
+    {view === 'overview' && (cards.length ? <>
+    <div className="grid gap-3 sm:grid-cols-3">
       <div className="rounded-2xl border border-border bg-background p-4 sm:col-span-2">
         <p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Slabs value</p>
         <p className="mt-1 text-3xl font-extrabold tabular-nums">{formatMoney(slabTotal, fx)}</p>
@@ -287,16 +309,14 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
         <p className="mt-1 text-xl font-extrabold tabular-nums">{formatMoney(collectionTotal, fx)}</p>
         <p className="mt-1 text-xs text-secondary">{priced} of {cards.length} priced · {fx.currency}{fx.currency !== 'USD' && !fx.live ? ' (fixed rate)' : ''}</p>
       </div>
-    </div>}
+    </div>
 
     <PokemonCollectionCharts cards={cards} values={values} fx={fx} pointsFor={card => valued[card.id]?.points || []} />
 
+    </> : <p className="text-sm text-secondary">Add a card to see your collection breakdown.</p>)}
+    {(view === 'cards' || view === 'sets') && <>
     <div ref={toolbar} className="space-y-3 rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex shrink-0 gap-1 self-start rounded-xl border border-border bg-background p-1" role="group" aria-label="View">
-          {([['cards', 'Cards', LayoutGrid], ['sets', 'Sets', Library]] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id); setOpenSet(null); }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${view === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}><Icon size={13} />{label}</button>)}
-        </div>
         {tabLanguages.length > 1 && <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 sm:justify-end [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Language">
           {tabLanguages.map(name => { const active = name === activeLanguage; return <button key={name} type="button" role="tab" aria-selected={active}
             onClick={() => { if (view === 'sets') { setSetsLanguage(name); setOpenSet(null); } else { setLanguage(name); setChosenSet('All'); } }}
@@ -330,8 +350,6 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
       </div>}
     </div>
 
-    {error && !draft && <p role="alert" className="text-sm text-red-500">{error}</p>}
-
     {view === 'sets' && openSet ? <PokemonSetDetail key={`${openSet.language}|${openSet.info.id}`} language={openSet.language} info={openSet.info} cards={cards} values={values} fx={fx}
       onBack={() => setOpenSet(null)} onQuickAdd={quickAdd} onQuickRemove={quickRemove} onOpenCard={id => setOpenId(id)} onAddWithDetails={card => openForm(card)} />
     : view === 'sets' ? <PokemonSetsView cards={byGrade} values={values} fx={fx} language={activeLanguage} query={query} sort={setsSort} ownedOnly={ownedOnly}
@@ -342,16 +360,17 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
       {cards.length ? 'No cards match.' : <>Your collection is empty. <button type="button" className="font-bold text-primary" onClick={() => openForm(blankCard())}>Add your first card</button></>}
     </div>}
 
+    </>}
     <p className="text-[11px] text-secondary">Market prices are reference quotes from free sources. They don't change your portfolio total or net worth.</p>
 
     {open && !draft && <Modal title={open.name} wide onClose={closeDetail}>
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
         <div className="min-w-0">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Card {openIndex + 1} of {visible.length}</p>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-secondary">Card {openIndex + 1} of {detailCards.length}</p>
           <h3 className="truncate text-base font-extrabold sm:text-lg">{open.name}</h3>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {visible.length > 1 && <><button type="button" className={iconButton} aria-label="Previous card" onClick={() => step(-1)}><ChevronLeft size={18} /></button><button type="button" className={iconButton} aria-label="Next card" onClick={() => step(1)}><ChevronRight size={18} /></button></>}
+          {detailCards.length > 1 && <><button type="button" className={iconButton} aria-label="Previous card" onClick={() => step(-1)}><ChevronLeft size={18} /></button><button type="button" className={iconButton} aria-label="Next card" onClick={() => step(1)}><ChevronRight size={18} /></button></>}
           <button type="button" className={iconButton} aria-label="Close" onClick={closeDetail}><X size={18} /></button>
         </div>
       </div>

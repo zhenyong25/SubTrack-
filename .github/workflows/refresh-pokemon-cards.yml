@@ -44,7 +44,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git add public/pokemon-sets public/pokemon-cards public/pokemon-prices/*.json
+          git add public/pokemon-sets public/pokemon-cards public/pokemon-prices/*.json data/pokemon-history
           if git diff --cached --quiet; then
             echo "No changes."
             exit 0

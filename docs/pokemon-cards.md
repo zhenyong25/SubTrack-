@@ -40,9 +40,15 @@ The daily feed lists known printings by set and collector number. When that list
 
 ## Daily raw market data
 
+**Card tracker ? Rising** compares the latest quote for each owned grade with the oldest comparable quote within 1, 7 or 30 days. The displayed dates show the actual interval. Free quotes must share the same provider, product, currency and finish. Eligible raw cards can start with two dates from the daily feed. Existing local history takes precedence for the previous day.
+
+English and Japanese market rankings compare standard raw printings on exact UTC dates 1, 7 or 30 days apart. Each ranking selects its own top 20 across all matching products and finishes by absolute or percentage gain. Missing dates leave that period unavailable.
+
+The daily job keeps 31 calendar days of prices in USD cents in `data/pokemon-history`, keyed by TCGplayer product ID and finish. Each array follows the file's dates in order. A null means no comparable quote. The initial series uses the [TCGCSV archive](https://tcgcsv.com/faq) from November 13 through December 11, 2026, then daily feed snapshots. Subsequent runs update the series from the daily feed. Only the rankings and current and previous quotes are publicly served.
+
 Run `node scripts/build-pokemon-prices.mjs` to update the English and Japanese snapshots from [TCGCSV](https://tcgcsv.com/docs). The existing card-list workflow checks daily at 21:47 UTC. The importer checks the upstream build time first and skips unchanged feeds. It keeps the previous language file on request failure or a drop of more than 10% in total quote or set coverage. A failed workflow needs review of its log before accepting a large coverage change.
 
-English sets match by normalized title or explicit alias and Japanese sets by unique expansion code. Products join prices by TCGplayer ID. The compact rows in `public/pokemon-prices` are keyed by catalog set and collector number and store product ID, USD market price and finish. Null prices still allow fallback images. The additional variants map keeps distinct products and finishes for each number, omitting ambiguous matches. Set totals include one standard raw copy per priced catalog entry. TCGplayer thumbnails load only as a fallback.
+English sets match by normalized title or explicit alias and Japanese sets by unique expansion code. Products join prices by TCGplayer ID. The compact rows in `public/pokemon-prices` are keyed by catalog set and collector number and store product ID, USD market price and finish. A fourth field holds the previous USD price when the set, product, number and finish match. The feed records the date in `previousUpdated`. Null prices still allow fallback images. The additional variants map keeps distinct products and finishes for each number, omitting ambiguous matches. Set totals include one standard raw copy per priced catalog entry. TCGplayer thumbnails load only as a fallback.
 
 The collection shares one snapshot download per language for an hour. Bulk quotes older than 72 hours are excluded from automatic valuation. The set browser still shows the dated snapshot. Missing cards and slabs use the existing individual sources, and connected PokemonPriceTracker quotes retain priority. Raw prices never fill a PSA grade.
 
@@ -64,7 +70,7 @@ Open a card and use **Connect live prices**. The server finds the card's set fir
 - **Raw** is TCGplayer's near-mint market price. **PSA 1-10** use PPT's smart market price from eBay and Fanatics sales of that grade, with sale count, last sale date and confidence. Half grades and other graders aren't shown.
 - Each fetched day's prices go into `pokemon_price_points`, one row per card, day and grade, shared by all users. The chart reads that table, so it starts on the day a card is first matched and gains a point each day it's refreshed.
 - When the collection opens, up to 10 matched cards not yet refreshed today are refreshed one at a time. A card someone else already refreshed today costs nothing and returns the stored history.
-- Prices are USD and shown in the app currency at Yahoo's live USD rate, falling back to the app's fixed table. The header shows the total value of your slabs and of the whole collection, counting only priced cards. Cards without a match say so.
+- Prices are USD and shown in the app currency at Yahoo's live USD rate, falling back to the app's fixed table. **Overview** shows the total value of your slabs and of the whole collection, counting only priced cards. Cards without a match say so.
 
 Routes: `POST /api/pokemon/ppt/match` and `POST /api/pokemon/ppt/prices` (server/pokemonPriceTracker.ts). Both need the signed-in user's token. The Worker reads `POKEMON_PRICE_TRACKER_API_KEY` (secret) plus `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (public values in wrangler.toml `[vars]`).
 

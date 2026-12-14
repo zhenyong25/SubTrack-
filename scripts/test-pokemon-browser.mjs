@@ -26,6 +26,14 @@ try {
     import PokemonCardPanel from './components/PokemonCardPanel';
     window.fetch = async (url) => {
       if (url.endsWith('/sets/sv03.5')) return Response.json({id:'sv03.5', name:'151', cards:[{id:'a',localId:'001',name:'Bulbasaur'},{id:'b',localId:'002',name:'Ivysaur'}]});
+      if (url === '/pokemon-prices/ja.json') {
+        const first = { id: 541, name: 'Fixture', set: 'Test', number: '10', finish: 'Normal', before: 10, price: 12 };
+        const second = { id: 542, name: 'Second', set: 'Test', number: '11', finish: 'Normal', before: 1, price: 2 };
+        return Response.json({updated: '2026-12-13', sets: {}, rising: {
+          30: { since: '2026-11-13', compared: 31, count: 21, amount: [first], percent: [second] },
+          7: { since: '2026-12-06', compared: 32, count: 1, amount: [first], percent: [first] }
+        }});
+      }
       if (url === '/pokemon-prices/en.json') return Response.json({updated:new Date().toISOString(), sets:{'sv03.5':{rows:{1:[101,1,'Normal'],2:[102,2,'Normal']},variants:{1:[[101,1,'Normal'],[103,12,'Master Ball']]}}}});
       if (url === '/api/pokemon/market') {
         window.marketCalls = (window.marketCalls || 0) + 1;
@@ -147,6 +155,36 @@ try {
   assert.ok(await evaluate(`document.querySelector('#panel').innerText.includes('$6.48')`), 'failed refresh preserves the last quote');
   const snapshotCount = await evaluate(`Object.keys(localStorage).filter(k => k.startsWith('subtrack_pokemon_market_v1:')).length`);
   assert.equal(snapshotCount, 1);
+  if (!slowCloud) {
+    await evaluate(`(() => {
+      const key = Object.keys(localStorage).find(k => k.startsWith('subtrack_pokemon_market_v1:'));
+      const [today] = JSON.parse(localStorage.getItem(key));
+      const prior = (days, source) => ({...today, fetchedAt: new Date(Date.now() - days * 86400000).toISOString(),
+        quotes: [{...today.quotes[0], source, amount: days === 6 ? 3.24 : 1}]});
+      localStorage.setItem(key, JSON.stringify([today, prior(6, today.quotes[0].source), prior(7, 'Other')]));
+      document.querySelector('#panel [aria-label="Close"]').click();
+    })()`);
+    const choose = label => evaluate(`[...document.querySelectorAll('#panel button')].find(b => b.textContent === '${label}').click()`);
+    await choose('Overview');
+    await waitFor(`document.querySelector('#panel').innerText.includes('Whole collection')`);
+    await choose('Rising');
+    await waitFor(`document.querySelector('#panel').innerText.includes('+100.0%')`);
+    await choose('1D');
+    await waitFor(`document.querySelector('#panel').innerText.includes('two dates')`);
+    await choose('30D');
+    await waitFor(`document.querySelector('#panel').innerText.includes('+100.0%')`);
+    await choose('English market');
+    await waitFor(`document.querySelector('#panel').innerText.includes('No matching market prices')`);
+    await choose('Japanese market');
+    await waitFor(`document.querySelector('#panel a[href$="/541"]')?.innerText.includes('+20.0%')`);
+    await select('#panel select[aria-label="Sort gains"]', 'percent');
+    await waitFor(`document.querySelector('#panel a[href*="tcgplayer.com/product/"]').href.endsWith('/542')`);
+    await choose('7D');
+    await waitFor(`document.querySelector('#panel').innerText.includes('2026-12-06') && !!document.querySelector('#panel a[href$="/541"]')`);
+    await choose('My cards');
+    await evaluate(`[...document.querySelectorAll('#panel button')].find(b => b.textContent.includes('+100.0%')).click()`);
+    await waitFor(`Boolean(document.querySelector('#panel [role="dialog"]'))`);
+  }
   if (slowCloud) {
     await waitFor('window.uploads.length === 1');
     await evaluate(`document.querySelector('#panel [aria-label="Close"]').click()`);
