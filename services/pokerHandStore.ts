@@ -18,6 +18,7 @@ export const POKER_HANDS_EVENT = 'subtrack:poker-hands';
 export const HANDS_TABLE = 'poker_hand_histories';
 export const HANDS_SCHEMA_FILE = 'supabase_poker_hands_schema.sql';
 const STORE = 'hands';
+const META = 'meta'; // { key: 'pending', ids: string[] }: tournaments imported here, not uploaded yet
 const FETCH_CHUNK = 10;
 
 const NOTICES = {
@@ -33,10 +34,11 @@ const NOTICES = {
 function open(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') { reject(new Error('This browser can\'t store hand histories.')); return; }
-    const request = indexedDB.open(name, 1);
+    const request = indexedDB.open(name, 2);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' }).createIndex('tournamentId', 'tournamentId');
+      if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: 'key' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('Could not open the hand store.'));
@@ -77,13 +79,32 @@ async function session(): Promise<Session> {
   const result = client ? await client.auth.getSession() : null;
   return { client, userId: result?.data.session?.user.id };
 }
-const pendingKey = (userId: string) => `subtrack_poker_hands_pending_v1:${userId}`;
-function readPending(userId: string): Set<string> {
-  try { const ids = JSON.parse(localStorage.getItem(pendingKey(userId)) || '[]'); return new Set(Array.isArray(ids) ? ids : []); } catch { return new Set(); }
+// The pending list lives in the account's IndexedDB database, not localStorage: localStorage is
+// small (about 5 MB on phones) and other caches can fill it, which made saving imported hands fail.
+// A list left in localStorage by an older version is moved over on first read.
+const legacyPendingKey = (userId: string) => `subtrack_poker_hands_pending_v1:${userId}`;
+function readLegacyPending(userId: string): string[] {
+  try { const ids = JSON.parse(localStorage.getItem(legacyPendingKey(userId)) || '[]'); return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []; } catch { return []; }
 }
-function writePending(userId: string, ids: Set<string>) {
-  if (ids.size) localStorage.setItem(pendingKey(userId), JSON.stringify([...ids]));
-  else localStorage.removeItem(pendingKey(userId));
+async function writePending(db: IDBDatabase, ids: Set<string>) {
+  const tx = db.transaction(META, 'readwrite');
+  if (ids.size) tx.objectStore(META).put({ key: 'pending', ids: [...ids] });
+  else tx.objectStore(META).delete('pending');
+  await done(tx);
+}
+async function readPending(db: IDBDatabase, userId: string): Promise<Set<string>> {
+  const stored = await new Promise<string[]>((resolve, reject) => {
+    const request = db.transaction(META, 'readonly').objectStore(META).get('pending');
+    request.onsuccess = () => resolve(Array.isArray(request.result?.ids) ? request.result.ids : []);
+    request.onerror = () => reject(request.error);
+  });
+  const legacy = readLegacyPending(userId);
+  const ids = new Set([...stored, ...legacy]);
+  if (legacy.length) {
+    await writePending(db, ids);
+    try { localStorage.removeItem(legacyPendingKey(userId)); } catch { /* ignore */ }
+  }
+  return ids;
 }
 const missingTable = (error: { code?: string; message?: string }) => error.code === '42P01' || error.code === 'PGRST205' || /does not exist|could not find the table/i.test(error.message || '');
 
@@ -150,7 +171,7 @@ export async function loadStoredHands(): Promise<HandStoreResult> {
     const meta = await readMeta(client, userId);
     if (meta.error) return { hands: local, notice: missingTable(meta.error) ? NOTICES.noTable : NOTICES.offline, synced: false };
     const remoteCounts = new Map(((meta.data || []) as { tournament_id: string; hand_count: number }[]).map(row => [row.tournament_id, row.hand_count]));
-    const pending = readPending(userId);
+    const pending = await readPending(db, userId);
     const localByTournament = groupByTournament(local);
 
     // Deleted on another device: on this device, not in the account, and not waiting to upload.
@@ -163,7 +184,7 @@ export async function loadStoredHands(): Promise<HandStoreResult> {
       if (pending.size) {
         const toUpload = new Map([...pending].map(id => [id, localByTournament.get(id) || []] as const).filter(([, hands]) => hands.length));
         await putAll(db, await upload(client, userId, toUpload));
-        writePending(userId, new Set());
+        await writePending(db, new Set());
       }
     } catch {
       local = await readAll(db);
@@ -183,13 +204,13 @@ export async function addStoredHands(hands: StoredHand[]): Promise<string> {
     await putAll(db, hands);
     if (client && userId) {
       const touched = new Set(hands.map(h => h.tournamentId));
-      writePending(userId, new Set([...readPending(userId), ...touched]));
+      await writePending(db, new Set([...await readPending(db, userId), ...touched]));
       const all = groupByTournament(await readAll(db));
       try {
         await putAll(db, await upload(client, userId, new Map([...touched].map(id => [id, all.get(id) || []] as const))));
-        const pending = readPending(userId);
+        const pending = await readPending(db, userId);
         touched.forEach(id => pending.delete(id));
-        writePending(userId, pending);
+        await writePending(db, pending);
         notice = NOTICES.synced;
       } catch (failure) {
         notice = failure && typeof failure === 'object' && missingTable(failure as { code?: string; message?: string }) ? NOTICES.noTable : NOTICES.pending;
@@ -219,10 +240,10 @@ export async function clearStoredHands(game?: HandGame): Promise<void> {
         if (error && !missingTable(error)) throw failed;
       }
     }
-    writePending(userId, new Set([...readPending(userId)].filter(id => !matches(id))));
   }
   const db = await open(`${POKER_HAND_DB_PREFIX}${userId || 'guest'}`);
   try {
+    if (client && userId) await writePending(db, new Set([...await readPending(db, userId)].filter(id => !matches(id))));
     if (!game) {
       const tx = db.transaction(STORE, 'readwrite');
       tx.objectStore(STORE).clear();
