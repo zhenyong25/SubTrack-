@@ -235,7 +235,14 @@ const PokerCashAnalysisView: React.FC<{
     { key: 'net', label: 'Profit', color: slotColor(0, dark) },
     { key: 'ev', label: 'All-in EV', color: slotColor(1, dark) },
   ], [dark]);
-  const chartData = useMemo(() => (results?.timeline || []).map(p => ({ i: p.i, net: p.net / 100, ev: p.ev / 100 })), [results]);
+  const [chartBy, setChartBy] = useState<'hands' | 'sessions'>('hands');
+  const chartData = useMemo(() => (chartBy === 'hands' ? results?.timeline || [] : results?.sessionTimeline || []).map(p => ({ i: p.i, net: p.net / 100, ev: p.ev / 100 })), [results, chartBy]);
+  const sessionLabel = (value: string | number) => {
+    const point = results?.sessionTimeline[Number(value) - 1];
+    if (!point) return `Session ${value}`;
+    const day = new Date(point.start).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    return `Session ${value} · ${day} · ${point.stake} · ${point.hands} hands · ${cents(point.sessionNet)}`;
+  };
   const latest = chartData.at(-1) || { net: 0, ev: 0 };
 
   const importButton = (
@@ -277,13 +284,20 @@ const PokerCashAnalysisView: React.FC<{
           <div className={BOX}>
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h5 className="flex items-center gap-1.5 text-sm font-bold text-textMain"><TrendingUp size={15} className="text-primary" aria-hidden />Profit over hands</h5>
-                <p className="mt-0.5 text-[11px] text-secondary">Running profit after rake. All-in EV swaps each all-in with cards shown for its equity share of the pot, so the gap is luck.</p>
+                <h5 className="flex items-center gap-1.5 text-sm font-bold text-textMain"><TrendingUp size={15} className="text-primary" aria-hidden />Profit over {chartBy}</h5>
+                <p className="mt-0.5 text-[11px] text-secondary">Running profit after rake{chartBy === 'sessions' ? ', one point per table session' : ''}. All-in EV swaps each all-in with cards shown for its equity share of the pot, so the gap is luck.</p>
+              </div>
+              <div role="group" aria-label="Chart profit by" className="flex gap-1 rounded-xl bg-background p-1">
+                {(['hands', 'sessions'] as const).map(option => (
+                  <button key={option} type="button" aria-pressed={chartBy === option} onClick={() => setChartBy(option)} className={`rounded-lg px-2.5 py-1.5 text-xs font-bold capitalize transition-colors ${chartBy === option ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>
+                    {option}
+                  </button>
+                ))}
               </div>
               <SeriesChips series={series} latest={latest} hidden={hidden} onToggle={key => setHidden(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else if (next.size < series.length - 1) next.add(key); return next; })} format={usd.signed} />
             </div>
-            <div className="mt-3 h-64 min-w-0" role="img" aria-label={`Running profit over ${results.hands} hands: ${cents(results.net)} actual, ${cents(results.evNet)} by all-in EV`}>
-              <SeriesChart id="cash-profit" data={chartData} xKey="i" series={series} hidden={hidden} dark={dark} format={usd.signed} axisFormat={usd.axis} tickFormat={value => String(value)} labelFormat={value => `Hand ${value}`} zeroLine />
+            <div className="mt-3 h-64 min-w-0" role="img" aria-label={`Running profit over ${chartBy === 'hands' ? `${results.hands} hands` : `${results.sessions.length} sessions`}: ${cents(results.net)} actual, ${cents(results.evNet)} by all-in EV`}>
+              <SeriesChart id="cash-profit" data={chartData} xKey="i" series={series} hidden={hidden} dark={dark} format={usd.signed} axisFormat={usd.axis} tickFormat={value => String(value)} labelFormat={chartBy === 'hands' ? value => `Hand ${value}` : sessionLabel} zeroLine />
             </div>
           </div>
 

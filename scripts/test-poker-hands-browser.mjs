@@ -297,6 +297,12 @@ createRoot(document.getElementById('root')).render(<div style={{ maxWidth: 1200,
     assert.ok(/Imported hands vs logged sessions/.test(compare) && /1 day logged with no hands imported/.test(compare), 'Logged sessions are compared with the hands');
   }
   await screenshot('cash-analysis-1280');
+  await evaluate(`[...document.querySelectorAll('[role="group"][aria-label="Chart profit by"] button')].find(b => b.textContent === 'sessions').click()`);
+  await waitFor(`/Profit over sessions/.test(document.querySelector('[data-poker-view="cash-analysis"]')?.textContent || '')`);
+  assert.match(await evaluate(`document.querySelector('[data-poker-view="cash-analysis"] [role="img"]')?.getAttribute('aria-label') || ''`), /over \d+ sessions/, 'Profit chart switches to sessions');
+  await new Promise(r => setTimeout(r, 400)); // let the toggle's colour transition finish
+  await screenshot('cash-analysis-sessions-1280');
+  await evaluate(`[...document.querySelectorAll('[role="group"][aria-label="Chart profit by"] button')].find(b => b.textContent === 'hands').click()`);
   await evaluate(`[...document.querySelectorAll('[data-cash-sessions] button')].find(b => b.title === 'Sort by profit').click()`);
   await waitFor(`!!document.querySelector('[data-cash-sessions] th[aria-sort="descending"]')`);
   await evaluate(`document.querySelector('[data-cash-sessions] tbody button[title="Review these hands"]').click()`);

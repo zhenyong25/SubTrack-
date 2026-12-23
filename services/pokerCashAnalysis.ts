@@ -17,6 +17,7 @@ export interface CashSession {
   net: number;
   netBb: number;
   evNetBb: number;
+  evNet: number; // cents, all-in adjusted
   bbPer100: number;
   rake: number;
   vpip?: number;
@@ -25,6 +26,8 @@ export interface CashSession {
 export interface CashRow { key: string; label: string; hands: number; sessions: number; net: number; bbPer100?: number; evBbPer100?: number }
 export interface CashBreakdown { id: string; title: string; note: string; rows: CashRow[] }
 export interface CashPoint { i: number; playedAt: string; net: number; ev: number; cls: string; handNet: number }
+// Running totals session by session (in the order they started): one point per session.
+export interface CashSessionPoint { i: number; start: string; stake: string; hands: number; net: number; ev: number; sessionNet: number }
 export interface CashInsight { tone: 'good' | 'bad' | 'neutral'; title: string; detail: string }
 
 export interface CashResults {
@@ -43,6 +46,7 @@ export interface CashResults {
   worstSession?: CashSession;
   range?: [number, number]; // likely true win rate, bb/100 (95%)
   timeline: CashPoint[];
+  sessionTimeline: CashSessionPoint[];
   breakdowns: CashBreakdown[];
   insights: CashInsight[];
 }
@@ -112,6 +116,7 @@ export function cashResults(input: HandFacts[]): CashResults {
       net: list.reduce((sum, f) => sum + f.net, 0),
       netBb,
       evNetBb: list.reduce((sum, f) => sum + f.evNetBb, 0),
+      evNet: Math.round(list.reduce((sum, f) => sum + f.evNetBb * f.hand.bb, 0)),
       bbPer100: (netBb / list.length) * 100,
       rake: list.reduce((sum, f) => sum + f.rake, 0),
       vpip: decided.length ? decided.filter(f => f.vpip).length / decided.length : undefined,
@@ -138,6 +143,13 @@ export function cashResults(input: HandFacts[]): CashResults {
     running += f.net;
     runningEv += f.evNetBb * f.hand.bb;
     return { i: i + 1, playedAt: f.hand.playedAt, net: running, ev: Math.round(runningEv), cls: f.cls, handNet: f.net };
+  });
+
+  let sessionRunning = 0, sessionRunningEv = 0;
+  const sessionTimeline = [...sessions].sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id)).map((s, i) => {
+    sessionRunning += s.net;
+    sessionRunningEv += s.evNet;
+    return { i: i + 1, start: s.start, stake: s.stake, hands: s.hands, net: sessionRunning, ev: sessionRunningEv, sessionNet: s.net };
   });
 
   const bbPer100 = per100(netBb, facts.length);
@@ -255,6 +267,7 @@ export function cashResults(input: HandFacts[]): CashResults {
     worstSession: ranked.length > 1 ? ranked[ranked.length - 1] : undefined,
     range: facts.length && bbPer100 !== undefined ? [bbPer100 - margin, bbPer100 + margin] : undefined,
     timeline,
+    sessionTimeline,
     breakdowns: breakdowns.map(b => ({ ...b, rows: b.rows.filter(r => r.hands > 0) })),
     insights,
   };
