@@ -549,3 +549,18 @@ export interface SavingsEntry {
   advancedCycle?: boolean;
   createdAt: string;
 }
+
+/** A referral or invite code from an app, kept so it can be shared with friends. */
+export interface ReferralCode {
+  id: string;
+  app: string;
+  code?: string;
+  link?: string;
+  /** What a friend gets for signing up, e.g. "S$10 after the first top-up". */
+  reward?: string;
+  category?: string;
+  expiresOn?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}

@@ -7,7 +7,7 @@
 // - search: recent news.
 // Each part is optional - whatever loads is returned.
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+export const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const SYMBOL_PATTERN = /^[A-Z0-9.\-^=]{1,20}$/;
 const SUMMARY_MODULES = [
   'price', 'summaryDetail', 'defaultKeyStatistics', 'financialData', 'assetProfile', 'recommendationTrend',
@@ -85,7 +85,7 @@ const text = (value: unknown) => (typeof value === 'string' && value.trim() ? va
 
 let session: { cookie: string; crumb: string; at: number } | null = null;
 
-const yahooSession = async (refresh = false) => {
+export const yahooSession = async (refresh = false) => {
   if (session && !refresh && Date.now() - session.at < 6 * 60 * 60 * 1000) return session;
   // fc.yahoo.com answers 404 but sets the session cookie that the crumb is tied to.
   const landing = await fetch('https://fc.yahoo.com', { headers: { 'User-Agent': UA }, redirect: 'manual', signal: AbortSignal.timeout(10000) });

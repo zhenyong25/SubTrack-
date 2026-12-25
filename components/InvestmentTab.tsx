@@ -25,6 +25,7 @@ import {
   Crosshair,
   GraduationCap,
   Target,
+  Telescope,
 } from 'lucide-react';
 import { CURRENCIES } from '../types';
 import type { CryptoSource, InvestmentAccount, InvestmentAccountType, InvestmentHolding, InvestmentKind, InvestmentPositionSide, InvestmentTransaction, InvestmentTransactionType, InvestmentValuation } from '../types';
@@ -50,6 +51,7 @@ import TradeTab from './TradeTab';
 const MarketTracker = React.lazy(() => import('./MarketTracker'));
 const StockLearn = React.lazy(() => import('./learn/StockLearn'));
 const PaperTradingTab = React.lazy(() => import('./paper/PaperTradingTab'));
+const MarketResearchPanel = React.lazy(() => import('./MarketResearchPanel'));
 import { STATEMENTS_CHANGED, openBrokerStatementStore } from '../services/brokerStatementStore';
 import { dividendTransactions } from '../services/statementDividends';
 import type { BrokerStatement } from '../services/brokerStatementParser';
@@ -249,7 +251,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyFailures, setHistoryFailures] = useState(0);
   const dark = useDarkMode();
-  const [stocksView, setStocksView] = useState<'portfolio' | 'statements' | 'trade' | 'learn' | 'paper'>('portfolio');
+  const [stocksView, setStocksView] = useState<'portfolio' | 'statements' | 'research' | 'trade' | 'learn' | 'paper'>('portfolio');
   // Uploaded brokerage statements, for the dividends they record.
   const [brokerStatements, setBrokerStatements] = useState<BrokerStatement[]>([]);
   React.useEffect(() => {
@@ -774,8 +776,9 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const showTrade = selectedCategory === 'Stocks' && stocksView === 'trade';
   const showLearn = selectedCategory === 'Stocks' && stocksView === 'learn';
   const showPaper = selectedCategory === 'Stocks' && stocksView === 'paper';
+  const showResearch = selectedCategory === 'Stocks' && stocksView === 'research';
   // Statements and Trade replace the portfolio views below rather than sitting on top of them.
-  const stocksSubview = showStatements || showTrade || showLearn || showPaper;
+  const stocksSubview = showStatements || showResearch || showTrade || showLearn || showPaper;
   const isCrypto = selectedCategory === 'Crypto';
   React.useEffect(() => { if (!isCrypto) setCryptoAddRequest(0); }, [isCrypto]);
   // Manually added crypto holdings join the wallets in the live crypto view (valued in USD).
@@ -1243,7 +1246,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
       {trackerOpen ? <React.Suspense fallback={<p className="text-sm text-secondary">Loading tracker…</p>}><MarketTracker /></React.Suspense> : <>
       {selectedCategory === 'Stocks' && (
         <div role="tablist" aria-label="Stocks" className="grid w-full grid-cols-3 gap-1 rounded-xl border border-border bg-background p-1 sm:flex sm:w-fit">
-          {([['portfolio', 'Portfolio', LineChartIcon], ['statements', 'Statements', FileText], ['trade', 'Trade', Crosshair], ['learn', 'Learn', GraduationCap], ['paper', 'Paper trade', Target]] as const).map(([id, label, Icon]) => (
+          {([['portfolio', 'Portfolio', LineChartIcon], ['statements', 'Statements', FileText], ['research', 'Research', Telescope], ['trade', 'Trade', Crosshair], ['learn', 'Learn', GraduationCap], ['paper', 'Paper trade', Target]] as const).map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={stocksView === id} onClick={() => setStocksView(id)}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-bold transition-all sm:flex-none ${stocksView === id ? 'bg-surface text-textMain shadow-sm ring-1 ring-border' : 'text-secondary hover:text-textMain'}`}>
               <Icon size={14} className={stocksView === id ? 'text-primary' : ''} /> {label}
@@ -1253,6 +1256,11 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
         </div>
       )}
       {showStatements && <BrokerStatementsPanel baseCurrency={baseCurrency} />}
+      {showResearch && (
+        <React.Suspense fallback={<p className="flex items-center gap-2 text-xs text-secondary"><Loader2 size={14} className="animate-spin" />Loading research…</p>}>
+          <MarketResearchPanel holdingSymbols={investments.filter(holding => holding.kind === 'Stocks' && holding.symbol).map(holding => holding.symbol!)} />
+        </React.Suspense>
+      )}
       {showLearn && (
         <React.Suspense fallback={<p className="flex items-center gap-2 text-xs text-secondary"><Loader2 size={14} className="animate-spin" />Loading lessons…</p>}>
           <StockLearn holdingSymbols={investments.filter(holding => holding.kind === 'Stocks' && holding.symbol).map(holding => holding.symbol!)} onPractice={() => setStocksView('paper')} />

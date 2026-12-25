@@ -2440,6 +2440,8 @@ export const clearStoredAppData = async () => {
   localStorage.removeItem(LOANS_STORAGE_KEY);
   localStorage.removeItem(LOAN_PAYMENTS_STORAGE_KEY);
   localStorage.removeItem('subtrack_receivables_v1');
+  localStorage.removeItem('subtrack_referral_codes_v1'); // services/referralMath.ts
+  localStorage.removeItem('subtrack_referral_message_v1');
   await deletePokerHandDatabases();
 
   if (!supabase) return;
@@ -2470,6 +2472,7 @@ export const clearStoredAppData = async () => {
     supabase.from('retirement_funds').delete().eq('user_id', userId),
     supabase.from('loans').delete().eq('user_id', userId),
     supabase.from('receivables').delete().eq('user_id', userId),
+    supabase.from('referral_codes').delete().eq('user_id', userId),
     supabase.from('city_saves').delete().eq('user_id', userId),
     supabase.from('investment_accounts').delete().eq('user_id', userId),
     supabase.from('payment_cards').delete().eq('user_id', userId),

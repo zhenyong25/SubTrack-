@@ -10,6 +10,7 @@ import { handleSolanaRpc } from './server/solanaRpc';
 import { handleEarningsCalendar } from './server/earningsCalendar';
 import { handleHotStocks } from './server/hotStocks';
 import { handleStockInsights } from './server/stockInsights';
+import { handleStockOptions } from './server/stockOptions';
 import { handlePokemonMarket } from './server/pokemonMarket';
 import { handleInsurancePage } from './server/insurancePage';
 import { handleCreditCardMarket } from './server/creditCardMarket';
@@ -83,6 +84,7 @@ export default defineConfig(({ mode }) => {
               '/api/earnings-calendar': handleEarningsCalendar,
               '/api/hot-stocks': handleHotStocks,
               '/api/stock-insights': handleStockInsights,
+              '/api/stock-options': handleStockOptions,
               '/api/pokemon/market': handlePokemonMarket,
               '/api/credit-cards': handleCreditCardMarket,
               '/api/card-image': handleCardImage,
@@ -211,12 +213,13 @@ export default defineConfig(({ mode }) => {
               const requestUrl = new URL(req.url || '', 'http://localhost');
               const symbol = (requestUrl.searchParams.get('symbol') || '').trim().toUpperCase();
               const supportedIntervals = new Set(['1m', '5m', '15m', '60m', '1d']);
-              const supportedRanges = new Set(['1d', '5d', '1mo', '60d', '3mo', '1y', 'max']);
+              // Same ranges as server/index.ts: 2y+ daily bars feed the backtester and Research tab.
+              const supportedRanges = new Set(['1d', '5d', '1mo', '60d', '3mo', '1y', '2y', '5y', '10y', 'max']);
               let interval = supportedIntervals.has(requestUrl.searchParams.get('interval') || '') ? requestUrl.searchParams.get('interval')! : '60m';
               let range = supportedRanges.has(requestUrl.searchParams.get('range') || '') ? requestUrl.searchParams.get('range')! : '5d';
               if (interval === '1m' && range !== '1d' && range !== '5d') range = '5d';
               if ((interval === '5m' || interval === '15m') && !['1d', '5d', '1mo', '60d'].includes(range)) range = '1mo';
-              if (interval === '60m' && range === 'max') range = '1y';
+              if (interval === '60m' && ['5y', '10y', 'max'].includes(range)) range = '1y';
               if (!/^[A-Z0-9.\-^=]{1,20}$/.test(symbol)) {
                 res.statusCode = 400;
                 res.setHeader('Content-Type', 'application/json');
@@ -244,6 +247,7 @@ export default defineConfig(({ mode }) => {
                   const low = quote.low?.[index];
                   const close = quote.close?.[index];
                   const volume = quote.volume?.[index];
+                  const adjClose = result?.indicators?.adjclose?.[0]?.adjclose?.[index];
                   if (![open, high, low, close].every(value => typeof value === 'number' && Number.isFinite(value))) return [];
                   return [{
                     timestamp: timestamp * 1000,
@@ -252,6 +256,7 @@ export default defineConfig(({ mode }) => {
                     low,
                     close,
                     volume: typeof volume === 'number' && Number.isFinite(volume) ? volume : undefined,
+                    adjClose: typeof adjClose === 'number' && Number.isFinite(adjClose) && adjClose > 0 ? adjClose : undefined,
                   }];
                 });
 

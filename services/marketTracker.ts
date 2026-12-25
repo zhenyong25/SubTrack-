@@ -89,6 +89,7 @@ export function scanMarket(input: StockCandle[], kind: MarketKind, limit = 1.5, 
   return {
     ...current, reason, history, samples: outcomes.length, stale, date: bars[last].timestamp,
     close: prices[last], daily: change(prices[last], prices[last - 1]), prices: prices.slice(-60),
+    dates: bars.slice(-60).map(bar => bar.timestamp),
   };
 }
 export type MarketScan = ReturnType<typeof scanMarket>;

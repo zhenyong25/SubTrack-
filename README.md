@@ -22,6 +22,7 @@
 | **Net worth** | Combine recorded cash-account balances, investments, and EPF/CPF retirement funds. Explore balance trends, 30/60/90-day forecasts, safe-to-spend estimates, and monthly financial reviews. |
 | **Debts** | Track loans and credit-card statements, repayments, interest, due dates, and payoff estimates. Record money owed to you, partial repayments, agreed interest, and write-offs separately. |
 | **Goals** | Create savings goals and recurring sinking funds, set targets and deadlines, and record contributions, withdrawals, and funding history. |
+| **Referrals** | Keep invite codes and links from every app in one place, copy any of them in one tap, and share a selection with friends as one message, email draft, Gmail, or WhatsApp. See [referral codes](docs/referrals.md). |
 | **Insurance** | Organize personal and travel policies, insured people, premiums, coverage limits, deductibles, renewal dates, and claims contacts. Filter policies and inspect metrics per currency. |
 | **My City** | Build a 3D city with roads, utilities, homes, businesses, residents, traffic, weather, wildlife, and transit. Complete money-habit missions and visit the accountant and advisor offices for reviews of your records. |
 | **Settings and reminders** | Manage profile, display currency, theme, shared-bill contacts, and notification preferences. Inspect cloud-save status and retry eligible failed saves. The header bell collects bill, debt, trial, and goal reminders with snooze/dismiss controls. |

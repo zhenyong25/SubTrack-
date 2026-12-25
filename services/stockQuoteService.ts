@@ -12,6 +12,7 @@ export interface StockCandle {
   low: number;
   close: number;
   volume?: number;
+  adjClose?: number; // daily bars only: close adjusted for dividends and splits
 }
 
 export interface StockIntradayHistory {

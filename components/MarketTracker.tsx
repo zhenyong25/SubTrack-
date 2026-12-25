@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, CheckCircle2, Plus, RefreshCw, X, CircleDashed } from 'lucide-react';
 import { fetchStockIntradayHistory, type StockIntradayHistory } from '../services/stockQuoteService';
+import SwingPortfolioPlan from './SwingPortfolioPlan';
 import { assetCode, marketSymbol, scanMarket, starterMarkets, type MarketKind, type MarketScan, type TrackedMarket } from '../services/marketTracker';
 
 const storageKey = 'subtrack.marketTracker.v1';
@@ -165,6 +166,7 @@ export default function MarketTracker() {
       </div>}
       <p className="text-xs leading-relaxed text-secondary">Lower volatility can still mean losses. These are historical simulations with no live orders or guaranteed returns.</p>
     </div>
+    <SwingPortfolioPlan rows={rows} cost={cost} />
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <div className={box + ' overflow-hidden'}>
         <div className="space-y-3 p-4">

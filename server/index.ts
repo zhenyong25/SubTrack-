@@ -12,6 +12,7 @@ import { handleMcp, isMcpPath, type McpEnv } from './mcp';
 import { handleEarningsCalendar } from './earningsCalendar';
 import { handleHotStocks } from './hotStocks';
 import { handleStockInsights } from './stockInsights';
+import { handleStockOptions } from './stockOptions';
 import { handleSolanaRpc } from './solanaRpc';
 import { handlePokemonMarket } from './pokemonMarket';
 import { handleInsurancePage } from './insurancePage';
@@ -134,12 +135,14 @@ async function handleStockHistory(url: URL): Promise<Response> {
       result?: Array<{
         meta?: YahooChartMeta;
         timestamp?: number[];
-        indicators?: { quote?: YahooChartQuote[] };
+        indicators?: { quote?: YahooChartQuote[]; adjclose?: Array<{ adjclose?: Array<number | null> }> };
       }>;
     };
   }>();
   const result = data?.chart?.result?.[0];
   const quote = result?.indicators?.quote?.[0];
+  // Daily bars also carry a dividend- and split-adjusted close, for total-return figures.
+  const adjusted = result?.indicators?.adjclose?.[0]?.adjclose;
   if (!result?.timestamp || !quote) {
     return Response.json({ error: { message: `No intraday history found for "${symbol}".` } }, { status: 404 });
   }
@@ -150,6 +153,7 @@ async function handleStockHistory(url: URL): Promise<Response> {
     const low = quote.low?.[index];
     const close = quote.close?.[index];
     const volume = quote.volume?.[index];
+    const adjClose = adjusted?.[index];
     if (![open, high, low, close].every(value => typeof value === 'number' && Number.isFinite(value))) return [];
     return [{
       timestamp: timestamp * 1000,
@@ -158,6 +162,7 @@ async function handleStockHistory(url: URL): Promise<Response> {
       low,
       close,
       volume: typeof volume === 'number' && Number.isFinite(volume) ? volume : undefined,
+      adjClose: typeof adjClose === 'number' && Number.isFinite(adjClose) && adjClose > 0 ? adjClose : undefined,
     }];
   });
 
@@ -239,6 +244,10 @@ export default {
 
     if (url.pathname === '/api/stock-insights') {
       return handleStockInsights(request);
+    }
+
+    if (url.pathname === '/api/stock-options') {
+      return handleStockOptions(request);
     }
     if (url.pathname === '/api/pokemon/market') return handlePokemonMarket(request);
     if (url.pathname === '/api/credit-cards') return handleCreditCardMarket(request);

@@ -13,9 +13,10 @@ import AddExpense from './components/AddExpense';
 import SubscriptionDetail from './components/SubscriptionDetail';
 import Settings from './components/Settings';
 import SavingsGoalsTab from './components/SavingsGoalsTab';
+import ReferralsTab from './components/ReferralsTab';
 import InsuranceTab from './components/InsuranceTab';
 import TaxTab from './components/TaxTab';
-import { Receipt, ShieldCheck } from 'lucide-react';
+import { Gift, Receipt, ShieldCheck } from 'lucide-react';
 import CardDetail from './components/CardDetail';
 import CardEditModal from './components/CardEditModal';
 import CardsTab from './components/CardsTab';
@@ -45,6 +46,7 @@ enum Tab {
   CashFlow = 'CashFlow',
   Debts = 'Debts',
   Goals = 'Goals',
+  Referrals = 'Referrals',
   Insurance = 'Insurance',
   Tax = 'Tax',
   World = 'World',
@@ -52,7 +54,7 @@ enum Tab {
 }
 
 // Tables whose screens reload themselves when another tab changes them.
-const SELF_LOADED_TABLES = ['insurance_policies', 'tax_years', 'savings_goals', 'receivables', 'receivable_entries', 'option_trades'];
+const SELF_LOADED_TABLES = ['insurance_policies', 'tax_years', 'savings_goals', 'receivables', 'receivable_entries', 'option_trades', 'referral_codes'];
 
 const applyCategoryColorsToExpenses = (items: Expense[]): Expense[] =>
   items.map(expense => {
@@ -1577,6 +1579,7 @@ function App() {
             />
         )}
 
+        {activeTab === Tab.Referrals && <ReferralsTab key={session?.user.id || 'local'} />}
         {activeTab === Tab.Goals && <SavingsGoalsTab key={session?.user.id || 'local'} baseCurrency={userProfile.currency} focusGoalId={focusGoalId} onFocusHandled={() => setFocusGoalId(null)} />}
         {activeTab === Tab.Insurance && <InsuranceTab key={session?.user.id || 'local'} baseCurrency={userProfile.currency} linked={{ incomes, subscriptions, expenses, onAddSubscription: handleAddSubscriptionFromInsurance, onAddExpense: handleAddExpenseFromStatement }} />}
         {activeTab === Tab.Tax && <TaxTab key={session?.user.id || 'local'} incomes={incomes} />}
@@ -1699,6 +1702,15 @@ function App() {
         >
           <div className={`p-1 rounded-lg ${activeTab === Tab.Goals ? 'bg-primary/10' : 'bg-transparent'}`}><PiggyBank size={20} /></div>
           <span className="app-nav-label">Goals</span>
+        </button>
+        <button
+          aria-label="Referrals"
+          aria-current={activeTab === Tab.Referrals ? 'page' : undefined}
+          onClick={() => setActiveTab(Tab.Referrals)}
+          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Referrals ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
+        >
+          <div className={`p-1 rounded-lg ${activeTab === Tab.Referrals ? 'bg-primary/10' : 'bg-transparent'}`}><Gift size={20} /></div>
+          <span className="app-nav-label">Referrals</span>
         </button>
         <button
           aria-label="Insurance"

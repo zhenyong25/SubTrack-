@@ -45,6 +45,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
     "test:search": "node scripts/test-global-search.mjs",
     "test:portfolio": "node scripts/test-portfolio-analytics.mjs",
     "test:statements": "node scripts/test-broker-statements.mjs && node scripts/test-tiger-statements.mjs && node scripts/test-matched-trades.mjs && node scripts/test-webull-statements.mjs",
@@ -56,6 +58,7 @@
     "test:earnings": "node scripts/test-earnings.mjs",
     "test:earnings:browser": "node scripts/test-earnings-browser.mjs",
     "test:ticker": "node scripts/test-ticker-stats.mjs",
+    "test:research": "node scripts/test-market-research.mjs",
     "test:ticker:browser": "node scripts/test-ticker-technical-browser.mjs",
     "test:notifications": "node scripts/test-notifications.mjs",
     "test:goals": "node scripts/test-savings-goals.mjs",
@@ -74,6 +77,7 @@
     "test:city": "node scripts/test-city-game.mjs",
     "test:agents": "node scripts/test-city-agents.mjs",
     "test:receivables": "node scripts/test-receivables.mjs",
+    "test:referrals": "node scripts/test-referrals.mjs",
     "test:cardmarket": "node scripts/test-card-market.mjs",
     "build:pokemon-sets": "node scripts/build-pokemon-set-index.mjs && npm run build:pokemon-cards",
     "build:pokemon-cards": "node scripts/build-pokemon-card-lists.mjs"
@@ -94,6 +98,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@types/leaflet": "^1.9.22",
     "@types/node": "^22.14.0",
     "@types/three": "^0.186.0",
