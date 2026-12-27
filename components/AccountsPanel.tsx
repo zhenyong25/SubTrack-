@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, CreditCard, Eye, EyeOff, KeyRound, Landmark, Link2, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Check, Copy, CreditCard, Eye, EyeOff, KeyRound, Landmark, Link2, Loader2, Pencil, Plus, RefreshCw, Search, LayoutGrid, Table2, Trash2, X } from 'lucide-react';
 import type { CashAccount, FinancialAccount, PaymentCard } from '../types';
 import { ACCOUNT_CATEGORIES, accountMatches, deleteFinancialAccount, loadFinancialAccounts, maskValue, MAX_LOGIN_IDS, normalizeAccount, relatedAccounts, saveFinancialAccount, sortAccounts, validateAccount } from '../services/financialAccountService';
 import { useRemoteRefresh } from '../services/crossTabSync';
+import { AccountTagPickers, cardLabel, tagClass, useReveal } from './AccountParts';
+import AccountsTable, { type AccountDraft } from './AccountsTable';
 import ReferralLogo from './ReferralLogo';
 import { Modal, useCopyFeedback } from './ReferralsTab';
 
@@ -11,23 +13,6 @@ const labelClass = 'block text-xs font-semibold text-secondary';
 const iconButton = 'shrink-0 rounded-lg p-2 text-secondary hover:bg-surface hover:text-primary disabled:opacity-40';
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 const newId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-const cardLabel = (card: PaymentCard) => `${card.name}${card.last4Digits ? ` ••${card.last4Digits}` : ''}`;
-const REVEAL_MS = 30_000;
-
-/** Off by default, and turns itself off after 30 seconds or when the page is hidden. */
-function useReveal() {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (!shown) return;
-    const hide = () => setShown(false);
-    const onVisibility = () => { if (document.hidden) hide(); };
-    const timer = setTimeout(hide, REVEAL_MS);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibility); };
-  }, [shown]);
-  return [shown, () => setShown(value => !value)] as const;
-}
-
 function SecretRow({ value, masked, label }: { key?: React.Key; value: string; masked: string; label: string }) {
   const [shown, toggle] = useReveal();
   const { copied, copy } = useCopyFeedback();
@@ -38,20 +23,6 @@ function SecretRow({ value, masked, label }: { key?: React.Key; value: string; m
   </div>;
 }
 
-function TagPicker({ title, options, selected, disabled, onChange }: { title: string; options: Array<{ id: string; label: string }>; selected: string[]; disabled: boolean; onChange: (ids: string[]) => void }) {
-  if (!options.length) return null;
-  return <fieldset disabled={disabled}>
-    <legend className={labelClass}>{title}</legend>
-    <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-      {options.map(option => {
-        const on = selected.includes(option.id);
-        return <button key={option.id} type="button" aria-pressed={on} onClick={() => onChange(on ? selected.filter(id => id !== option.id) : [...selected, option.id])}
-          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${on ? 'border-primary bg-primary text-white' : 'border-border bg-background text-secondary hover:border-primary/50 hover:text-textMain'}`}>{on && <Check size={12} />}{option.label}</button>;
-      })}
-    </div>
-  </fieldset>;
-}
-
 interface Links { cards: PaymentCard[]; cashAccounts: CashAccount[]; accounts: FinancialAccount[] }
 
 function AccountForm({ item, isNew, cards, cashAccounts, accounts, onSaved, onClose }: Links & { key?: string; item: FinancialAccount; isNew: boolean; onSaved: (item: FinancialAccount) => void; onClose: () => void }) {
@@ -59,8 +30,6 @@ function AccountForm({ item, isNew, cards, cashAccounts, accounts, onSaved, onCl
   const [showPassword, togglePassword] = useReveal();
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const set = (patch: Partial<FinancialAccount>) => setDraft(current => ({ ...current, ...patch }));
-  // Links made from the other account are managed there.
-  const linkedFrom = accounts.filter(other => other.id !== item.id && other.linkedAccountIds.includes(item.id) && !item.linkedAccountIds.includes(other.id));
   return <Modal title={isNew ? 'Add an account' : `Edit ${item.name}`} busy={busy} onClose={onClose}>
     <form autoComplete="off" className="space-y-4 overflow-y-auto p-5" onSubmit={async event => {
       event.preventDefault(); if (busy) return; setError('');
@@ -87,10 +56,7 @@ function AccountForm({ item, isNew, cards, cashAccounts, accounts, onSaved, onCl
         </div>
         <p id="financial-account-password-help" className="mt-1 text-[11px] text-secondary">Hidden on screen but not encrypted. Use a hint or dummy value, not a real password, PIN or wallet key.</p>
       </div>
-      <TagPicker title="Tag to cards" options={cards.map(card => ({ id: card.id, label: cardLabel(card) }))} selected={draft.cardIds} disabled={busy} onChange={cardIds => set({ cardIds })} />
-      <TagPicker title="Tag to Net worth accounts" options={cashAccounts.filter(account => !account.isArchived || draft.cashAccountIds.includes(account.id)).map(account => ({ id: account.id, label: account.name }))} selected={draft.cashAccountIds} disabled={busy} onChange={cashAccountIds => set({ cashAccountIds })} />
-      <TagPicker title="Tag to other accounts" options={accounts.filter(other => other.id !== item.id && !linkedFrom.includes(other)).map(other => ({ id: other.id, label: other.name }))} selected={draft.linkedAccountIds} disabled={busy} onChange={linkedAccountIds => set({ linkedAccountIds })} />
-      {linkedFrom.length > 0 && <p className="text-[11px] text-secondary">Already tagged from: {linkedFrom.map(other => other.name).join(', ')}. Edit that account to remove the tag.</p>}
+      <AccountTagPickers item={draft} cards={cards} cashAccounts={cashAccounts} accounts={accounts} disabled={busy} onChange={set} />
       <label className={labelClass}>Remarks<textarea rows={3} maxLength={1000} value={draft.notes || ''} disabled={busy} onChange={event => set({ notes: event.target.value })} placeholder="Minimum balance, hotline, fee waiver date..." className={inputClass} /></label>
       {error && <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">{error}</p>}
       <div className="flex justify-end gap-2 pt-1">
@@ -102,7 +68,6 @@ function AccountForm({ item, isNew, cards, cashAccounts, accounts, onSaved, onCl
 }
 
 const LogoTile = ({ name }: { name: string }) => <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-white p-1.5"><ReferralLogo app={name} /></span>;
-const tagClass = 'inline-flex max-w-full items-center gap-1 rounded-full bg-primary/10 px-2 py-1 text-[11px] font-semibold text-primary';
 
 function AccountCard({ item, cards, cashAccounts, accounts, busy, onViewCard, onEdit, onDelete }: Links & { key?: string; item: FinancialAccount; busy: boolean; onViewCard: (card: PaymentCard) => void; onEdit: () => void; onDelete: () => void }) {
   const taggedCards = cards.filter(card => item.cardIds.includes(card.id));
@@ -137,28 +102,78 @@ export default function AccountsPanel({ cards, cashAccounts, onViewCard }: { key
   const [busyId, setBusyId] = useState('');
   const [query, setQuery] = useState(''); const [category, setCategory] = useState('All');
   const [form, setForm] = useState<{ item: FinancialAccount; isNew: boolean } | null>(null);
+  const [view, setView] = useState<'table' | 'cards'>(() => { try { return localStorage.getItem('subtrack_accounts_view') === 'cards' ? 'cards' : 'table'; } catch { return 'table'; } });
+  const chooseView = (next: 'table' | 'cards') => { setView(next); try { localStorage.setItem('subtrack_accounts_view', next); } catch { /* storage blocked */ } };
+  const newRowName = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
+  // The latest list, readable by queued saves before React re-renders.
+  const latest = useRef<FinancialAccount[]>([]);
+  const commit = useCallback((next: FinancialAccount[]) => { latest.current = next; if (alive.current) setItems(next); }, []);
+  // Table edits show at once and save in the background, one at a time per account so an older
+  // edit can't land after a newer one. A failed edit stays on screen with a retry.
+  const [failures, setFailures] = useState<Record<string, string>>({});
+  const failed = useRef(new Set<string>());
+  const queue = useRef(new Map<string, Promise<void>>());
+  const revision = useRef(0);
+  const reloadLater = useRef(false);
 
   const refresh = useCallback(async () => {
-    try { const data = await loadFinancialAccounts(); if (alive.current) { setItems(data); setLoadError(''); } }
+    const started = revision.current;
+    try {
+      const data = await loadFinancialAccounts();
+      // Never replace edits that are unsaved or newer than what was just read.
+      if (queue.current.size || failed.current.size || started !== revision.current) reloadLater.current = true;
+      else { reloadLater.current = false; commit(data); }
+      if (alive.current) setLoadError('');
+    }
     catch (error) { if (alive.current) setLoadError(errorText(error)); }
     finally { if (alive.current) setLoading(false); }
-  }, []);
+  }, [commit]);
   useEffect(() => { alive.current = true; void refresh(); return () => { alive.current = false; }; }, [refresh]);
   useRemoteRefresh(['financial_accounts'], () => void refresh());
 
+  const setFailure = (id: string, message?: string) => {
+    if (message) failed.current.add(id); else failed.current.delete(id);
+    if (alive.current) setFailures(current => { const { [id]: _, ...rest } = current; return message ? { ...rest, [id]: message } : rest; });
+  };
+  const queueSave = (id: string) => {
+    revision.current++;
+    const run = (queue.current.get(id) || Promise.resolve()).then(async () => {
+      const item = latest.current.find(other => other.id === id);
+      if (!item) return;
+      try { await saveFinancialAccount(item); setFailure(id); }
+      catch (error) { setFailure(id, errorText(error)); }
+    }).then(() => {
+      if (queue.current.get(id) === run) queue.current.delete(id);
+      if (alive.current && reloadLater.current && !queue.current.size && !failed.current.size) void refresh();
+    });
+    queue.current.set(id, run);
+  };
+  const editRow = (id: string, patch: Partial<FinancialAccount>) => {
+    commit(latest.current.map(item => item.id === id ? normalizeAccount({ ...item, ...patch }) : item));
+    queueSave(id);
+  };
+  const addRow = ({ loginId, ...draft }: AccountDraft) => {
+    const item = normalizeAccount({ ...blankAccount(), ...draft, loginIds: [loginId] });
+    commit([...latest.current, item]); setQuery(''); // so the new row isn't filtered out
+    if (activeCategory !== 'All' && item.category !== activeCategory) setCategory('All');
+    queueSave(item.id);
+  };
+
   const categories = useMemo(() => [...new Set(items.map(item => item.category))].sort(), [items]);
   const activeCategory = categories.includes(category) ? category : 'All';
-  const visible = items.filter(item => (activeCategory === 'All' || item.category === activeCategory) && accountMatches(item, query, [
+  const visible = sortAccounts(items).filter(item => (activeCategory === 'All' || item.category === activeCategory) && accountMatches(item, query, [
     ...cards.filter(card => item.cardIds.includes(card.id)).map(cardLabel),
     ...cashAccounts.filter(account => item.cashAccountIds.includes(account.id)).map(account => account.name),
     ...relatedAccounts(item, items).map(other => other.name),
   ]));
-  const add = () => setForm({ item: blankAccount(), isNew: true });
+  // Rows stay in the order they were added, so renaming one doesn't move it.
+  const rows = [...visible].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const add = () => { if (view === 'table') newRowName.current?.focus(); else setForm({ item: blankAccount(), isNew: true }); };
   const remove = async (item: FinancialAccount) => {
     if (!confirm(`Delete “${item.name}” from your accounts?`)) return;
     setBusyId(item.id); setActionError('');
-    try { await deleteFinancialAccount(item.id); setItems(current => current.filter(other => other.id !== item.id)); }
+    try { await queue.current.get(item.id); await deleteFinancialAccount(item.id); revision.current++; commit(latest.current.filter(other => other.id !== item.id)); setFailure(item.id); }
     catch (error) { setActionError(errorText(error)); }
     finally { setBusyId(''); }
   };
@@ -166,23 +181,33 @@ export default function AccountsPanel({ cards, cashAccounts, onViewCard }: { key
   return <div className="space-y-4">
     <header className="flex flex-col gap-3 rounded-3xl border border-border bg-surface p-5 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-center gap-3"><span className="rounded-2xl bg-primary/10 p-3 text-primary"><KeyRound size={24} /></span><div><h2 className="text-xl font-bold text-textMain">Accounts</h2><p className="mt-1 text-xs text-secondary">Your logins and account numbers, tagged to the cards and accounts they belong to.</p></div></div>
-      <button type="button" disabled={loading || Boolean(loadError)} onClick={add} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"><Plus size={16} />Add account</button>
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Accounts layout" className="flex rounded-xl border border-border bg-background p-1">
+          {([['table', 'Table', Table2], ['cards', 'Cards', LayoutGrid]] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => chooseView(id)} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${view === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}><Icon size={14} />{label}</button>)}
+        </div>
+        <button type="button" disabled={loading || Boolean(loadError)} onClick={add} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"><Plus size={16} />Add account</button>
+      </div>
     </header>
     {loadError && <div role="alert" className="flex flex-col gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-500 sm:flex-row sm:items-center sm:justify-between"><span>{loadError}</span><button type="button" onClick={() => { setLoading(true); void refresh(); }} className="inline-flex items-center gap-1.5 self-start rounded-lg border border-red-500/40 px-3 py-1.5 text-xs font-semibold"><RefreshCw size={13} />Retry</button></div>}
     {actionError && <p role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-500">{actionError}</p>}
     {loading ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-secondary"><Loader2 size={18} className="animate-spin" />Loading accounts…</div>
-      : !items.length ? !loadError && <p className="rounded-3xl border border-dashed border-border bg-surface px-6 py-14 text-center text-sm text-secondary">No accounts yet. Add a bank, broker, wallet or membership, then tag it to a card.</p>
+      : loadError && !items.length ? null : !items.length && view === 'cards' ? <p className="rounded-3xl border border-dashed border-border bg-surface px-6 py-14 text-center text-sm text-secondary">No accounts yet. Add a bank, broker, wallet or membership, then tag it to a card.</p>
       : <>
-        <label className="relative block"><span className="sr-only">Search accounts</span><Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary" /><input type="search" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search accounts, IDs, cards, remarks…" className="w-full rounded-xl border border-border bg-surface py-2.5 pl-9 pr-3 text-sm text-textMain outline-none focus:border-primary" /></label>
+        {items.length > 0 && <><label className="relative block"><span className="sr-only">Search accounts</span><Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary" /><input type="search" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search accounts, IDs, cards, remarks…" className="w-full rounded-xl border border-border bg-surface py-2.5 pl-9 pr-3 text-sm text-textMain outline-none focus:border-primary" /></label>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
           {['All', ...categories].map(name => <button key={name} type="button" aria-pressed={activeCategory === name} onClick={() => setCategory(name)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${activeCategory === name ? 'border-primary bg-primary text-white' : 'border-border bg-surface text-secondary hover:text-textMain'}`}>{name}</button>)}
         </div>
-        {visible.length ? <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        </>}
+        {view === 'table' ? <>
+          {items.length > 0 && !visible.length && <p className="text-sm text-secondary">No accounts match this search.</p>}
+          <AccountsTable items={rows} cards={cards} cashAccounts={cashAccounts} accounts={items} busyId={busyId} failures={failures} defaultCategory={activeCategory === 'All' ? 'Bank' : activeCategory} nameRef={newRowName}
+            onAdd={addRow} onChange={editRow} onRetry={queueSave} onOpen={item => setForm({ item, isNew: false })} onDelete={item => void remove(item)} />
+        </> : visible.length ? <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {visible.map(item => <AccountCard key={item.id} item={item} cards={cards} cashAccounts={cashAccounts} accounts={items} busy={busyId === item.id} onViewCard={onViewCard} onEdit={() => setForm({ item, isNew: false })} onDelete={() => void remove(item)} />)}
         </div> : <p className="rounded-2xl border border-border bg-surface px-4 py-8 text-center text-sm text-secondary">No accounts match this search.</p>}
       </>}
     {form && <AccountForm key={form.item.id} item={form.item} isNew={form.isNew} cards={cards} cashAccounts={cashAccounts} accounts={items} onClose={() => setForm(null)} onSaved={saved => {
-      setItems(current => sortAccounts([...current.filter(other => other.id !== saved.id), saved])); setActionError(''); setForm(null);
+      revision.current++; commit([...latest.current.filter(other => other.id !== saved.id), saved]); setFailure(saved.id); setActionError(''); setForm(null);
     }} />}
   </div>;
 }
