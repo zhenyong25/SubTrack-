@@ -160,3 +160,63 @@ test('allocation folds the tail into Other', () => {
   assert.deepEqual(slices.map(s => [s.label, s.value]), [['k0', 5], ['k1', 4], ['Other (3)', 6]]);
   near(slices.reduce((sum, s) => sum + s.share, 0), 1);
 });
+
+test('profit over time by category: value less cost from when recorded, poker running total, in the base currency', async () => {
+  const { categoryProfitHistory } = await import('../services/categoryProfitService');
+  const now = Date.parse('2026-12-12T12:00:00');
+  const stock = { id: 'st', name: 'Co', kind: 'Stocks' as const, symbol: 'CO', units: 10, averageCost: 10, currentPrice: 12, currency: 'USD', color: '#000', isActive: true, acquiredDate: '2026-11-01' };
+  const cards = { id: 'pk', name: 'Cards', kind: 'Pokemon Cards' as const, units: 1, averageCost: 0, currentPrice: 0, currency: 'SGD', color: '#000', isActive: true };
+  const noCost = { id: 'nc', name: 'Gift', kind: 'Stocks' as const, units: 5, averageCost: 0, currentPrice: 3, currency: 'SGD', color: '#000', isActive: true };
+  const valuations = [
+    { id: 'v1', investmentId: 'pk', valuationDate: '2026-10-01', price: 100, marketValue: 100, currency: 'SGD' },
+    { id: 'v2', investmentId: 'pk', valuationDate: '2026-12-01', price: 90, marketValue: 90, currency: 'SGD' },
+  ];
+  const input = {
+    holdings: [stock, cards, noCost], valuations, market: {},
+    tournaments: [{ id: 't', investmentId: 'p', tournamentDate: '2026-11-15', tournamentName: 'T', entries: 1, buyInUsd: 10, cashoutUsd: 0, bountyUsd: 0 }],
+    sessions: [{ id: 's', investmentId: 'p', sessionDate: '2026-12-10', buyInUsd: 25, cashOutUsd: 45 }],
+    bankroll: [{ id: 'd', investmentId: 'p', eventDate: '2026-11-01', eventType: 'Deposit' as const, amountUsd: 500 }],
+    toBase: (amount, currency) => (currency === 'USD' ? amount * 1.3 : amount),
+    range: 'ALL' as const, now,
+  };
+  const result = categoryProfitHistory(input);
+  assert.deepEqual(result.categories, ['Stocks', 'Pokemon Cards', 'Poker']);
+  assert.equal(result.skipped, 1); // no cost recorded
+  const last = result.rows.at(-1)!;
+  assert.ok(Math.abs(last.Stocks - 26) < 1e-9); // 10 x (12 - 10) USD x 1.3
+  assert.equal(last['Pokemon Cards'], -10); // latest 90 against the first 100
+  assert.ok(Math.abs(last.Poker - 13) < 1e-9); // (-10 + 20) USD x 1.3; deposits aren't profit
+  assert.ok(Math.abs(last.total - (26 - 10 + 13)) < 1e-9);
+  assert.equal(result.rows[0].timestamp, Date.parse('2026-10-01')); // All starts at the first record
+  const year = categoryProfitHistory({ ...input, range: '1Y' });
+  const before = year.rows.find(r => r.timestamp < Date.parse('2026-10-01'))!;
+  assert.deepEqual([before.Stocks, before['Pokemon Cards'], before.Poker], [0, 0, 0]); // nothing recorded yet
+  const midNov = result.rows.find(r => new Date(r.timestamp).toISOString().slice(0, 10) === '2026-11-20')!;
+  assert.ok(Math.abs(midNov.Poker - -13) < 1e-9); // only the tournament so far
+  const DAY = 86400000;
+  for (const [range, days] of [['1M', 30], ['3M', 91], ['5Y', 1826], ['10Y', 3652]] as const) {
+    const rows = categoryProfitHistory({ ...input, range }).rows;
+    assert.equal(rows[0].timestamp, now - days * DAY, `${range} starts ${days} days back`);
+    assert.ok(Math.abs(rows.at(-1)!.total - last.total) < 1e-9, `${range} ends at today's profit`);
+  }
+});
+
+test('profit over time: synced crypto with an amount invested', async () => {
+  const { categoryProfitHistory } = await import('../services/categoryProfitService');
+  const now = Date.parse('2026-12-12T12:00:00');
+  const result = categoryProfitHistory({
+    holdings: [], valuations: [], market: {}, tournaments: [], sessions: [], bankroll: [],
+    toBase: (amount, currency) => (currency === 'USD' ? amount * 1.3 : amount),
+    cryptoSources: [{
+      id: 'w', investedAmount: 100, investedCurrency: 'SGD', investedSince: '2026-11-01',
+      points: [{ timestamp: Date.parse('2026-11-15T00:00:00'), valueUsd: 50 }, { timestamp: now, valueUsd: 100 }],
+    }],
+    range: '1Y', now,
+  });
+  assert.deepEqual(result.categories, ['Crypto']);
+  const at = (day: string) => result.rows.find(r => new Date(r.timestamp).toISOString().slice(0, 10) === day)!;
+  assert.equal(at('2026-10-20').Crypto, 0); // before it was invested
+  assert.ok(Math.abs(at('2026-11-05').Crypto - (50 * 1.3 - 100)) < 1e-9); // before the price history: its earliest value
+  assert.ok(Math.abs(result.rows.at(-1)!.Crypto - (100 * 1.3 - 100)) < 1e-9); // now: live value less what went in
+  assert.ok(Math.abs(result.rows.at(-1)!.total - 30) < 1e-9);
+});

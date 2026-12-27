@@ -1,9 +1,8 @@
-import type { CryptoExchange, CryptoSource } from '../types';
-import type { RawBalance, ScanResult } from './cryptoScanService';
+import type { CryptoExchange } from '../types';
 
-// Exchange accounts, read with a READ-ONLY API key. The key is kept in this browser only (never in
-// the database): each sync sends it to the app's server route (server/cryptoExchanges.ts), which
-// signs the request to the exchange and returns balances without storing it.
+// Exchange accounts, read with a READ-ONLY API key. A key typed on a device is kept in this
+// browser until services/exchangeAccessService.ts moves it (encrypted by the server) into the
+// signed-in account; syncing is done by the server routes (server/cryptoExchanges.ts).
 
 export interface ExchangeInfo {
   id: CryptoExchange;
@@ -21,6 +20,8 @@ export const EXCHANGES: Record<CryptoExchange, ExchangeInfo> = {
   okx: { id: 'okx', name: 'OKX', domain: 'okx.com', color: '#0f172a', needsPassphrase: true, secretLabel: 'Secret key', keyHelp: 'Profile → API keys → Create API key with "Read" permission only. Keep the passphrase you choose.' },
   bybit: { id: 'bybit', name: 'Bybit', domain: 'bybit.com', color: '#f7a600', secretLabel: 'API secret', keyHelp: 'Account → API → Create new key → System-generated, "Read-Only".' },
   kraken: { id: 'kraken', name: 'Kraken', domain: 'kraken.com', color: '#5741d9', secretLabel: 'Private key', keyHelp: 'Settings → API → Create API key with only "Query Funds" permission.' },
+  kucoin: { id: 'kucoin', name: 'KuCoin', domain: 'kucoin.com', color: '#23af91', needsPassphrase: true, secretLabel: 'API secret', keyHelp: 'Profile → API Management → Create API → API Trading. Tick "General" only (read-only). Keep the passphrase you choose.' },
+  htx: { id: 'htx', name: 'HTX (Huobi)', domain: 'htx.com', color: '#2b6def', secretLabel: 'Secret key', keyHelp: 'Profile → API Management → Create API key with only the "Read" permission. Unbound keys expire after 90 days.' },
 };
 
 export const exchangeLogo = (exchange: CryptoExchange) => `https://www.google.com/s2/favicons?domain=${EXCHANGES[exchange].domain}&sz=64`;
@@ -76,32 +77,4 @@ export const decimalToRaw = (amount: string, decimals = 18): string => {
   const whole = match[1] || '0';
   const fraction = (match[2] || '').slice(0, decimals).padEnd(decimals, '0');
   return BigInt(whole + fraction).toString();
-};
-
-// -------------------------------------------------------------------------------------- scan
-
-interface ServerBalance { asset: string; amount: string; wallet: string; priceUsd?: number; change24h?: number }
-
-export const scanExchange = async (source: CryptoSource, signal?: AbortSignal): Promise<ScanResult> => {
-  if (source.kind !== 'exchange' || !source.exchange) return { balances: [], errors: [] };
-  const keys = getExchangeKeys(source.id);
-  if (!keys) return { balances: [], errors: ['No API key on this device - edit the exchange to add it'] };
-  const response = await fetch('/api/crypto/exchange', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ exchange: source.exchange, ...keys }),
-    signal,
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(data?.error?.message || `${EXCHANGES[source.exchange].name} sync failed (${response.status})`);
-  const balances: RawBalance[] = (data?.balances || []).map((balance: ServerBalance) => ({
-    priceKey: exchangePriceKey(balance.asset),
-    rawAmount: decimalToRaw(balance.amount),
-    decimals: 18,
-    symbol: balance.asset.toUpperCase(),
-    wallet: balance.wallet,
-    priceUsd: balance.priceUsd,
-    change24h: balance.change24h,
-  }));
-  return { balances, errors: data?.errors || [] };
 };

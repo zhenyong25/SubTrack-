@@ -8,6 +8,7 @@ import { isCashbackCard } from '../services/cashbackService';
 import { getCardExpiryStatus, getCardMonthlySpend } from '../services/storageService';
 import CardLogo from './CardLogo';
 import CashbackPanel from './CashbackPanel';
+import { CardLinkedAccounts } from './AccountsPanel';
 import StatementsList from './StatementsList';
 import StatementReconcilePanel from './StatementReconcilePanel';
 import { AlertTriangle, ArrowLeft, Pencil, Plus, Trash2, TrendingUp, CalendarDays, ChevronLeft, ChevronRight, Edit3, HandCoins } from 'lucide-react';
@@ -388,6 +389,8 @@ const CardDetail: React.FC<CardDetailProps> = ({
                     </div>
                 </div>
 
+                <CardLinkedAccounts cardId={card.id} />
+
                 <div className="grid grid-cols-2 gap-3 mb-6">
                     <div className="rounded-xl border border-border bg-background p-4">
                         <p className="text-[10px] uppercase tracking-wide text-secondary font-bold">
@@ -586,9 +589,8 @@ const CardDetail: React.FC<CardDetailProps> = ({
                             </div>
 
                             <div className="mb-3 text-[10px] text-secondary">
-                                {milesSummary.transferLabel === '1:1'
-                                  ? '1 point = 1 KrisFlyer mile'
-                                  : `1 point = ${milesSummary.exchangeRate.toFixed(1)} KrisFlyer miles`}
+                                {milesSummary.pointsName} → KrisFlyer {milesSummary.transferLabel}
+                                {milesSummary.transferBlockPoints > 0 && ` · transfers in blocks of ${milesSummary.transferBlockPoints.toLocaleString('en-US')}`}
                             </div>
 
                             <div className="border-t border-border pt-4">

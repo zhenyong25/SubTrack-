@@ -30,21 +30,23 @@
   :root {
     color-scheme: light;
     --color-primary: #2563eb;
+    --color-primary-text: #1d4ed8;
     --color-success: #10b981;
     --color-background: #ffffff;
     --color-surface: #f8fafc;
-    --color-secondary: #64748b;
+    --color-secondary: #526279;
     --color-text-main: #0f172a;
     --color-border: #e2e8f0;
   }
 
   .dark {
     color-scheme: dark;
-    --color-primary: #3b82f6;
+    --color-primary: #2563eb;
+    --color-primary-text: #93c5fd;
     --color-success: #34d399;
     --color-background: #0f172a;
     --color-surface: #1e293b;
-    --color-secondary: #94a3b8;
+    --color-secondary: #a9b8cc;
     --color-text-main: #f8fafc;
     --color-border: #334155;
   }
@@ -52,7 +54,7 @@
   body {
     background-color: var(--color-background);
     color: var(--color-text-main);
-    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: theme('fontFamily.sans');
     -webkit-tap-highlight-color: transparent;
     transition: background-color 0.3s ease, color 0.3s ease;
   }
@@ -82,6 +84,35 @@
   input, select, textarea {
     min-width: 0;
     max-width: 100%;
+  }
+
+  /* iOS Safari ignores width on native date/time inputs and sizes them to their
+     intrinsic content, which overflows narrow form columns. */
+  input:is([type='date'], [type='datetime-local'], [type='month'], [type='time']) {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    min-width: 0;
+  }
+
+  input:is([type='date'], [type='datetime-local'], [type='month'], [type='time'])::-webkit-date-and-time-value {
+    text-align: left;
+    margin: 0;
+  }
+
+  /* Mobile browsers zoom the page when a focused field's text is under 16px.
+     Keep editable text at 16px on touch devices so focusing only shows a caret. */
+  @media (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+
+  input::placeholder, textarea::placeholder {
+    color: var(--color-secondary);
+    opacity: 1;
   }
 
   input[type='checkbox'], input[type='radio'] {
@@ -218,6 +249,20 @@
     animation: stockFlow 16s linear infinite;
     stroke-dasharray: 12 18;
   }
+}
+
+/* Paint new destinations at full contrast, including on a white tablet canvas.
+   Keep fades for dialogs and individual items within a view. */
+.app-main > .animate-fade-in,
+.app-main .desktop-layout.animate-fade-in {
+  animation: none;
+}
+
+/* A white active label must switch in the same frame as its solid fill.
+   Never tween through pale text on a translucent or white background. */
+.app-navigation > button,
+.app-main button:is([role="tab"], [aria-pressed]) {
+  transition-property: transform, box-shadow;
 }
 
 /* Desktop workspace. Mobile rules above remain unchanged. */
@@ -429,7 +474,7 @@
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
   }
   .app-navigation > button > * { margin: 0 !important; }
-  .app-nav-label { font-size: 9px; line-height: 12px; font-weight: 600; white-space: nowrap; }
+  .app-nav-label { font-size: 10px; line-height: 12px; font-weight: 600; white-space: nowrap; }
   .app-main[class] { padding-bottom: calc(env(safe-area-inset-bottom) + 112px); }
 }
 
@@ -446,11 +491,40 @@
 .city-canvas { height: clamp(480px, 56vw, 780px); width: 100%; }
 .city-canvas canvas { display: block; width: 100%; height: 100%; outline: none; cursor: grab; }
 .city-canvas canvas:active { cursor: grabbing; }
+.crypto-history-dialog {
+  width: min(56rem, calc(100% - 1rem));
+  max-height: calc(100dvh - max(0.5rem, env(safe-area-inset-top)) - max(0.5rem, env(safe-area-inset-bottom)));
+  inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  overflow: hidden;
+}
+.crypto-history-dialog[open] { display: flex; flex-direction: column; }
+.crypto-history-dialog::backdrop { background: rgb(0 0 0 / 60%); backdrop-filter: blur(4px); }
+html:has(.crypto-history-dialog[open]) { overflow: hidden; }
 .island-canvas canvas { display: block; width: 100%; height: 100%; outline: none; }
 .island-canvas canvas:focus-visible { outline: 3px solid #f2ca76; outline-offset: -4px; }
 .island-pad-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: #132a40dd; color: white; border: 1px solid #ffffff30; touch-action: none; user-select: none; }
 .island-pad-button:hover, .island-pad-button:active { background: #258c80; }
 .island-pad-button:focus-visible { outline: 2px solid #f2ca76; outline-offset: 2px; }
+.city-map-frame { container-type: inline-size; --expand-width: 90px; }
+.city-map-frame .city-camera { right: calc(16px + var(--expand-width)); }
+.city-map-frame .city-expand {
+  position: absolute; top: 12px; right: 12px; width: var(--expand-width);
+  gap: 6px; font-size: 12px; font-weight: 700;
+}
+.city-map-frame[aria-modal="true"] {
+  position: fixed; inset: 0; z-index: 1000; margin: 0; border: 0; border-radius: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.city-map-frame[aria-modal="true"] .city-expand {
+  top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+}
+.city-map-frame[aria-modal="true"] :is(.city-game, .city-canvas) { height: 100%; border-radius: 0; }
+html:has(.city-map-frame[aria-modal="true"]) { overflow: hidden; }
+@container (max-width: 440px) {
+  .city-map-frame .city-camera, .city-map-frame .city-expand { --expand-width: 34px; }
+  .city-map-frame .city-expand span { display: none; }
+  .city-map-frame .city-weather { max-width: calc(100% - 216px); }
+}
 @media (max-width: 600px) {
   .island-canvas { height: 470px; }
   .island-station-menu { bottom: 94px; width: calc(100% - 24px); justify-content: center; }
@@ -576,4 +650,122 @@
 @media (prefers-reduced-motion: reduce) {
   .city-event-bounce, .city-achievement-ready, .city-celebrate { animation: none; }
   .city-coin-burst { display: none; }
+}
+
+/* Currency controls keep the native form element for keyboard and mobile pickers. */
+.currency-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  border-radius: 12px;
+  color: var(--color-text-main);
+  transition: border-color .16s, box-shadow .16s, background-color .16s;
+}
+.currency-compact {
+  flex: none;
+  padding: 8px 10px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 2px 4px #0f172a08;
+  font-size: 13px;
+  line-height: 20px;
+}
+.currency-control:hover { border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border)); }
+.currency-control:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 14%, transparent);
+}
+.currency-control:has(:disabled) { opacity: .6; border-color: var(--color-border); }
+.currency-display {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  pointer-events: none;
+}
+.currency-compact .currency-display { container-type: normal; }
+.currency-display strong { min-width: 3ch; }
+.currency-display strong, .currency-edit input {
+  font-weight: 700;
+  letter-spacing: .025em;
+  text-transform: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.currency-name {
+  color: var(--color-secondary);
+  font-weight: 450;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.currency-arrow { flex: none; margin-left: auto; color: var(--color-secondary); transition: transform .18s; }
+.currency-control:has(select:open) .currency-arrow { transform: rotate(180deg); color: var(--color-primary-text); }
+.currency-flag, .currency-control option::before {
+  display: block;
+  flex: none;
+  width: 22px;
+  height: 15px;
+  border-radius: 3px;
+  background: var(--currency-flag) center / cover;
+  box-shadow: 0 0 0 1px #64748b33;
+}
+@container (max-width: 200px) { .currency-name { display: none; } }
+@container (max-width: 85px) {
+  .currency-display .currency-flag { display: none; }
+  .currency-display strong { font-size: 12px; }
+}
+@container (max-width: 58px) { .currency-arrow { display: none; } }
+.currency-control select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  appearance: none;
+  color: transparent;
+  background: transparent;
+  border: none;
+  outline: none;
+  cursor: pointer;
+}
+.currency-control select:disabled { cursor: not-allowed; }
+.currency-control option { color: var(--color-text-main); background: var(--color-surface); }
+.currency-edit input { flex: 1; width: 0; background: transparent; outline: none; }
+@supports (appearance: base-select) {
+  .currency-control select, .currency-control select::picker(select) { appearance: base-select; }
+  .currency-control select::picker-icon { display: none; }
+  .currency-control select::picker(select) {
+    margin-block: 6px;
+    padding: 5px;
+    width: min(310px, 94vw);
+    max-height: min(365px, 50dvh);
+    border: 1px solid var(--color-border);
+    border-radius: 15px;
+    background: var(--color-surface);
+    box-shadow: 0 14px 40px #02061729;
+    overscroll-behavior: contain;
+  }
+  .currency-control option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 10px;
+    border-radius: 9px;
+    font: 500 13px/1.4 "Inter Variable", system-ui, sans-serif;
+    text-transform: none;
+    letter-spacing: normal;
+    cursor: pointer;
+  }
+  .currency-control option[style]::before { content: ""; }
+  .currency-control option::checkmark { order: 1; margin-left: auto; }
+  .currency-control option:checked { color: var(--color-primary-text); font-weight: 700; background: color-mix(in srgb, var(--color-primary) 11%, transparent); }
+  .currency-control option:is(:hover,:focus-visible) { background: color-mix(in srgb, var(--color-primary) 17%, transparent); }
 }

@@ -39,6 +39,8 @@ test('raw cards without a PokemonPriceTracker price are valued from free-source 
     saveMarketSnapshot(card, { fetchedAt: '2026-12-08T10:00:00Z', quotes: [quote(3)], messages: [] });
     saveMarketSnapshot(card, { fetchedAt: '2026-12-09T10:00:00Z', quotes: [], messages: ['source down'] }); // never erases a priced day
     assert.deepEqual(freeMarketPoints(card).map(p => [p.day, p.amount]), [['2026-12-01', 2], ['2026-12-08', 3]]);
+    saveMarketSnapshot(card, { fetchedAt: '2026-12-08T09:00:00Z', quotes: [quote(1), quote(55, 'PSA 10')], messages: [] });
+    assert.deepEqual(freeMarketPoints({ ...card, grade: 'PSA 10' }).map(p => p.amount), [50, 55]);
     const valued = ownedValuePoints(card, (amount, currency) => currency === 'EUR' ? amount * 1.1 : amount);
     assert.equal(valued.source, 'free');
     assert.ok(Math.abs(valued.points.at(-1)!.amount - 3.3) < 1e-9);

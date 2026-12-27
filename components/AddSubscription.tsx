@@ -1,8 +1,9 @@
 
 import React, { useState, useEffect } from 'react';
-import { Subscription, BillingCycle, CURRENCIES, DEFAULT_CATEGORIES, CardType, PaymentCard, PaymentCardKind } from '../types';
+import { CurrencySelect } from './CurrencySelect';
+import { Subscription, BillingCycle, DEFAULT_CATEGORIES, CardType, PaymentCard, PaymentCardKind } from '../types';
 import { X, Plus, Check, DollarSign, Loader2, Tag, CreditCard as CardIcon, Users } from 'lucide-react';
-import { getCurrencySymbol } from '../services/storageService';
+import CardPicker from './CardPicker';
 import ServicePicker from './ServicePicker';
 import { findExactService } from '../services/serviceCatalog';
 import { useServiceCatalog } from '../services/serviceCatalogStore';
@@ -15,6 +16,8 @@ interface AddSubscriptionProps {
 }
 
 const COLORS = ['#ef4444', '#f97316', '#f59e0b', '#10b981', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899'];
+
+const CARD_FIELD = 'block w-full min-w-0 rounded-lg border border-border bg-background p-2.5 text-sm font-normal text-textMain outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
 
 const CARD_TYPES: { type: CardType, label: string }[] = [
     { type: 'Visa', label: 'Visa' },
@@ -34,7 +37,8 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   
   // Card Selection Logic
-  const [selectedCardId, setSelectedCardId] = useState<string>('none');
+  const [selectedCardId, setSelectedCardId] = useState('');
+  const [addingCard, setAddingCard] = useState(false);
   // New Card Fields (if adding new)
   const [cardName, setCardName] = useState('');
   const [cardType, setCardType] = useState<CardType>('Other');
@@ -54,6 +58,7 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
+    setAddingCard(false);
     if (initialData) {
         setName(initialData.name);
         setServiceId(initialData.serviceId);
@@ -69,13 +74,14 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
             setSelectedCardId(initialData.cardId);
         } else if (initialData.cardName && initialData.cardName !== 'Cash' && initialData.cardName !== 'None') {
             // It was a legacy/manual card, select New but prefill
-            setSelectedCardId('new');
+            setSelectedCardId('');
+            setAddingCard(true);
             setCardName(initialData.cardName);
             if(initialData.cardType) setCardType(initialData.cardType);
             const linkedCard = savedCards.find(c => c.name === initialData.cardName);
             if (linkedCard?.kind) setCardKind(linkedCard.kind);
         } else {
-            setSelectedCardId('none');
+            setSelectedCardId('');
         }
 
         setSelectedColor(initialData.color);
@@ -86,7 +92,7 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
     } else {
         // If there are saved cards, defaulting to the first one is usually convenient, otherwise None
         if (savedCards.length > 0) setSelectedCardId(savedCards[0].id);
-        else setSelectedCardId('none');
+        else setSelectedCardId('');
     }
   }, [initialData, savedCards]);
 
@@ -112,23 +118,18 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
     let finalCardId = undefined;
     let newCardObj = undefined;
 
-    if (selectedCardId === 'new') {
-        finalCardName = cardName || 'New Card';
-        
-        // Only Create card if user typed name
-        if (cardName.trim()) {
-            newCardObj = {
-                id: crypto.randomUUID(),
-                name: cardName,
-                type: cardType,
-                kind: cardKind,
-                last4Digits: last4,
-                color: '#1e293b' // Default color
-            };
-            finalCardId = newCardObj.id;
-        }
-    } else if (selectedCardId === 'none') {
-        finalCardName = 'Cash';
+    if (addingCard) {
+        finalCardName = cardName.trim();
+        finalCardType = cardType;
+        newCardObj = {
+            id: crypto.randomUUID(),
+            name: finalCardName,
+            type: cardType,
+            kind: cardKind,
+            last4Digits: last4,
+            color: '#1e293b'
+        };
+        finalCardId = newCardObj.id;
     } else {
         const existing = savedCards.find(c => c.id === selectedCardId);
         if (existing) {
@@ -209,13 +210,10 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
             </div>
             <div>
                  <label htmlFor="subscription-currency" className="block text-xs font-semibold text-secondary uppercase mb-1">Currency</label>
-                 <select id="subscription-currency"
+                 <CurrencySelect id="subscription-currency"
                    value={currency}
                    onChange={e => setCurrency(e.target.value)}
-                   className="w-full bg-surface border border-border rounded-xl p-3 text-textMain focus:border-primary outline-none text-sm"
-                 >
-                     {CURRENCIES.map(c => <option key={c} value={c}>{getCurrencySymbol(c)} {c}</option>)}
-                 </select>
+                   className="w-full bg-surface border border-border rounded-xl p-3 text-textMain focus:border-primary outline-none text-sm" />
             </div>
           </div>
 
@@ -232,73 +230,53 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
              </select>
           </div>
 
-          {/* Payment Card Section - Updated for Card Management */}
-          <div className="bg-surface border border-border rounded-xl p-4">
-            <label htmlFor="subscription-selected-card-id" className="block text-xs font-semibold text-secondary uppercase mb-2">Payment Method</label>
-            
-            {/* Card Selector */}
-            <div className="mb-3">
-                 <select id="subscription-selected-card-id"
-                    value={selectedCardId}
-                    onChange={e => setSelectedCardId(e.target.value)}
-                    className="w-full bg-background border border-border rounded-lg p-3 text-textMain focus:border-primary outline-none"
-                 >
-                     <option value="none">No Card / Cash / Other</option>
-                     {savedCards.map(c => (
-                         <option key={c.id} value={c.id}>
-                             {c.name} ({c.type} ...{c.last4Digits})
-                         </option>
-                     ))}
-                     <option value="new">+ Add New Card</option>
-                 </select>
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label id="subscription-payment-label" htmlFor={addingCard ? 'subscription-card-name' : 'subscription-selected-card-id'}
+                className="text-xs font-semibold uppercase text-secondary">Payment method</label>
+              <button type="button" onClick={() => setAddingCard(current => !current)}
+                className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-primary transition-colors hover:bg-primary/10">
+                {addingCard ? <><X size={14} /> Cancel</> : <><Plus size={15} /> Add card</>}
+              </button>
             </div>
-
-            {/* New Card Fields - Only show if 'new' is selected */}
-            {selectedCardId === 'new' && (
-                <div className="space-y-3 animate-fade-in pl-2 border-l-2 border-primary/20">
-                     <div className="relative">
-                        <span className="absolute left-3 top-3 text-secondary"><CardIcon size={16} /></span>
-                        <input 
-                            type="text" 
-                            value={cardName}
-                            onChange={e => setCardName(e.target.value)}
-                            placeholder="Card Name (e.g. Chase)"
-                            className="w-full bg-background border border-border rounded-lg p-3 pl-9 text-textMain focus:border-primary outline-none text-sm"
-                        />
-                    </div>
-                    <div className="flex gap-2">
-                        <div className="flex-1">
-                              <select 
-                                value={cardKind}
-                                onChange={e => setCardKind(e.target.value as PaymentCardKind)}
-                                className="w-full bg-background border border-border rounded-lg p-3 text-textMain focus:border-primary outline-none text-sm"
-                              >
-                                <option value="Credit">Credit Card</option>
-                                <option value="Debit">Debit Card</option>
-                                <option value="MultiCurrency">Multi-currency</option>
-                              </select>
-                        </div>
-                        <div className="flex-1">
-                              <select 
-                                 value={cardType}
-                                 onChange={e => setCardType(e.target.value as CardType)}
-                                 className="w-full bg-background border border-border rounded-lg p-3 text-textMain focus:border-primary outline-none text-sm"
-                              >
-                                {CARD_TYPES.map(c => <option key={c.type} value={c.type}>{c.label}</option>)}
-                             </select>
-                        </div>
-                        <div className="w-1/3">
-                            <input 
-                                type="text" 
-                                value={last4}
-                                onChange={e => setLast4(e.target.value.slice(0, 4))}
-                                placeholder="Last 4"
-                                className="w-full bg-background border border-border rounded-lg p-3 text-textMain focus:border-primary outline-none text-sm text-center tracking-widest no-spinner"
-                                maxLength={4}
-                            />
-                        </div>
-                    </div>
+            {addingCard ? (
+              <fieldset className="space-y-3 rounded-xl border border-border bg-surface p-3">
+                <legend className="sr-only">New payment card</legend>
+                <label className="block text-xs font-medium text-secondary">
+                  Card name
+                  <span className="relative mt-1 block">
+                    <CardIcon size={17} className="absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input id="subscription-card-name" autoFocus required pattern=".*\S.*" type="text"
+                      value={cardName} onChange={e => setCardName(e.target.value)}
+                      placeholder="e.g. Citi PremierMiles" className={`${CARD_FIELD} pl-10`} />
+                  </span>
+                </label>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <label className="min-w-0 text-xs font-medium text-secondary">
+                    Card type
+                    <select value={cardKind} onChange={e => setCardKind(e.target.value as PaymentCardKind)} className={`${CARD_FIELD} mt-1`}>
+                      <option value="Credit">Credit</option>
+                      <option value="Debit">Debit</option>
+                      <option value="MultiCurrency">Multi-currency</option>
+                    </select>
+                  </label>
+                  <label className="min-w-0 text-xs font-medium text-secondary">
+                    Network
+                    <select value={cardType} onChange={e => setCardType(e.target.value as CardType)} className={`${CARD_FIELD} mt-1`}>
+                      {CARD_TYPES.map(c => <option key={c.type} value={c.type}>{c.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="col-span-2 min-w-0 text-xs font-medium text-secondary sm:col-span-1">
+                    Last 4 digits
+                    <input type="text" inputMode="numeric" autoComplete="off" maxLength={4} value={last4}
+                      onChange={e => setLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="Optional" className={`${CARD_FIELD} mt-1 tabular-nums`} />
+                  </label>
                 </div>
+              </fieldset>
+            ) : (
+              <CardPicker id="subscription-selected-card-id" labelId="subscription-payment-label"
+                cards={savedCards} value={selectedCardId} onChange={setSelectedCardId} cashOption />
             )}
           </div>
 

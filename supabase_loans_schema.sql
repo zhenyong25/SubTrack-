@@ -52,8 +52,15 @@ alter table public.loan_payments add constraint loan_payments_entry_type_check c
 alter table public.loan_payments drop constraint if exists loan_payments_amount_check;
 alter table public.loan_payments add constraint loan_payments_amount_check check (amount > 0 or (entry_type = 'statement' and amount >= 0));
 
+-- A statement's own due date, for months the bank moves it off the card's usual due day.
+alter table public.loan_payments add column if not exists due_date date;
+
 -- Credit card debts can be linked to the card in the Cards tab. Deleting the card just unlinks it.
 alter table public.loans add column if not exists card_id uuid references public.payment_cards(id) on delete set null;
+
+-- Whether a loan's payments count in the Expenses tab. Null means yes; false leaves them out, for
+-- payments that are already logged there by hand.
+alter table public.loans add column if not exists in_expenses boolean;
 
 create index if not exists loans_user_id_idx on public.loans (user_id);
 create index if not exists loan_payments_user_id_idx on public.loan_payments (user_id);

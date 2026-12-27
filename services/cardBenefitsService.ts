@@ -8,6 +8,28 @@ const cardNameAliases: Record<string, string[]> = {
   'citibankpremiermiles': ['citibankpremiermiles', 'citipremiermiles', 'premiermiles'],
 };
 
+// What a card's points balance is denominated in and how it converts to KrisFlyer.
+// This is a property of the issuer's rewards currency, not of a spend category, so it
+// takes precedence over the per-category ratio stored in card_benefits (which has held
+// a wrong 1:1 for UOB). Sources: UOB (UNI$1 = 2 miles, blocks of UNI$5,000) and Citi
+// (1 Citi Mile = 1 mile, blocks of 10,000).
+interface PointsProgram {
+  pointsName: string;
+  milesPerPoint: number;
+  transferBlockPoints: number;
+}
+
+const POINTS_PROGRAMS: Record<string, PointsProgram> = {
+  uobprvimiles: { pointsName: 'UNI$', milesPerPoint: 2, transferBlockPoints: 5000 },
+  citibankpremiermiles: { pointsName: 'Citi Miles', milesPerPoint: 1, transferBlockPoints: 10000 },
+};
+
+const getPointsProgram = (cardName: string): PointsProgram | null => {
+  const inputKey = normalizeCardName(cardName);
+  const match = Object.keys(POINTS_PROGRAMS).find(key => (cardNameAliases[key] ?? [key]).includes(inputKey));
+  return match ? POINTS_PROGRAMS[match] : null;
+};
+
 const formatTransferLabel = (transferRatio: number) => {
   if (!Number.isFinite(transferRatio) || transferRatio <= 0) return 'n/a';
   if (transferRatio === 1) return '1:1';
@@ -119,7 +141,10 @@ export const getCardBenefitsForCard = (cardName: string, dbBenefits: CardBenefit
 export const getCardMilesSummary = (cardName: string, dbBenefits: CardBenefit[] = []) => {
   const benefits = getCardBenefitsForCard(cardName, dbBenefits);
   const maxEarnRate = benefits.reduce((max, benefit) => Math.max(max, benefit.earnRateMpd ?? 0), 0);
-  const transferRatio = benefits.find(benefit => typeof benefit.krisflyerTransferRatio === 'number')?.krisflyerTransferRatio ?? 1;
+  const program = getPointsProgram(cardName);
+  const transferRatio = program
+    ? 1 / program.milesPerPoint
+    : benefits.find(benefit => typeof benefit.krisflyerTransferRatio === 'number')?.krisflyerTransferRatio ?? 1;
   const transferLabel = formatTransferLabel(transferRatio);
 
   return {
@@ -128,6 +153,9 @@ export const getCardMilesSummary = (cardName: string, dbBenefits: CardBenefit[] 
     transferRatio,
     transferLabel,
     exchangeRate: transferRatio > 0 ? 1 / transferRatio : 0,
+    pointsName: program?.pointsName ?? 'points',
+    // 0 when the transfer block isn't known - the whole balance is then treated as transferable.
+    transferBlockPoints: program?.transferBlockPoints ?? 0,
   };
 };
 
@@ -142,9 +170,17 @@ export const getCardPointsSummary = (
     .filter(transaction => transaction.cardId === cardId)
     .reduce((sum, transaction) => sum + Number(transaction.pointsDelta || 0), 0);
 
+  const balance = Math.max(currentPoints, 0);
+  const block = milesSummary.transferBlockPoints;
+  const transferablePoints = block > 0 ? Math.floor(balance / block) * block : balance;
+  const pointsToNextBlock = block > 0 ? block - (balance % block) : 0;
+
   return {
     ...milesSummary,
     currentPoints,
     krisflyerMiles: currentPoints * milesSummary.exchangeRate,
+    // Miles you could move to KrisFlyer today, after rounding down to whole transfer blocks.
+    transferableMiles: transferablePoints * milesSummary.exchangeRate,
+    pointsToNextBlock,
   };
 };

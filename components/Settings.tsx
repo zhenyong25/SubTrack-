@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { UserProfile, CURRENCIES, Friend, PaymentCard } from '../types';
+import { CurrencySelect } from './CurrencySelect';
+import { UserProfile, Friend, PaymentCard } from '../types';
 import { User, Trash2, Download, Moon, Sun, Save, Users, Plus, X, Loader2, AlertTriangle, Settings as SettingsIcon, CreditCard, Pencil } from 'lucide-react';
-import { exportSubscriptionsToCSV, getCurrencySymbol } from '../services/storageService';
+import { exportSubscriptionsToCSV } from '../services/storageService';
 import { saveFriends } from '../services/appDataService';
 import CardLogo from './CardLogo';
 import NotificationSettings from './NotificationSettings';
@@ -158,14 +159,11 @@ const Settings: React.FC<SettingsProps> = ({ currentProfile, onUpdateProfile, on
                     <div>
                          <label htmlFor="settings-currency" className="block text-xs font-semibold text-secondary uppercase mb-1">Currency</label>
                          <div className="relative">
-                            <select 
+                            <CurrencySelect
                                 id="settings-currency"
                                 value={currency}
                                 onChange={(e) => setCurrency(e.target.value)}
-                                className="w-full bg-background border border-border rounded-lg p-3 text-textMain focus:border-primary outline-none appearance-none"
-                            >
-                                {CURRENCIES.map(c => <option key={c} value={c}>{getCurrencySymbol(c)} {c}</option>)}
-                            </select>
+                                className="w-full bg-background border border-border rounded-lg p-3 text-textMain focus:border-primary outline-none appearance-none" />
                          </div>
                     </div>
                      <div>

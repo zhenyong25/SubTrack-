@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addMonthsClamped,
+  defaultStatementDue,
   dueStatus,
   isLikelyNewStatement,
   latestMonthlyDate,
@@ -157,6 +158,19 @@ test('statement card: due on the first due day after the statement', () => {
   assert.deepEqual(dueStatus(card, [], d('2026-11-12')), { nextDue: d('2026-11-10'), overdue: true, behind: 1 });
   // A new statement moves the due date to the next cycle.
   assert.equal(utcToDateKey(dueStatus(card, [statement('2026-11-15', 200)], d('2026-11-20'))!.nextDue), '2026-12-10');
+});
+
+test('statement card: a statement\'s own due date overrides the due day for that statement only', () => {
+  const card = loan({ kind: 'Credit card', principal: 500, startDate: '2026-10-15', paymentDay: 10 });
+  const moved = { ...statement('2026-11-15', 200), dueDate: '2026-12-12' };
+  assert.deepEqual(dueStatus(card, [moved], d('2026-12-11')), { nextDue: d('2026-12-12'), overdue: false, behind: 0 });
+  // The next statement goes back to the usual due day.
+  assert.equal(utcToDateKey(dueStatus(card, [moved, statement('2026-12-15', 300)], d('2026-12-20'))!.nextDue), '2027-01-10');
+  // Works on a card with no due day set, too.
+  const noDay = loan({ kind: 'Credit card', principal: 500, startDate: '2026-10-15' });
+  assert.equal(dueStatus(noDay, [statement('2026-11-15', 200)], d('2026-11-20')), null);
+  assert.equal(utcToDateKey(dueStatus(noDay, [moved], d('2026-11-20'))!.nextDue), '2026-12-12');
+  assert.equal(utcToDateKey(defaultStatementDue(card, '2026-12-13')!), '2027-01-10');
 });
 
 test('latest statement close date', () => {

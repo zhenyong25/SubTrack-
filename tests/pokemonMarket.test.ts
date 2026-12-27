@@ -2,6 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { matchesGuardianCard, guardianQuotes, lookupPokemonMarket, handlePokemonMarket, type MarketIdentity } from '../server/pokemonMarket';
 
+test('bulk quotes use one download per language for 200 cards and never substitute raw for PSA', async () => {
+  const { dailyRawPrice, dailyRawHistory } = await import('../services/pokemonSetPrices');
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = async url => {
+    calls.push(String(url));
+    const rows = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [i + 1, [101 + i, 2, 'Normal', 1.5]]));
+    return Response.json({ previousUpdated: new Date(Date.now() - 86400000).toISOString(), updated: new Date().toISOString(), sets: { fixture: { rows, variants: { 1: [[101, 1, 'Normal'], [101, 4, 'Reverse Holo'], [501, 60, 'Master Ball']] } } } });
+  };
+  try {
+    const card = { id: 'test', language: 'English', catalogId: 'fixture-001', catalogSetId: 'fixture', name: 'Test', number: '001/100', grade: 'Raw' as const, notes: '', certificate: '', prices: [], set: 'Test' };
+    const requests = ['English', 'Japanese'].flatMap(language => Array.from({ length: 100 }, (_, i) =>
+      dailyRawPrice({ ...card, language, catalogId: 'fixture-' + (i + 1), number: String(i + 1) })));
+    const prices = await Promise.all(requests);
+    assert.equal(prices.filter(result => result?.quotes[0].amount === 2).length, 200);
+    assert.deepEqual((await dailyRawHistory(card)).map(day => day.quotes[0].amount), [2, 1.5]);
+    assert.equal((await dailyRawHistory({ ...card, variant: 'Reverse Holo' })).length, 1);
+    assert.equal((await dailyRawPrice(card))?.quotes[0].sourceId, '101');
+    assert.equal(await dailyRawPrice({ ...card, grade: 'PSA 10' }), null);
+    const { marketIdentityKey, fetchPokemonMarket } = await import('../services/pokemonMarketService');
+    assert.equal((await dailyRawPrice({ ...card, variant: 'Reverse Holo' }))?.quotes[0].amount, 4);
+    assert.equal((await fetchPokemonMarket({ ...card, variant: 'Master Ball' })).quotes[0].amount, 60);
+    assert.equal((await fetchPokemonMarket({ ...card, variant: 'Master Ball', grade: 'PSA 10' })).quotes.length, 0);
+    assert.equal((await fetchPokemonMarket({ ...card, variant: 'Poké Ball' })).quotes.length, 0);
+    assert.notEqual(marketIdentityKey(card), marketIdentityKey({ ...card, variant: 'Normal' }));
+    assert.notEqual(marketIdentityKey({ ...card, variant: 'Reverse Holo' }), marketIdentityKey({ ...card, variant: 'Normal' }));
+    assert.equal(await dailyRawPrice({ ...card, language: 'Korean' }), null);
+    assert.equal(await dailyRawPrice({ ...card, catalogSetId: 'other' }), null);
+    assert.deepEqual(calls, ['/pokemon-prices/en.json', '/pokemon-prices/ja.json']);
+  } finally { globalThis.fetch = original; }
+});
+
 const identity: MarketIdentity = { name: '变隐龙', englishName: 'Kecleon', language: 'Simplified Chinese', set: '宝石包 VOL.6', setCode: 'CBB6C', number: '11 07/07', catalogId: 'chs-511-21375' };
 const row = { id: 2929059, name: 'Kecleon', set: 'Gem Pack 6', collectorNumber: '1107', game: 'pokemon-chn', currentPrice: 6.48, cachedPsa10Price: 87, updatedAt: '2026-10-19T08:42:30.255Z' };
 test('market matching requires exact language, name, set and printed number', () => {

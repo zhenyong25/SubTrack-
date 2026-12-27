@@ -16,6 +16,7 @@ export interface PokemonTrackedCard {
   number: string;
   language: string;
   grade: CardGrade;
+  variant?: string; // printing finish, independent of the grade. Older copies are unspecified.
   certificate: string;
   notes: string;
   prices: PokemonPrice[];

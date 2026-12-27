@@ -1,5 +1,6 @@
 
 import { Subscription, BillingCycle, PaymentCard, Friend, Income, IncomeCycle, Expense } from '../types';
+import { LOAN_EXPENSE_CATEGORY, type LoanExpense } from './loanExpenses';
 
 const STORAGE_KEY = 'subtrack_data_v1';
 const STORAGE_KEY_CARDS = 'subtrack_cards_v1';
@@ -640,6 +641,7 @@ export const getExpenseCalendarDays = (
   year: number,
   monthIndex: number,
   baseCurrency: string,
+  loanEntries: LoanExpense[] = [],
 ) => {
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
   const result = Array.from({ length: daysInMonth }, (_, idx) => ({
@@ -651,9 +653,10 @@ export const getExpenseCalendarDays = (
       amount: number;
       currency: string;
       category: string;
-      source: 'Expense' | 'Subscription';
+      source: 'Expense' | 'Subscription' | 'Loan';
       color: string;
       date: string;
+      logged?: boolean;
     }>,
   }));
 
@@ -665,9 +668,10 @@ export const getExpenseCalendarDays = (
       amount: number;
       currency: string;
       category: string;
-      source: 'Expense' | 'Subscription';
+      source: 'Expense' | 'Subscription' | 'Loan';
       color: string;
       date: string;
+      logged?: boolean;
     },
   ) => {
     const bucket = result[day - 1];
@@ -709,6 +713,22 @@ export const getExpenseCalendarDays = (
         color: getExpenseCategoryColor(subscription.category),
         date: occurrence.toISOString(),
       });
+    });
+  });
+
+  loanEntries.forEach(entry => {
+    const [entryYear, entryMonth, day] = entry.date.split('-').map(Number);
+    if (entryYear !== year || entryMonth !== monthIndex + 1) return;
+    addEntry(day, {
+      id: entry.id,
+      name: entry.name,
+      amount: entry.amount,
+      currency: entry.currency,
+      category: LOAN_EXPENSE_CATEGORY,
+      source: 'Loan',
+      color: entry.color,
+      date: new Date(year, monthIndex, day).toISOString(),
+      logged: entry.logged,
     });
   });
 
@@ -763,6 +783,9 @@ export const getYearlyExpenseData = (subs: Subscription[], year: number, baseCur
       name: m,
       total: 0,
       entries: [] as Array<{
+        id: string;
+        serviceId?: string;
+        logoUrl?: string;
         name: string;
         amount: number;
         category: string;
@@ -818,6 +841,9 @@ export const getYearlyExpenseData = (subs: Subscription[], year: number, baseCur
             data[monthIdx].total += costToAdd;
             if (costToAdd > 0) {
                 data[monthIdx].entries.push({
+                    id: sub.id,
+                    serviceId: sub.serviceId,
+                    logoUrl: sub.logoUrl,
                     name: sub.name,
                     amount: costToAdd,
                     category: sub.category,

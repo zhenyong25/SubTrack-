@@ -1,14 +1,15 @@
 import React, { useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { formatAmount } from '../services/formatting';
 import { AlertTriangle, CalendarClock, CheckCircle2, ChevronDown, FileText, HandCoins, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { CURRENCIES } from '../types';
 import type { AccountStatement, Loan, LoanEntryType, LoanInterestMethod, LoanKind, LoanPayment, PaymentCard } from '../types';
-import { convertCurrency, getCurrencySymbol } from '../services/storageService';
+import { convertCurrency } from '../services/storageService';
 import { findBank } from '../services/bankLogoService';
 import BankLogo from './BankLogo';
 import ReceivablesPanel from './ReceivablesPanel';
 import { dateKeyToUtc } from '../services/portfolioAnalyticsService';
 import {
+  defaultStatementDue,
   dueStatus,
   flatEquivalentRate,
   flatTotalInterest,
@@ -21,18 +22,26 @@ import {
   standardInstalment,
   DUE_SOON_DAYS,
   isLikelyNewStatement,
+  latestStatement,
   type DueStatus,
   type LoanStatus,
   type Projection,
 } from '../services/loanService';
+import { usualInterestMethod } from '../services/loanCalculators';
 
-interface DebtsTabProps {
+export type LoanDraft = Pick<Loan, 'kind' | 'currency' | 'principal' | 'annualRate' | 'interestMethod' | 'termMonths'>;
+
+export interface DebtsTabProps {
+  scope?: 'all' | 'loans'; // 'loans' leaves out credit cards and money owed to you
+  draft?: LoanDraft | null; // opens the form for a new loan with these numbers filled in
+  onDraftHandled?: () => void;
   baseCurrency: string;
   loans: Loan[];
   payments: LoanPayment[];
   onSaveLoan: (loan: Loan) => void;
   onDeleteLoan: (loanId: string) => void;
   onAddPayment: (payment: LoanPayment) => void;
+  onUpdatePayment: (payment: LoanPayment) => void;
   onDeletePayment: (paymentId: string) => void;
   cards: PaymentCard[];
   cardStatements: AccountStatement[]; // statement files uploaded on the Cards tab
@@ -84,6 +93,17 @@ const SELECT_CLASS = `${INPUT_CLASS} [color-scheme:light] dark:[color-scheme:dar
 const LABEL_CLASS = 'block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1';
 
 const todayKey = () => new Date().toLocaleDateString('en-CA');
+const ordinal = (day: number) => {
+  const tens = day % 100;
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][day % 10] || 'th';
+  return `${day}${suffix}`;
+};
+const utcToKey = (timestamp: number) => new Date(timestamp).toISOString().slice(0, 10);
+// The due date a statement gets from the card's due day, as a date key ('' without one).
+const defaultDueKey = (loan: Loan, statementDate: string) => {
+  const due = defaultStatementDue(loan, statementDate);
+  return due === undefined ? '' : utcToKey(due);
+};
 const formatMoney = (value: number, currency: string) =>
   `${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
 // Loan dates are UTC midnights, so they're shown in UTC to keep the calendar day intact.
@@ -136,6 +156,7 @@ interface LoanFormState {
   openingBalance: string;
   openingBalanceDate: string;
   cardId: string;
+  inExpenses?: boolean;
   color: string;
   notes: string;
   isArchived: boolean;
@@ -179,6 +200,7 @@ const loanToForm = (loan: Loan): LoanFormState => ({
   openingBalance: loan.openingBalance != null ? String(loan.openingBalance) : '',
   openingBalanceDate: loan.openingBalanceDate || todayKey(),
   cardId: loan.cardId || '',
+  inExpenses: loan.inExpenses,
   color: loan.color,
   notes: loan.notes || '',
   isArchived: Boolean(loan.isArchived),
@@ -207,6 +229,7 @@ const formToLoan = (form: LoanFormState): Loan => {
     openingBalance: !statementCard && form.hasOpening ? optionalNumber(form.openingBalance) : undefined,
     openingBalanceDate: !statementCard && form.hasOpening ? form.openingBalanceDate : undefined,
     cardId: statementCard && form.cardId ? form.cardId : undefined,
+    inExpenses: form.inExpenses,
     color: form.color,
     notes: form.notes.trim() || undefined,
     isArchived: form.isArchived,
@@ -261,11 +284,16 @@ const Modal: React.FC<{ title: string; onClose: () => void; children: React.Reac
 // Tab
 // ---------------------------------------------------------------------------------------------
 
-const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSaveLoan, onDeleteLoan, onAddPayment, onDeletePayment, cards, cardStatements, focusCardId, onFocusHandled, focusLoanId, onLoanFocusHandled }) => {
-  const [direction, setDirection] = useState<'owe' | 'collect' | 'all'>('all');
+const DebtsTab: React.FC<DebtsTabProps> = ({ scope = 'all', draft, onDraftHandled, baseCurrency, loans: allLoans, payments, onSaveLoan, onDeleteLoan, onAddPayment, onUpdatePayment, onDeletePayment, cards, cardStatements, focusCardId, onFocusHandled, focusLoanId, onLoanFocusHandled }) => {
+  const loansOnly = scope === 'loans';
+  const loans = useMemo(() => (loansOnly ? allLoans.filter(loan => !isStatementLoan(loan)) : allLoans), [allLoans, loansOnly]);
+  const [direction, setDirection] = useState<'owe' | 'collect' | 'all'>(loansOnly ? 'owe' : 'all');
   React.useEffect(() => { if (focusCardId || focusLoanId) setDirection('owe'); }, [focusCardId, focusLoanId]);
   const [loanForm, setLoanForm] = useState<LoanFormState | null>(null);
-  const [paymentForm, setPaymentForm] = useState<{ loanId: string; entryType: LoanEntryType; date: string; amount: string; notes: string } | null>(null);
+  // dueDate (statements only) follows the statement date until it's changed by hand.
+  const [paymentForm, setPaymentForm] = useState<{ loanId: string; entryType: LoanEntryType; date: string; amount: string; notes: string; dueDate: string; dueTouched: boolean } | null>(null);
+  // Changing the due date of the statement a card is counting down.
+  const [dueEdit, setDueEdit] = useState<{ statement: LoanPayment; loan: Loan; date: string } | null>(null);
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
   const [extraPayment, setExtraPayment] = useState('');
   const [showAllSchedule, setShowAllSchedule] = useState(false);
@@ -358,6 +386,15 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
     .sort((a, b) => a.due.nextDue - b.due.nextDue);
 
   const openNewLoan = () => setLoanForm(emptyLoanForm(baseCurrency));
+  React.useEffect(() => {
+    if (!draft) return;
+    setLoanForm({
+      ...emptyLoanForm(draft.currency), kind: draft.kind, color: KIND_DEFAULTS[draft.kind].color,
+      principal: String(Math.round(draft.principal * 100) / 100), annualRate: String(draft.annualRate),
+      interestMethod: draft.interestMethod, termMonths: draft.termMonths ? String(draft.termMonths) : '',
+    });
+    onDraftHandled?.();
+  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
   // A statement card's payment defaults to clearing what's left of the statement.
   const openPayment = (view: LoanView) => setPaymentForm({
     loanId: view.loan.id,
@@ -367,18 +404,41 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
       ? (view.status.outstanding > 0 ? view.status.outstanding.toFixed(2) : '')
       : view.instalment ? Math.min(view.instalment, view.status.outstanding).toFixed(2) : '',
     notes: '',
+    dueDate: '',
+    dueTouched: false,
   });
   // A linked card's statement date defaults to when its latest statement closed; an uploaded
   // statement file lends its period as the note.
   const openStatement = (view: LoanView, upload?: AccountStatement) => {
     const statementDay = linkedCard(view.loan)?.statementDay;
+    const date = statementDay ? utcToKey(latestMonthlyDate(statementDay, asOf)) : todayKey();
     setPaymentForm({
       loanId: view.loan.id,
       entryType: 'statement',
-      date: statementDay ? new Date(latestMonthlyDate(statementDay, asOf)).toISOString().slice(0, 10) : todayKey(),
+      date,
       amount: '',
       notes: upload?.statementPeriod || '',
+      dueDate: defaultDueKey(view.loan, date),
+      dueTouched: false,
     });
+  };
+
+  // The statement being counted down, so its due date can be changed.
+  const openDueEdit = (view: LoanView) => {
+    const statement = latestStatement(view.loan, payments);
+    if (!statement) return;
+    setDueEdit({ statement, loan: view.loan, date: statement.dueDate || defaultDueKey(view.loan, statement.paymentDate) });
+  };
+
+  // Only a due date that differs from the card's usual due day is stored, so changing the due day
+  // later still moves statements that never had their own.
+  const ownDueDate = (loan: Loan, statementDate: string, dueDate: string) =>
+    dueDate && dueDate !== defaultDueKey(loan, statementDate) ? dueDate : undefined;
+
+  const saveDueEdit = () => {
+    if (!dueEdit) return;
+    onUpdatePayment({ ...dueEdit.statement, dueDate: ownDueDate(dueEdit.loan, dueEdit.statement.paymentDate, dueEdit.date) });
+    setDueEdit(null);
   };
 
   const saveLoanForm = () => {
@@ -399,6 +459,9 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
       entryType: paymentForm.entryType,
       paymentDate: paymentForm.date,
       amount: Number(paymentForm.amount),
+      dueDate: paymentForm.entryType === 'statement' && paymentLoan
+        ? ownDueDate(paymentLoan.loan, paymentForm.date, paymentForm.dueDate)
+        : undefined,
       notes: paymentForm.notes.trim() || undefined,
       // Orders same-day entries, e.g. a payment logged right after that day's statement.
       createdAt: new Date().toISOString(),
@@ -497,7 +560,7 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
         <dl className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
           <div className="rounded-xl border border-border bg-surface px-3 py-2">
             <dt className="font-bold uppercase tracking-wide text-secondary">Rate</dt>
-            <dd className="mt-1 text-xs font-bold text-textMain">{rateLabel(loan)}</dd>
+            <dd className="mt-1 text-xs font-bold text-textMain">{rateLabel(loan)}{loan.inExpenses === false && !statementCard && <span className="mt-0.5 block text-[10px] font-normal text-secondary">Not counted in expenses</span>}</dd>
           </div>
           {statementCard ? (
             <div className="rounded-xl border border-border bg-surface px-3 py-2">
@@ -517,6 +580,11 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
             <dd className={`mt-1 flex items-center gap-1 text-xs font-bold ${due && isDueSoon(due, asOf) ? 'text-red-500' : 'text-textMain'}`}>
               {due && isDueSoon(due, asOf) && <AlertTriangle size={12} className="shrink-0" />}
               {status.cleared ? (statementCard ? 'Nothing due' : '—') : due ? `${formatDate(due.nextDue)}${due.overdue ? ' (overdue)' : ''}` : 'No due day set'}
+              {statementCard && !status.cleared && status.statement && (
+                <button type="button" onClick={() => openDueEdit(view)} className="ml-auto rounded p-0.5 text-secondary hover:text-primary" aria-label="Change this statement's due date" title="Change this statement's due date">
+                  <Pencil size={11} />
+                </button>
+              )}
             </dd>
           </div>
           {statementCard ? (
@@ -703,14 +771,14 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
 
   return (
     <div className="space-y-4">
-      <div role="group" aria-label="Debt direction" className="flex flex-wrap gap-1 rounded-xl border border-border bg-surface p-1">{([{ id: 'all', label: 'All' }, { id: 'owe', label: 'I owe' }, { id: 'collect', label: 'Owed to me' }] as const).map(option => <button key={option.id} type="button" aria-pressed={direction === option.id} onClick={() => setDirection(option.id)} className={`rounded-lg px-4 py-2 text-xs font-bold ${direction === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{option.label}</button>)}</div>
+      {!loansOnly && <div role="group" aria-label="Debt direction" className="flex flex-wrap gap-1 rounded-xl border border-border bg-surface p-1">{([{ id: 'all', label: 'All' }, { id: 'owe', label: 'I owe' }, { id: 'collect', label: 'Owed to me' }] as const).map(option => <button key={option.id} type="button" aria-pressed={direction === option.id} onClick={() => setDirection(option.id)} className={`rounded-lg px-4 py-2 text-xs font-bold ${direction === option.id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{option.label}</button>)}</div>}
       {direction !== 'collect' && <div className={`desktop-layout debts-layout ${direction === 'owe' ? 'pb-24' : ''} animate-fade-in space-y-6`}>
       <section className="debts-summary bg-surface rounded-2xl border border-border p-4 shadow-sm" aria-labelledby="debts-heading">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">Debt overview</p>
-            <h3 id="debts-heading" className="mt-1 text-lg font-extrabold text-textMain">Debts &amp; loans</h3>
-            <p className="mt-1 text-xs text-secondary">What you owe, what it costs, and when it'll be gone.</p>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">{loansOnly ? 'Loan overview' : 'Debt overview'}</p>
+            <h3 id="debts-heading" className="mt-1 text-lg font-extrabold text-textMain">{loansOnly ? 'My loans' : <>Debts &amp; loans</>}</h3>
+            <p className="mt-1 text-xs text-secondary">{loansOnly ? 'Monthly payments are added to your expenses. Loans here also show in Debts.' : "What you owe, what it costs, and when it'll be gone."}</p>
           </div>
           <button type="button" onClick={openNewLoan} className="flex items-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white shadow-sm">
             <Plus size={14} /> Add loan
@@ -747,8 +815,8 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
         <section className="bg-surface rounded-2xl border border-border p-4 shadow-sm">
           <div className="py-10 text-center text-secondary">
             <HandCoins size={26} className="mx-auto mb-2 opacity-50" />
-            <p className="text-sm font-medium text-textMain">No debts tracked yet.</p>
-            <p className="mx-auto mt-1 max-w-sm text-xs">Add a mortgage, car loan, credit card balance or money you owe someone to see your balance, payment dates and when you'll be debt-free.</p>
+            <p className="text-sm font-medium text-textMain">{loansOnly ? 'No loans added yet.' : 'No debts tracked yet.'}</p>
+            <p className="mx-auto mt-1 max-w-sm text-xs">{loansOnly ? 'Add a home, car, study or personal loan from any country. Its monthly payment is added to your expenses.' : "Add a mortgage, car loan, credit card balance or money you owe someone to see your balance, payment dates and when you'll be debt-free."}</p>
             <button type="button" onClick={openNewLoan} className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white">
               <Plus size={14} /> Add your first loan
             </button>
@@ -831,11 +899,11 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
                 onChange={event => {
                   const kind = event.target.value as LoanKind;
                   // New loans pick up the type's usual colour and interest method; edits keep theirs.
-                  updateForm(loanForm.id ? { kind } : { kind, color: KIND_DEFAULTS[kind].color, interestMethod: KIND_DEFAULTS[kind].method });
+                  updateForm(loanForm.id ? { kind } : { kind, color: KIND_DEFAULTS[kind].color, interestMethod: usualInterestMethod(kind, loanForm.currency, loanForm.startDate) });
                 }}
                 className={SELECT_CLASS}
               >
-                {KINDS.map(kind => <option key={kind} value={kind}>{kind}</option>)}
+                {KINDS.filter(kind => !loansOnly || kind !== 'Credit card').map(kind => <option key={kind} value={kind}>{kind}</option>)}
               </select>
             </div>
             <div>
@@ -851,9 +919,7 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
             </div>
             <div>
               <label className={LABEL_CLASS} htmlFor="loan-currency">Currency</label>
-              <select id="loan-currency" value={loanForm.currency} onChange={event => updateForm({ currency: event.target.value })} className={SELECT_CLASS}>
-                {CURRENCIES.map(code => <option key={code} value={code}>{getCurrencySymbol(code)} {code}</option>)}
-              </select>
+              <CurrencySelect id="loan-currency" value={loanForm.currency} onChange={event => updateForm({ currency: event.target.value, ...(loanForm.id ? {} : { interestMethod: usualInterestMethod(loanForm.kind, event.target.value, loanForm.startDate) }) })} className={SELECT_CLASS} />
             </div>
           </div>
 
@@ -921,6 +987,9 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
             {optionalNumber(loanForm.termMonths) && Number(loanForm.termMonths) >= 12 && (
               <p className="mt-1 text-[10px] text-secondary">{formatDuration(Number(loanForm.termMonths))}</p>
             )}
+            {loanForm.kind === 'Car' && loanForm.currency === 'MYR' && (
+              <p className="mt-2 rounded-lg bg-background px-3 py-2 text-[11px] text-textMain">Malaysian car loans signed from 1 June 2026 use a reducing balance. Older ones, and some banks until the end of 2026, use a flat rate, so check your agreement.</p>
+            )}
             {formFlatEquivalent !== undefined && (
               <p className="mt-2 rounded-lg bg-background px-3 py-2 text-[11px] text-textMain">
                 A {loanForm.annualRate || 0}% flat rate costs about <strong>{formFlatEquivalent.toFixed(2)}%</strong> as a reducing-balance rate, with {formatMoney(flatTotalInterest({ principal: Number(loanForm.principal), annualRate: Number(loanForm.annualRate || 0), termMonths: Number(loanForm.termMonths) }), loanForm.currency)} interest in total.
@@ -932,7 +1001,7 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className={LABEL_CLASS} htmlFor="loan-start">{cardForm ? 'Statement date' : 'Borrowed on'}</label>
-              <input id="loan-start" type="date" value={loanForm.startDate} onChange={event => updateForm({ startDate: event.target.value })} className={`${SELECT_CLASS} h-12 min-w-0`} />
+              <input id="loan-start" type="date" value={loanForm.startDate} onChange={event => updateForm({ startDate: event.target.value, ...(loanForm.id || loanForm.kind !== 'Car' || loanForm.currency !== 'MYR' ? {} : { interestMethod: usualInterestMethod('Car', 'MYR', event.target.value) }) })} className={`${SELECT_CLASS} h-12 min-w-0`} />
             </div>
             <div>
               <label className={LABEL_CLASS} htmlFor="loan-day">Due day of month</label>
@@ -988,6 +1057,19 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
           </div>
           )}
 
+          {!cardForm && (
+            <label className="flex items-start gap-2 rounded-xl border border-border bg-background p-3 text-xs text-textMain">
+              <input
+                type="checkbox"
+                checked={loanForm.inExpenses !== false}
+                // Back on only needs storing when "off" was saved before.
+                onChange={event => updateForm({ inExpenses: event.target.checked ? (loans.find(loan => loan.id === loanForm.id)?.inExpenses === undefined ? undefined : true) : false })}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-primary)]"
+              />
+              <span><b>Count in monthly expenses</b><span className="mt-0.5 block text-[11px] text-secondary">Adds each payment to the Expenses tab. Turn this off if you already log it there yourself.</span></span>
+            </label>
+          )}
+
           <div>
             <span className={LABEL_CLASS}>Colour</span>
             <div className="flex flex-wrap gap-2">
@@ -1024,6 +1106,24 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
         </Modal>
       )}
 
+      {dueEdit && (
+        <Modal title={`Due date · ${dueEdit.loan.name}`} onClose={() => setDueEdit(null)}>
+          <div>
+            <label className={LABEL_CLASS} htmlFor="statement-due">Payment due for the {formatDate(dateKeyToUtc(dueEdit.statement.paymentDate))} statement</label>
+            <input id="statement-due" type="date" autoFocus min={dueEdit.statement.paymentDate} value={dueEdit.date} onChange={event => setDueEdit({ ...dueEdit, date: event.target.value })} className={`${SELECT_CLASS} h-12 min-w-0`} />
+            <p className="mt-1 text-[10px] text-secondary">Only this statement changes. Later statements still use the card's due day{dueEdit.loan.paymentDay ? ` (${ordinal(dueEdit.loan.paymentDay)})` : ''}.</p>
+          </div>
+          {dueEdit.loan.paymentDay && dueEdit.date !== defaultDueKey(dueEdit.loan, dueEdit.statement.paymentDate) && (
+            <button type="button" onClick={() => setDueEdit({ ...dueEdit, date: defaultDueKey(dueEdit.loan, dueEdit.statement.paymentDate) })} className="text-xs font-bold text-primary">
+              Reset to the usual due day
+            </button>
+          )}
+          <button type="button" onClick={saveDueEdit} disabled={!dueEdit.date && !dueEdit.loan.paymentDay} className="w-full rounded-xl bg-primary py-3 text-sm font-bold text-white shadow-lg disabled:opacity-40">
+            Save due date
+          </button>
+        </Modal>
+      )}
+
       {paymentForm && paymentLoan && (
         <Modal title={`${paymentForm.entryType === 'statement' ? 'New statement' : 'Log payment'} · ${paymentLoan.loan.name}`} onClose={() => setPaymentForm(null)}>
           <div className="grid grid-cols-2 gap-3">
@@ -1033,9 +1133,20 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
             </div>
             <div>
               <label className={LABEL_CLASS} htmlFor="payment-date">{paymentForm.entryType === 'statement' ? 'Statement date' : 'Paid on'}</label>
-              <input id="payment-date" type="date" value={paymentForm.date} onChange={event => setPaymentForm({ ...paymentForm, date: event.target.value })} className={`${SELECT_CLASS} h-12 min-w-0`} />
+              <input id="payment-date" type="date" value={paymentForm.date} onChange={event => setPaymentForm({ ...paymentForm, date: event.target.value, dueDate: paymentForm.dueTouched ? paymentForm.dueDate : defaultDueKey(paymentLoan.loan, event.target.value) })} className={`${SELECT_CLASS} h-12 min-w-0`} />
             </div>
           </div>
+          {paymentForm.entryType === 'statement' && (
+            <div>
+              <label className={LABEL_CLASS} htmlFor="payment-due">Payment due</label>
+              <input id="payment-due" type="date" min={paymentForm.date} value={paymentForm.dueDate} onChange={event => setPaymentForm({ ...paymentForm, dueDate: event.target.value, dueTouched: true })} className={`${SELECT_CLASS} h-12 min-w-0`} />
+              <p className="mt-1 text-[10px] text-secondary">
+                {paymentLoan.loan.paymentDay
+                  ? `Filled in from the card's due day (${ordinal(paymentLoan.loan.paymentDay)}). Change it if the bank moved it this month.`
+                  : 'Optional. Set a due day on the card to fill this in each month.'}
+              </p>
+            </div>
+          )}
           <div>
             <label className={LABEL_CLASS} htmlFor="payment-notes">Notes</label>
             <input id="payment-notes" type="text" value={paymentForm.notes} onChange={event => setPaymentForm({ ...paymentForm, notes: event.target.value })} placeholder={paymentForm.entryType === 'statement' ? 'Optional, e.g. Nov statement' : 'Optional, e.g. extra payment'} className={INPUT_CLASS} />

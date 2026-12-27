@@ -392,6 +392,9 @@ type CryptoSourceRow = {
   exchange: string | null;
   custom_tokens: { chain: string; contract: string }[] | null;
   color: string | null;
+  invested_amount?: number | null;
+  invested_currency?: string | null;
+  invested_since?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -504,6 +507,7 @@ type LoanRow = {
   opening_balance: number | null;
   opening_balance_date: string | null;
   card_id?: string | null; // absent until the updated supabase_loans_schema.sql is run
+  in_expenses?: boolean | null; // same; null = counted
   color: string;
   notes: string | null;
   is_archived: boolean | null;
@@ -518,6 +522,7 @@ type LoanPaymentRow = {
   entry_type?: LoanEntryType | null; // absent until the updated supabase_loans_schema.sql is run
   payment_date: string;
   amount: number;
+  due_date?: string | null; // absent until the updated supabase_loans_schema.sql is run
   notes: string | null;
   created_at?: string;
 };
@@ -553,6 +558,7 @@ const mapLoanRow = (row: LoanRow): Loan => ({
   openingBalance: row.opening_balance == null ? undefined : Number(row.opening_balance),
   openingBalanceDate: row.opening_balance_date ? dateOnly(row.opening_balance_date) : undefined,
   cardId: row.card_id || undefined,
+  inExpenses: row.in_expenses ?? undefined,
   color: row.color,
   notes: row.notes || undefined,
   isArchived: row.is_archived ?? false,
@@ -560,6 +566,8 @@ const mapLoanRow = (row: LoanRow): Loan => ({
   updatedAt: row.updated_at,
 });
 
+// in_expenses is only sent once it's been set, so saving keeps working on a database without the
+// column until someone uses it.
 const mapLoanToRow = (loan: Loan, userId: string) => ({
   id: loan.id,
   user_id: userId,
@@ -577,6 +585,7 @@ const mapLoanToRow = (loan: Loan, userId: string) => ({
   opening_balance: loan.openingBalance ?? null,
   opening_balance_date: loan.openingBalanceDate ? dateOnly(loan.openingBalanceDate) : null,
   card_id: loan.cardId || null,
+  ...(loan.inExpenses === undefined ? {} : { in_expenses: loan.inExpenses }),
   color: loan.color,
   notes: loan.notes || null,
   is_archived: loan.isArchived ?? false,
@@ -588,10 +597,13 @@ const mapLoanPaymentRow = (row: LoanPaymentRow): LoanPayment => ({
   entryType: row.entry_type === 'statement' ? 'statement' : 'payment',
   paymentDate: dateOnly(row.payment_date),
   amount: Number(row.amount),
+  dueDate: row.due_date ? dateOnly(row.due_date) : undefined,
   notes: row.notes || undefined,
   createdAt: row.created_at,
 });
 
+// due_date is only sent when set, so saving keeps working on a database without the column
+// until a statement actually needs one.
 const mapLoanPaymentToRow = (payment: LoanPayment, userId: string) => ({
   id: payment.id,
   user_id: userId,
@@ -599,6 +611,7 @@ const mapLoanPaymentToRow = (payment: LoanPayment, userId: string) => ({
   entry_type: payment.entryType ?? 'payment',
   payment_date: dateOnly(payment.paymentDate),
   amount: payment.amount,
+  ...(payment.dueDate ? { due_date: dateOnly(payment.dueDate) } : {}),
   notes: payment.notes || null,
 });
 
@@ -1038,6 +1051,9 @@ const mapCryptoSourceRow = (row: CryptoSourceRow): CryptoSource => ({
   exchange: (row.exchange || undefined) as CryptoExchange | undefined,
   customTokens: (row.custom_tokens || undefined) as CryptoSource['customTokens'],
   color: row.color || undefined,
+  investedAmount: row.invested_amount == null ? undefined : Number(row.invested_amount),
+  investedCurrency: row.invested_currency || undefined,
+  investedSince: row.invested_since || undefined,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -1053,6 +1069,9 @@ const mapCryptoSourceToRow = (source: CryptoSource, userId: string) => ({
   exchange: source.exchange || null,
   custom_tokens: source.customTokens || null,
   color: source.color || null,
+  invested_amount: source.investedAmount ?? null,
+  invested_currency: source.investedAmount == null ? null : source.investedCurrency || null,
+  invested_since: source.investedSince || null,
 });
 
 const mapPokerMttBankrollTransactionRow = (row: PokerMttBankrollTransactionRow): PokerMttBankrollTransaction => ({
@@ -1274,8 +1293,9 @@ export const loadAppData = async (): Promise<LoadedAppData> => {
     supabase.from('investment_portfolio_positions').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
     selectAllRows('investment_valuations', userId, 'valuation_date', true),
     selectAllRows('investment_transactions', userId, 'trade_date', true),
-    supabase.from('poker_mtt_tournaments').select('*').eq('user_id', userId).order('tournament_date', { ascending: true }),
-    supabase.from('poker_mtt_bankroll_transactions').select('*').eq('user_id', userId).order('event_date', { ascending: true }),
+    // Paged: a single select stops at 1,000 rows, and a busy tournament log passes that.
+    selectAllRows('poker_mtt_tournaments', userId, 'tournament_date', true),
+    selectAllRows('poker_mtt_bankroll_transactions', userId, 'event_date', true),
     supabase.from('cash_accounts').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
     selectAllRows('cash_balance_entries', userId, 'balance_date', true),
     supabase.from('retirement_funds').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
@@ -1320,9 +1340,18 @@ export const loadAppData = async (): Promise<LoadedAppData> => {
   // Crypto wallets/exchanges have their own table (supabase_crypto_schema.sql); until it exists,
   // keep the ones saved on this device.
   const cryptoResult = await selectAllRows('crypto_sources', userId, 'created_at', true);
+  const cryptoRows = (cryptoResult.data as CryptoSourceRow[] | null | undefined) ?? [];
+  // Before the invested columns exist the rows don't have them: keep this device's amounts.
+  const localCrypto = new Map(readLocalJson<CryptoSource[]>(CRYPTO_SOURCES_STORAGE_KEY, []).map(source => [source.id, source]));
   const cryptoSources = cryptoResult.error
-    ? readLocalJson<CryptoSource[]>(CRYPTO_SOURCES_STORAGE_KEY, [])
-    : (cryptoResult.data as CryptoSourceRow[] | null | undefined)?.map(mapCryptoSourceRow) ?? [];
+    ? [...localCrypto.values()]
+    : cryptoRows.map(row => {
+      const source = mapCryptoSourceRow(row);
+      const local = localCrypto.get(source.id);
+      return !('invested_amount' in row) && local?.investedAmount != null
+        ? { ...source, investedAmount: local.investedAmount, investedCurrency: local.investedCurrency, investedSince: local.investedSince }
+        : source;
+    });
   const cashAccounts = (cashAccountsResult.data as CashAccountRow[] | null | undefined)?.map(mapCashAccountRow) ?? [];
   const cashBalanceEntries = (cashBalanceEntriesResult.data as CashBalanceEntryRow[] | null | undefined)?.map(mapCashBalanceEntryRow) ?? [];
   // If the retirement tables don't exist yet (SQL not run) the queries error - keep whatever was
@@ -1713,7 +1742,13 @@ export const saveCryptoSources = async (sources: CryptoSource[]): Promise<string
   const userId = await getSupabaseUserId();
   if (!userId) return null;
   if (sources.length === 0) return null;
-  const { error } = await supabase.from('crypto_sources').upsert(sources.map(source => mapCryptoSourceToRow(source, userId)), { onConflict: 'id' });
+  const rows = sources.map(source => mapCryptoSourceToRow(source, userId));
+  let { error } = await supabase.from('crypto_sources').upsert(rows, { onConflict: 'id' });
+  if (error && isMissingColumnError(error, 'invested_')) {
+    // Older schema: keep the sources, drop only the amount invested (kept on this device).
+    ({ error } = await supabase.from('crypto_sources').upsert(rows.map(({ invested_amount: _a, invested_currency: _c, invested_since: _s, ...row }) => row), { onConflict: 'id' }));
+    if (!error) return 'saved, but the amount invested is on this device only until you run supabase_crypto_schema.sql in Supabase';
+  }
   if (error) console.error('Saving crypto sources failed', error);
   if (error && ['42P01', 'PGRST205'].includes(error.code || '')) return CRYPTO_TABLE_MISSING;
   return error ? error.message : null;
@@ -1911,6 +1946,7 @@ const replaceUserRows = async <T,>(table: string, items: T[], toRow: (item: T, u
 export const saveLoans = async (loans: Loan[]) => {
   writeLocalJson(LOANS_STORAGE_KEY, loans);
   const failure = await replaceUserRows('loans', loans, mapLoanToRow);
+  if (failure?.includes('in_expenses')) return 'leaving a loan out of monthly expenses needs the database update - run supabase_loans_schema.sql again in Supabase';
   return failure?.includes('card_id')
     ? 'linking cards needs the database update - run supabase_loans_schema.sql again in Supabase'
     : failure;
@@ -1919,7 +1955,7 @@ export const saveLoans = async (loans: Loan[]) => {
 export const saveLoanPayments = async (payments: LoanPayment[]) => {
   writeLocalJson(LOAN_PAYMENTS_STORAGE_KEY, payments);
   const failure = await replaceUserRows('loan_payments', payments, mapLoanPaymentToRow);
-  return failure?.includes('entry_type')
+  return failure?.includes('entry_type') || failure?.includes('due_date')
     ? 'card statements need the database update - run supabase_loans_schema.sql again in Supabase'
     : failure;
 };
@@ -2363,6 +2399,17 @@ export const markStatementTransactionDismissed = async (
     .eq('id', statementTransactionId);
 };
 
+// Poker hand histories live in IndexedDB (services/pokerHandStore.ts), one database per account.
+export const POKER_HAND_DB_PREFIX = 'subtrack_poker_hands_v1:';
+const deletePokerHandDatabases = async () => {
+  if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return;
+  const databases = await indexedDB.databases().catch(() => [] as IDBDatabaseInfo[]);
+  await Promise.all(databases.filter(db => db.name?.startsWith(POKER_HAND_DB_PREFIX)).map(db => new Promise<void>(resolve => {
+    const request = indexedDB.deleteDatabase(db.name!);
+    request.onsuccess = request.onerror = request.onblocked = () => resolve();
+  })));
+};
+
 export const clearStoredAppData = async () => {
   const plannerKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter((key): key is string => Boolean(key?.startsWith('subtrack_card_plan_v1:')));
   plannerKeys.forEach(key => localStorage.removeItem(key));
@@ -2388,6 +2435,9 @@ export const clearStoredAppData = async () => {
   localStorage.removeItem(POKER_MTT_BANKROLL_STORAGE_KEY);
   localStorage.removeItem(POKER_CASH_SESSIONS_STORAGE_KEY);
   localStorage.removeItem(CRYPTO_SOURCES_STORAGE_KEY);
+  localStorage.removeItem('subtrack_crypto_transactions_v1'); // services/cryptoHistoryService.ts
+  localStorage.removeItem('subtrack_crypto_history_sync_v1');
+  localStorage.removeItem('subtrack_coinbase_history_v1');
   localStorage.removeItem(CASH_ACCOUNTS_STORAGE_KEY);
   localStorage.removeItem(CASH_BALANCE_ENTRIES_STORAGE_KEY);
   localStorage.removeItem(INVESTMENT_VALUATIONS_STORAGE_KEY);
@@ -2396,6 +2446,10 @@ export const clearStoredAppData = async () => {
   localStorage.removeItem(LOANS_STORAGE_KEY);
   localStorage.removeItem(LOAN_PAYMENTS_STORAGE_KEY);
   localStorage.removeItem('subtrack_receivables_v1');
+  localStorage.removeItem('subtrack_referral_codes_v1'); // services/referralMath.ts
+  localStorage.removeItem('subtrack_referral_message_v1');
+  localStorage.removeItem('subtrack_financial_accounts_v1'); // services/financialAccountService.ts
+  await deletePokerHandDatabases();
 
   if (!supabase) return;
   const userId = await getSupabaseUserId();
@@ -2418,12 +2472,15 @@ export const clearStoredAppData = async () => {
     supabase.from('poker_mtt_tournaments').delete().eq('user_id', userId),
     supabase.from('poker_mtt_bankroll_transactions').delete().eq('user_id', userId),
     supabase.from('poker_cash_sessions').delete().eq('user_id', userId),
+    supabase.from('poker_hand_histories').delete().eq('user_id', userId),
     supabase.from('crypto_sources').delete().eq('user_id', userId),
     supabase.from('cash_accounts').delete().eq('user_id', userId),
     supabase.from('cash_balance_entries').delete().eq('user_id', userId),
     supabase.from('retirement_funds').delete().eq('user_id', userId),
     supabase.from('loans').delete().eq('user_id', userId),
     supabase.from('receivables').delete().eq('user_id', userId),
+    supabase.from('referral_codes').delete().eq('user_id', userId),
+    supabase.from('financial_accounts').delete().eq('user_id', userId),
     supabase.from('city_saves').delete().eq('user_id', userId),
     supabase.from('investment_accounts').delete().eq('user_id', userId),
     supabase.from('payment_cards').delete().eq('user_id', userId),

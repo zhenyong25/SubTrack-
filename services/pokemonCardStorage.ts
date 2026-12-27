@@ -1,24 +1,53 @@
 import { getSupabaseClient } from './appDataService';
 import { mergePokemonCards, type PokemonTrackedCard } from './pokemonCardService';
+import { pokemonDeviceStore } from './pokemonDeviceStore';
 
 const sameCards = (a: PokemonTrackedCard[], b: PokemonTrackedCard[]) => JSON.stringify(a) === JSON.stringify(b);
 
-export async function openPokemonCardStore() {
+const syncing = 'Saved on this device. Syncing to your account…';
+const synced = 'Synced to your account.';
+const failed = 'Saved on this device. Account sync failed. Save again to retry.';
+type Upload = { run: () => Promise<boolean>; finish: (notice: string) => Promise<void> };
+// One writer per account, even if the tracker is closed and reopened mid-upload.
+// Local pending/deletion markers survive a reload before the upload completes.
+const writers = new Map<string, { latest: Upload; listeners: Set<(notice: string) => void> }>();
+function queueUpload(key: string, job: Upload) {
+  const active = writers.get(key);
+  if (active) { active.latest = job; return; }
+  const writer = { latest: job, listeners: new Set<(notice: string) => void>() };
+  writers.set(key, writer);
+  setTimeout(async () => {
+    for (;;) {
+      const current = writer.latest;
+      const ok = await current.run().catch(() => false);
+      // An older response must never clear a newer edit's pending marker.
+      if (writer.latest !== current) continue;
+      let message = ok ? synced : failed;
+      try { await current.finish(message); } catch { message = failed; }
+      if (writer.latest !== current) continue;
+      writers.delete(key);
+      for (const notify of writer.listeners) notify(message);
+      break;
+    }
+  }, 180);
+}
+
+export async function openPokemonCardStore(onSync?: (notice: string) => void) {
   const client = getSupabaseClient();
   const session = client ? await client.auth.getSession() : null;
   if (session?.error) throw session.error;
   const userId = session?.data.session?.user.id;
   const key = `subtrack_pokemon_watchlist_v1:${userId || 'guest'}`;
-  const pendingKey = `${key}:pending`;
-  const deletedKey = `${key}:deleted`; // ids removed on this device that the account has not seen yet
-  let cards: PokemonTrackedCard[] = [];
-  const stored = localStorage.getItem(key);
-  if (stored) {
-    try { cards = JSON.parse(stored); if (!Array.isArray(cards)) throw new Error(); }
-    catch { throw new Error('The saved card tracker could not be read. Your saved data has been preserved.'); }
+  const device = await pokemonDeviceStore(key);
+  const stored = await device.read();
+  function parseCards(raw: string): PokemonTrackedCard[] {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch { /* Preserve unreadable data. */ }
+    throw new Error('The saved card tracker could not be read. Your saved data has been preserved.');
   }
-  const readDeleted = (): string[] => { try { const ids = JSON.parse(localStorage.getItem(deletedKey) || '[]'); return Array.isArray(ids) ? ids : []; } catch { return []; } };
-  const markSynced = () => { localStorage.removeItem(pendingKey); localStorage.removeItem(deletedKey); };
+  let cards = parseCards(stored.cards);
   const upload = async (next: PokemonTrackedCard[]) => {
     try {
       const { error } = await client!.from('pokemon_card_watchlists').upsert({ user_id: userId, cards: next, updated_at: new Date().toISOString() });
@@ -27,27 +56,50 @@ export async function openPokemonCardStore() {
   };
   let notice = 'Saved on this device.';
   let cloudAvailable = false;
-  if (client && userId) {
+  const followWriter = () => {
+    const writer = writers.get(key);
+    if (!writer) return false;
+    if (onSync) writer.listeners.add(onSync);
+    notice = syncing;
+    cloudAvailable = true;
+    return true;
+  };
+  if (client && userId && !followWriter()) {
     const { data, error } = await client.from('pokemon_card_watchlists').select('cards').eq('user_id', userId).maybeSingle();
-    if (!error) {
+    const latest = await device.read();
+    if (followWriter() || latest.cards !== stored.cards || latest.pending !== stored.pending) {
+      // Another open tracker saved while the read was in flight.
+      cards = parseCards(latest.cards);
+      cloudAvailable = !error || cloudAvailable;
+      if (!writers.has(key)) notice = latest.pending ? failed : synced;
+    } else if (!error) {
       cloudAvailable = true;
       const account: PokemonTrackedCard[] = data && Array.isArray(data.cards) ? data.cards : [];
-      // Unsynced device changes, or a device collection the account has never received, are merged
-      // into the account's cards rather than either side overwriting the other.
-      if (localStorage.getItem(pendingKey) || (!data && cards.length)) {
-        const merged = mergePokemonCards(account, cards, readDeleted());
-        localStorage.setItem(key, JSON.stringify(merged));
-        cards = merged;
-        if (sameCards(merged, account) || await upload(merged)) { markSynced(); notice = 'Synced to your account.'; }
-        else { localStorage.setItem(pendingKey, 'true'); notice = 'This device has changes waiting to sync. Save a card or price to retry account sync.'; }
-      } else {
-        cards = account;
-        localStorage.setItem(key, JSON.stringify(account));
-        notice = 'Synced to your account.';
+      const merging = latest.pending || (!data && cards.length > 0);
+      cards = merging ? mergePokemonCards(account, cards, latest.deleted) : account;
+      const pending = merging && !sameCards(cards, account);
+      const serialized = JSON.stringify(cards);
+      if (latest.cards !== serialized || latest.pending !== pending) {
+        await device.write({ cards: serialized, pending, deleted: pending ? latest.deleted : [] });
       }
+      if (pending) schedule(cards);
+      notice = pending ? syncing : synced;
     } else {
       notice = 'Saved on this device. Account sync is currently unavailable.';
     }
+  }
+  function schedule(next: PokemonTrackedCard[]) {
+    queueUpload(key, {
+      async run() {
+        const current = await client!.auth.getSession();
+        if (current.error || current.data.session?.user.id !== userId) return false;
+        return upload(next);
+      },
+      async finish(message) {
+        if (message === synced) await device.markSynced(JSON.stringify(next));
+      },
+    });
+    if (onSync) writers.get(key)!.listeners.add(onSync);
   }
   let last = cards;
   return {
@@ -60,16 +112,16 @@ export async function openPokemonCardStore() {
       }
       const kept = new Set(next.map(card => card.id));
       const removed = last.filter(card => !kept.has(card.id)).map(card => card.id);
+      const latest = await device.read();
+      await device.write({
+        cards: JSON.stringify(next),
+        pending: Boolean(userId),
+        deleted: userId ? [...new Set([...latest.deleted, ...removed])] : [],
+      });
       last = next;
-      localStorage.setItem(key, JSON.stringify(next));
-      if (userId) {
-        localStorage.setItem(pendingKey, 'true');
-        if (removed.length) localStorage.setItem(deletedKey, JSON.stringify([...new Set([...readDeleted(), ...removed])]));
-      }
       if (client && userId && cloudAvailable) {
-        if (!await upload(next)) return 'Saved on this device; account sync failed. Keep a JSON backup before switching devices.';
-        markSynced();
-        return 'Synced to your account.';
+        schedule(next);
+        return syncing;
       }
       return notice;
     },

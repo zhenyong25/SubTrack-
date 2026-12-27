@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CurrencyCodeInput } from './CurrencySelect';
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, Lock, Pencil, Phone, Plus, Search, ShieldAlert, Trash2, X } from 'lucide-react';
 import { SELLER_PLATFORMS, matchSellers, type FlaggedSeller, type PokemonExtras } from '../services/pokemonExtrasService';
 import { singaporeDate } from '../services/pokemonEventService';
@@ -111,7 +112,7 @@ export default function PokemonScamPanel({ extras, busy, baseCurrency, onSave }:
           <Field label="What happened"><textarea className={input} placeholder="e.g. Paid a deposit for a PSA 10, seller blocked me" value={draft.reason} onChange={e => setDraft({ ...draft, reason: e.target.value })} /></Field>
           <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr_1fr]">
             <Field label="Amount lost"><input type="number" min="0" step="0.01" className={input} value={draft.amountLost ?? ''} onChange={e => setDraft({ ...draft, amountLost: e.target.value === '' ? null : Math.max(0, Number(e.target.value)) })} /></Field>
-            <Field label="Currency"><input className={`${input} sm:w-24`} maxLength={3} value={draft.currency} onChange={e => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} /></Field>
+            <Field label="Currency"><CurrencyCodeInput className={`${input} sm:w-24`} maxLength={3} value={draft.currency} onChange={e => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} /></Field>
             <Field label="Evidence link"><input className={input} placeholder="Chat screenshot, listing" value={draft.evidenceUrl} onChange={e => setDraft({ ...draft, evidenceUrl: e.target.value })} /></Field>
             <Field label="Report / case no."><input className={input} value={draft.reportRef} onChange={e => setDraft({ ...draft, reportRef: e.target.value })} /></Field>
           </div>

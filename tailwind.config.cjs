@@ -1,6 +1,8 @@
 // Keep the existing theme variables usable with Tailwind opacity modifiers.
 // A bare var(--color-*) cannot be parsed into channels for classes such as bg-primary/10.
-const themeColor = variable => ({ opacityValue }) => opacityValue === undefined
+// Solid backgrounds and text should also work on browsers without color-mix.
+// Only explicit opacity modifiers (e.g. /10) need the mix.
+const themeColor = variable => ({ opacityValue, opacityVariable }) => opacityVariable || opacityValue === undefined
   ? `var(${variable})`
   : `color-mix(in srgb, var(${variable}) calc(${opacityValue} * 100%), transparent)`;
 
@@ -26,8 +28,12 @@ module.exports = {
         border: themeColor('--color-border'),
         success: themeColor('--color-success'),
       },
+      // Light text on a filled button and blue text on a panel need different contrast.
+      textColor: {
+        primary: themeColor('--color-primary-text'),
+      },
       fontFamily: {
-        sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
+        sans: ['"Inter Variable"', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
       },
     },
   },

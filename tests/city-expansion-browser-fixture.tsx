@@ -23,7 +23,7 @@ async function verify() {
   await wait(() => document.querySelector('canvas'));
   for (const category of EXPANSION_CATEGORIES) {
     await clickCategory(category.label);
-    await wait(() => document.querySelectorAll('.city-building-catalogue > button').length === 10);
+    await wait(() => document.querySelectorAll('.city-building-catalogue > button').length === BUILDINGS.filter(type => type.category === category.id).length);
   }
   await clickCategory('All');
   await wait(() => document.querySelectorAll('.city-building-catalogue > button').length === BUILDINGS.length);

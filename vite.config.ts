@@ -3,11 +3,14 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { handleExchangeBalances } from './server/cryptoExchanges';
+import { handleExchangeHistory } from './server/cryptoHistory';
+import { handleExchangeKeys } from './server/exchangeKeyVault';
 import { handleMcp, isMcpPath } from './server/mcp';
 import { handleSolanaRpc } from './server/solanaRpc';
 import { handleEarningsCalendar } from './server/earningsCalendar';
 import { handleHotStocks } from './server/hotStocks';
 import { handleStockInsights } from './server/stockInsights';
+import { handleStockOptions } from './server/stockOptions';
 import { handlePokemonMarket } from './server/pokemonMarket';
 import { handleInsurancePage } from './server/insurancePage';
 import { handleCreditCardMarket } from './server/creditCardMarket';
@@ -22,6 +25,17 @@ export default defineConfig(({ mode }) => {
       server: {
         port: 3000,
         host: '0.0.0.0',
+      },
+      // Keep the currency artwork independently cacheable and the app below the PWA per-file limit.
+      build: {
+        rollupOptions: {
+          output: {
+            manualChunks(id) {
+              if (id.includes('/country-flag-icons/')) return 'currency-flags';
+              if (id.includes('/node_modules/@supabase/')) return 'supabase';
+            },
+          },
+        },
       },
       plugins: [
         react(),
@@ -72,12 +86,16 @@ export default defineConfig(({ mode }) => {
           name: 'crypto-routes',
           configureServer(server) {
             const ppt = { apiKey: env.POKEMON_PRICE_TRACKER_API_KEY, supabaseUrl: env.VITE_SUPABASE_URL, supabaseKey: env.VITE_SUPABASE_PUBLISHABLE_KEY };
+            const vault = { supabaseUrl: env.VITE_SUPABASE_URL, supabaseKey: env.VITE_SUPABASE_PUBLISHABLE_KEY, secret: env.EXCHANGE_KEY_SECRET };
             const routes: Record<string, (request: Request) => Promise<Response>> = {
-              '/api/crypto/exchange': handleExchangeBalances,
+              '/api/crypto/exchange': request => handleExchangeBalances(request, vault),
+              '/api/crypto/history': request => handleExchangeHistory(request, vault),
+              '/api/crypto/keys': request => handleExchangeKeys(request, vault),
               '/api/crypto/solana': request => handleSolanaRpc(request, env.SOLANA_RPC_URL),
               '/api/earnings-calendar': handleEarningsCalendar,
               '/api/hot-stocks': handleHotStocks,
               '/api/stock-insights': handleStockInsights,
+              '/api/stock-options': handleStockOptions,
               '/api/pokemon/market': handlePokemonMarket,
               '/api/credit-cards': handleCreditCardMarket,
               '/api/card-image': handleCardImage,
@@ -206,12 +224,13 @@ export default defineConfig(({ mode }) => {
               const requestUrl = new URL(req.url || '', 'http://localhost');
               const symbol = (requestUrl.searchParams.get('symbol') || '').trim().toUpperCase();
               const supportedIntervals = new Set(['1m', '5m', '15m', '60m', '1d']);
-              const supportedRanges = new Set(['1d', '5d', '1mo', '60d', '3mo', '1y', 'max']);
+              // Same ranges as server/index.ts: 2y+ daily bars feed the backtester and Research tab.
+              const supportedRanges = new Set(['1d', '5d', '1mo', '60d', '3mo', '1y', '2y', '5y', '10y', 'max']);
               let interval = supportedIntervals.has(requestUrl.searchParams.get('interval') || '') ? requestUrl.searchParams.get('interval')! : '60m';
               let range = supportedRanges.has(requestUrl.searchParams.get('range') || '') ? requestUrl.searchParams.get('range')! : '5d';
               if (interval === '1m' && range !== '1d' && range !== '5d') range = '5d';
               if ((interval === '5m' || interval === '15m') && !['1d', '5d', '1mo', '60d'].includes(range)) range = '1mo';
-              if (interval === '60m' && range === 'max') range = '1y';
+              if (interval === '60m' && ['5y', '10y', 'max'].includes(range)) range = '1y';
               if (!/^[A-Z0-9.\-^=]{1,20}$/.test(symbol)) {
                 res.statusCode = 400;
                 res.setHeader('Content-Type', 'application/json');
@@ -239,6 +258,7 @@ export default defineConfig(({ mode }) => {
                   const low = quote.low?.[index];
                   const close = quote.close?.[index];
                   const volume = quote.volume?.[index];
+                  const adjClose = result?.indicators?.adjclose?.[0]?.adjclose?.[index];
                   if (![open, high, low, close].every(value => typeof value === 'number' && Number.isFinite(value))) return [];
                   return [{
                     timestamp: timestamp * 1000,
@@ -247,6 +267,7 @@ export default defineConfig(({ mode }) => {
                     low,
                     close,
                     volume: typeof volume === 'number' && Number.isFinite(volume) ? volume : undefined,
+                    adjClose: typeof adjClose === 'number' && Number.isFinite(adjClose) && adjClose > 0 ? adjClose : undefined,
                   }];
                 });
 
@@ -301,7 +322,7 @@ export default defineConfig(({ mode }) => {
             ],
           },
           injectManifest: {
-            globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+            globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
             // service-logos are fetched on demand; the pdf.js worker is only needed
             // when reconciling a statement, so keep both out of the eager install precache.
             globIgnores: ['**/service-logos/**', '**/pdf.worker*.mjs'],

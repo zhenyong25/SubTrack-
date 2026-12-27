@@ -306,7 +306,7 @@ export interface PokerMttBankrollTransaction {
 // Crypto tracked from where it's held: public wallet addresses (scanned on-chain) and
 // exchange accounts (read-only API keys, which stay on the device - never in this record).
 export type CryptoChain = 'bitcoin' | 'ethereum' | 'base' | 'arbitrum' | 'optimism' | 'polygon' | 'bsc' | 'solana' | 'tron';
-export type CryptoExchange = 'binance' | 'coinbase' | 'okx' | 'bybit' | 'kraken';
+export type CryptoExchange = 'binance' | 'coinbase' | 'okx' | 'bybit' | 'kraken' | 'kucoin' | 'htx';
 
 export interface CryptoSource {
   id: string;
@@ -317,8 +317,38 @@ export interface CryptoSource {
   exchange?: CryptoExchange; // exchange
   customTokens?: { chain: CryptoChain; contract: string }[]; // extra tokens to read on EVM networks
   color?: string;
+  // What was put in, for profit and return: one total, in its own currency, and since when.
+  investedAmount?: number;
+  investedCurrency?: string;
+  investedSince?: string; // YYYY-MM-DD
   createdAt?: string;
   updatedAt?: string;
+}
+
+// One movement in an exchange account, read from its history (services/cryptoHistoryService.ts).
+// Amounts are decimal strings exactly as the exchange reports them.
+// futures-trade: one futures fill. Its realised profit is inAmount (or a loss, outAmount) in the
+// margin coin, its commission the fee, its size valueAmount, and the note reads
+// "<symbol> · <BUY|SELL> <BOTH|LONG|SHORT> · <quantity> @ <price>" (services/cryptoTrades.ts).
+// funding: a futures funding payment received (inAmount) or paid (outAmount); the note is the symbol.
+export type CryptoTransactionType = 'buy' | 'sell' | 'trade' | 'convert' | 'deposit' | 'withdrawal' | 'fiat-deposit' | 'fiat-withdrawal' | 'reward' | 'dust' | 'futures-trade' | 'funding';
+
+export interface CryptoTransaction {
+  id: string; // "<source id>:<kind>:<exchange's id>" - the same on every sync, so nothing doubles up
+  sourceId: string;
+  type: CryptoTransactionType;
+  time: string; // ISO timestamp
+  inAsset?: string; // what came into the account
+  inAmount?: string;
+  outAsset?: string; // what left it
+  outAmount?: string;
+  feeAsset?: string;
+  feeAmount?: string;
+  note?: string; // network, payment method, pair or the reward's description
+  // What it was worth when it happened, as the exchange reported it (Coinbase: in the user's own
+  // currency). Absent elsewhere: profit and loss then uses past market prices.
+  valueAmount?: string;
+  valueCurrency?: string;
 }
 
 export type CashAccountType = 'Bank' | 'EWallet' | 'MultiCurrencyCard' | 'Cash' | 'Other';
@@ -336,6 +366,21 @@ export interface CashAccount {
   isArchived?: boolean;
   createdAt?: string;
   updatedAt?: string;
+}
+
+// A login or account number in the Cards tab's Accounts view, tagged to cards and other accounts.
+export interface FinancialAccount {
+  id: string;
+  name: string;
+  category: string;
+  loginIds: string[]; // User IDs and account numbers
+  password?: string; // Hint or dummy value: hidden on screen but not encrypted
+  notes?: string;
+  cardIds: string[];
+  cashAccountIds: string[]; // Net worth accounts
+  linkedAccountIds: string[]; // Other FinancialAccounts; stored on one side, shown on both
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CashBalanceEntry {
@@ -408,6 +453,7 @@ export interface Loan {
   openingBalance?: number;
   openingBalanceDate?: string;
   cardId?: string; // the PaymentCard a credit card debt belongs to
+  inExpenses?: boolean; // false keeps its payments out of the Expenses tab; absent = counted
   color: string;
   notes?: string;
   isArchived?: boolean;
@@ -425,6 +471,9 @@ export interface LoanPayment {
   entryType?: LoanEntryType; // absent = 'payment'
   paymentDate: string; // ISO date string
   amount: number;
+  // Statements only: when this statement must be paid, when it differs from the loan's usual
+  // due day. Absent = the first paymentDay after the statement date.
+  dueDate?: string;
   notes?: string;
   createdAt?: string;
 }
@@ -515,4 +564,19 @@ export interface SavingsEntry {
   notes?: string;
   advancedCycle?: boolean;
   createdAt: string;
+}
+
+/** A referral or invite code from an app, kept so it can be shared with friends. */
+export interface ReferralCode {
+  id: string;
+  app: string;
+  code?: string;
+  link?: string;
+  /** What a friend gets for signing up, e.g. "S$10 after the first top-up". */
+  reward?: string;
+  category?: string;
+  expiresOn?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
 }

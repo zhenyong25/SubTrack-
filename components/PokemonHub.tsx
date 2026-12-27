@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarDays, Loader2, ShieldAlert, Store, Layers, Wrench } from 'lucide-react';
+import { CalendarDays, Loader2, ShieldAlert, Store, Layers, Wrench, Swords } from 'lucide-react';
 import PokemonCardPanel from './PokemonCardPanel';
+import PokemonBattleSim from './PokemonBattleSim';
 import PokemonShopsPanel from './PokemonShopsPanel';
 import PokemonEventsPanel from './PokemonEventsPanel';
 import PokemonServicesPanel from './PokemonServicesPanel';
@@ -8,15 +9,16 @@ import PokemonScamPanel from './PokemonScamPanel';
 import { EMPTY_EXTRAS, openPokemonExtrasStore, type PokemonExtras } from '../services/pokemonExtrasService';
 
 // Investments → Pokémon Cards, in tabs: your card tracker, shops & gyms, events, grading &
-// repair, and scam watch. The last tab you opened is remembered on this device.
+// repair, scam watch, and a battle simulator. The last tab you opened is remembered on this device.
 
-type HubTab = 'tracker' | 'shops' | 'events' | 'services' | 'scams';
+type HubTab = 'tracker' | 'shops' | 'events' | 'services' | 'scams' | 'battle';
 const TABS: Array<{ id: HubTab; label: string; icon: React.ElementType }> = [
   { id: 'tracker', label: 'Card tracker', icon: Layers },
   { id: 'shops', label: 'Shops & gyms', icon: Store },
   { id: 'events', label: 'Events', icon: CalendarDays },
   { id: 'services', label: 'Grading & repair', icon: Wrench },
   { id: 'scams', label: 'Scam watch', icon: ShieldAlert },
+  { id: 'battle', label: 'Battle sim', icon: Swords },
 ];
 const TAB_KEY = 'subtrack_pokemon_tab';
 
@@ -68,6 +70,7 @@ export default function PokemonHub({ baseCurrency }: { baseCurrency: string }) {
 
       {tab === 'tracker' && <PokemonCardPanel baseCurrency={baseCurrency} />}
       {tab === 'shops' && <PokemonShopsPanel />}
+      {tab === 'battle' && <PokemonBattleSim />}
       {needsStore && !store && !error && <div className="flex items-center justify-center gap-2 rounded-3xl border border-border bg-surface p-8 text-sm text-secondary"><Loader2 size={16} className="animate-spin" /> Opening your records…</div>}
       {store && tab === 'events' && <PokemonEventsPanel extras={extras} busy={busy} onSave={save} />}
       {store && tab === 'services' && <PokemonServicesPanel extras={extras} busy={busy} baseCurrency={baseCurrency} onSave={save} />}

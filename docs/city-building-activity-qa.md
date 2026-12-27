@@ -1,7 +1,7 @@
 # My City activity coverage and QA
 
-All 145 buildable types are accounted for: 122 outdoor activity types, 10 sports/recreation
-types, 10 residential types and three explicit indoor/scenery cases. The catalogue coverage
+All 146 buildable types are covered, including the airport, sports facilities,
+homes and three explicit indoor/scenery cases. The catalogue coverage
 test fails if a new non-residential type has no assigned role.
 
 Residents use existing population, connected roads and operational facilities. Activities

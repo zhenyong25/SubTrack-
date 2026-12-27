@@ -5,6 +5,7 @@ import App from './App';
 import McpConsent from './components/McpConsent';
 import LogoAttribution from './components/LogoAttribution';
 import { hasLogoDevKey } from './services/subscriptionLogoService';
+import '@fontsource-variable/inter';
 import './styles.css';
 
 // The plugin's default injected register script only calls

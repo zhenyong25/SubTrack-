@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { latestPokemonPrices, safeMarketUrl, mergePokemonCards, copyToRemove, isPlainCopy, type PokemonPrice, type PokemonTrackedCard } from '../services/pokemonCardService';
-import { searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, findCardPictures, mergeSetIndex, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
+import { catalogFinishLabel, searchCatalogCards, normalizeCardNumber, catalogImageUrl, fetchPokemonSet, fetchPokemonSets, findCardPictures, mergeSetIndex, exactCardNumberMatches, cardThumbnail } from '../services/pokemonCatalogService';
 import { groupByGrade, gradeSummary } from '../components/PokemonSetDetail';
 import { parseChineseCatalog, CHINESE_CATALOG_URL } from '../services/chinesePokemonCatalog';
 
@@ -33,6 +33,16 @@ test('a card held raw and slabbed is grouped by grade, raw first and best slab n
   assert.deepEqual(groups.map(group => [group.grade, group.copies.map(c => c.id)]), [['Raw', ['b', 'd']], ['PSA 10', ['c', 'e']], ['PSA 9', ['a']]]);
   assert.equal(gradeSummary(groups), '2 raw · PSA 10 ×2 · PSA 9');
   assert.equal(gradeSummary(groupByGrade([copy('a', 'Raw'), copy('b', 'PSA 10')])), '1 raw · PSA 10');
+});
+test('foil identifiers, stamped variants and duplicate raw copies retain separate identities', () => {
+  assert.equal(catalogFinishLabel({ type: 'reverse', foil: 'masterball' }), 'Master Ball');
+  assert.equal(catalogFinishLabel({ type: 'Reverse', foil: 'pokeball' }), 'Poké Ball');
+  assert.equal(catalogFinishLabel({ type: 'Normal', stamp: ['Promo'] }), 'Normal · Promo');
+  const copies: PokemonTrackedCard[] = ['Holo', 'Master Ball', 'Holo'].map((variant, index) => ({
+    id: String(index), name: 'Psyduck', variant, number: '54', grade: 'Raw', language: 'Japanese', set: '151', certificate: '', notes: '', prices: [],
+  }));
+  assert.deepEqual(groupByGrade(copies).map(g => [g.variant, g.copies.length]), [['Holo', 2], ['Master Ball', 1]]);
+  assert.equal(mergePokemonCards([], copies)[1].variant, 'Master Ball');
 });
 test('source links permit web URLs and reject executable schemes', () => {
   assert.equal(safeMarketUrl('javascript:alert(1)'), undefined);
@@ -190,4 +200,47 @@ test('a card on both sides keeps device edits and price history from both', () =
 });
 test('cards deleted on the device and not yet synced do not come back from the account', () => {
   assert.deepEqual(mergePokemonCards([tracked('a'), tracked('b')], [tracked('a')], ['b']).map(c => c.id), ['a']);
+});
+test('rarity labels from TCGdex, Japanese lists and the Chinese dataset land on one scale', async () => {
+  const { rarityTier } = await import('../services/pokemonRarity');
+  const cases: [string | undefined, string][] = [
+    ['Special illustration rare', 'sir'], ['SAR', 'sir'], ['CSR', 'sir'],
+    ['Illustration rare', 'ir'], ['AR', 'ir'], ['CHR', 'ir'], ['Character Rare', 'ir'],
+    ['Hyper rare', 'gold'], ['Mega Hyper Rare', 'gold'], ['UR', 'gold'], ['HR', 'gold'], ['Secret Rare', 'gold'],
+    ['Ultra Rare', 'ultra'], ['SR', 'ultra'], ['Full Art Trainer', 'ultra'],
+    ['Shiny Ultra Rare', 'shiny'], ['Shiny rare', 'shiny'], ['SSR', 'shiny'], ['S 2', 'shiny'], ['Radiant Rare', 'shiny'],
+    ['Double rare', 'double'], ['RR', 'double'], ['Triple Rare', 'double'], ['Holo Rare VMAX', 'double'],
+    ['ACE SPEC Rare', 'ace'], ['ACE', 'ace'], ['Rare', 'rare'], ['Rare Holo', 'rare'], ['R★★', 'rare'], ['★★★', 'rare'],
+    ['Common', 'common'], ['U', 'common'], ['C★', 'common'], ['●', 'common'], ['Promo', 'promo'], ['PR', 'promo'],
+    [undefined, 'unknown'], ['None', 'unknown'], ['无标记★', 'unknown'], ['', 'unknown'],
+  ];
+  cases.forEach(([label, tier]) => assert.equal(rarityTier(label), tier, String(label)));
+});
+test('the language mix counts cards, value and hit rates per language, leaving unknown rarities out of the rates', async () => {
+  const { languageMix } = await import('../services/pokemonRarity');
+  const card = (id: string, language: string, rarity?: string): PokemonTrackedCard => ({ id, name: 'Pikachu', set: 'S', number: '1', language, grade: 'Raw', certificate: '', notes: '', prices: [], rarity });
+  const cards = [card('1', 'Japanese', 'SAR'), card('2', 'Japanese', 'AR'), card('3', 'Japanese', 'C'), card('4', 'Japanese'), card('5', 'English', 'Special illustration rare'), card('6', 'English', 'Common'), card('7', 'English', 'Uncommon')];
+  const [japanese, english] = languageMix(cards, { '1': 100, '2': 20, '5': 50 });
+  assert.equal(japanese.language, 'Japanese');
+  assert.equal(japanese.count, 4);
+  assert.equal(japanese.value, 120);
+  assert.equal(japanese.known, 3);
+  assert.equal(japanese.hits, 2);
+  assert.equal(japanese.hitRate, 2 / 3);
+  assert.equal(japanese.sirRate, 1 / 3);
+  assert.equal(japanese.tiers.unknown, 1);
+  assert.equal(english.hitRate, 1 / 3);
+  assert.equal(english.irRate, 0);
+  assert.equal(languageMix([card('x', 'Korean')], {})[0].hitRate, null);
+});
+test('published pull rates: per-pack odds, box chances and lookup by catalogue set id', async () => {
+  const { ENGLISH_PULL_RATES, pullRatesFor, oneIn, atLeastOne, JAPANESE_BOX_ESTIMATES } = await import('../services/pokemonPullRates');
+  assert.equal(oneIn(pullRatesFor('sv01')!.rates.sir!), 32);
+  assert.equal(oneIn(pullRatesFor('sv08')!.rates.sir!), 87);
+  assert.equal(pullRatesFor('nope'), undefined);
+  assert.ok(Math.abs(atLeastOne(0.5, 2) - 0.75) < 1e-12);
+  assert.equal(new Set(ENGLISH_PULL_RATES.map(set => set.id)).size, ENGLISH_PULL_RATES.length);
+  ENGLISH_PULL_RATES.forEach(set => Object.values(set.rates).forEach(rate => assert.ok(rate! > 0 && rate! < 1, set.name)));
+  assert.deepEqual([...ENGLISH_PULL_RATES].sort((a, b) => b.released.localeCompare(a.released)).map(set => set.id), ENGLISH_PULL_RATES.map(set => set.id));
+  JAPANESE_BOX_ESTIMATES.forEach(estimate => assert.ok(estimate.perBox[0] <= estimate.perBox[1], estimate.code));
 });

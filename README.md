@@ -13,7 +13,7 @@
 | Area | What you can do |
 | --- | --- |
 | **Subscriptions** | Track recurring bills, free trials, renewal dates, shared payments, and payment history. Search a bundled service catalog, use service logos, and compare spending by year, category, and card. |
-| **Cards** | Manage credit, debit, and multi-currency cards; track linked spending, limits, expiry dates, miles, points, and cashback rules. Browse Singapore/Malaysia card catalogues and plan a monthly card mix on the card board. |
+| **Cards** | Manage credit, debit, and multi-currency cards; track linked spending, limits, expiry dates, miles, points, and cashback rules. Browse Singapore/Malaysia card catalogues and plan a monthly card mix on the card board. The Accounts view keeps logins and account numbers, masked and tagged to cards. |
 | **Expenses** | Record and search spending, review a monthly calendar and category charts, set total/category budgets, and import statement CSVs with duplicate checks. Reconcile card PDF statements against recorded expenses. |
 | **Income** | Track recurring and one-time income, active/passive sources, categories, and annual trends. Store and view payslips by pay month when authenticated file storage is configured. |
 | **Tax** | Estimate Singapore tax by YA, visualize income minus deductions and reliefs, and project up to 15 years from active SGD income schedules with editable growth, bonus and relief assumptions. Review locally extracted NOA PDF totals separately from estimates and keep private cloud attachments. |
@@ -21,7 +21,9 @@
 | **Trade — beta** | Plan position sizes and risk, explore Time Machine simulations, scan watchlists and in-play stocks, review earnings, study candlestick patterns, and keep stock/options journals. |
 | **Net worth** | Combine recorded cash-account balances, investments, and EPF/CPF retirement funds. Explore balance trends, 30/60/90-day forecasts, safe-to-spend estimates, and monthly financial reviews. |
 | **Debts** | Track loans and credit-card statements, repayments, interest, due dates, and payoff estimates. Record money owed to you, partial repayments, agreed interest, and write-offs separately. |
+| **Loans** | Log home, car, study, and personal loans in any currency, with their payments counted in monthly expenses. Calculators cover repayments, home budgets (Singapore and Malaysia rules built in), extra payments, refinancing, offer comparison, and true yearly rates. |
 | **Goals** | Create savings goals and recurring sinking funds, set targets and deadlines, and record contributions, withdrawals, and funding history. |
+| **Referrals** | Keep invite codes and links from every app in one place, copy any of them in one tap, and share a selection with friends as one message, email draft, Gmail, or WhatsApp. See [referral codes](docs/referrals.md). |
 | **Insurance** | Organize personal and travel policies, insured people, premiums, coverage limits, deductibles, renewal dates, and claims contacts. Filter policies and inspect metrics per currency. |
 | **My City** | Build a 3D city with roads, utilities, homes, businesses, residents, traffic, weather, wildlife, and transit. Complete money-habit missions and visit the accountant and advisor offices for reviews of your records. |
 | **Settings and reminders** | Manage profile, display currency, theme, shared-bill contacts, and notification preferences. Inspect cloud-save status and retry eligible failed saves. The header bell collects bill, debt, trial, and goal reminders with snooze/dismiss controls. |
@@ -130,10 +132,11 @@ Feature migrations live in the root as `supabase_*.sql`. They are incremental mi
 | Cash accounts and retirement funds | [Cash accounts](supabase_cash_accounts_schema.sql), [EPF/CPF funds](supabase_retirement_funds_schema.sql) |
 | Statements and payslips | [Statement storage](supabase_account_statements_schema.sql), [reconciliation](docs/statement-reconciliation.md), [payslips](docs/payslips.md) |
 | Trading and options journals | [Trading schema](supabase_trading_schema.sql), [options setup](docs/options.md) |
+| Account directory | [Accounts schema](supabase_financial_accounts_schema.sql). Its password field is not encrypted; use hints or dummy values. |
 | Loans and receivables | [Loan schema](supabase_loans_schema.sql), [money owed to me](docs/receivables.md) |
 | Savings and insurance | [Savings setup](docs/savings-goals.md), [insurance setup](docs/insurance.md) |
 | Tax records and NOAs | [Tax schema](supabase_tax_schema.sql); NOA files use the existing private `account-statements` bucket under the signed-in user's `tax/` folder. |
-| Crypto, Pokémon, and poker | [Crypto schema](supabase_crypto_schema.sql), [Pokémon setup](docs/pokemon-cards.md), [Pokémon extras](supabase_pokemon_extras_schema.sql), [poker schema](supabase_poker_schema.sql) |
+| Crypto, Pokémon, and poker | [Crypto schema](supabase_crypto_schema.sql), [Pokémon setup](docs/pokemon-cards.md), [Pokémon extras](supabase_pokemon_extras_schema.sql), [poker schema](supabase_poker_schema.sql), [poker hand histories](supabase_poker_hands_schema.sql) |
 | My City | [City setup and behavior](docs/finance-world.md), [save schema](supabase_city_game_schema.sql) |
 | Tags and notifications | [Search/tags](docs/global-search.md), [notification schema](supabase_notifications_schema.sql), [push subscriptions](supabase_push_subscriptions_schema.sql) |
 

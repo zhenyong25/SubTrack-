@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityTextures, FacadeStyle } from './textures';
 import { expansionById } from '../../services/cityBuildingExpansion';
+import { getBuilding } from '../../services/cityGameService';
 import { buildExpansionModel } from './expansionModels';
 import { airportModel } from './aviation';
 import { dressUpgrade } from './upgradeDressing';
@@ -110,8 +111,36 @@ const MODELS: Record<string, Builder> = {
     hipRoof(g, 0.64, 0.52, 0.3, c.std(ROOFS[level % ROOFS.length], { map: c.textures.roof, roughness: 0.8 }), 0, height, -0.06);
     block(g, 0.08, 0.22, 0.08, c.std('#9c8b7a'), 0.18, height + 0.08, -0.18, 0.01);
     block(g, 0.68, 0.025, 0.12, c.std('#cbc4b4'), 0, 0, 0.27, 0.005); // front path
-    if (level >= 2) { block(g, 0.26, 0.26, 0.2, c.facade({ wall, window: '#8db7cf', frame: '#fff', cols: 1, rows: 1, seed: 3 }), -0.2, 0, 0.26); gable(g, 0.26, 0.2, 0.1, c.std(ROOFS[0], { map: c.textures.roof }), -0.2, 0.26, 0.26); }
-    if (level >= 3) { tree(c, g, 0.3, 0.32, 0.55, false); for (let i = 0; i < 6; i += 1) block(g, 0.015, 0.07, 0.015, c.std('#ffffff'), -0.4 + i * 0.13, 0, 0.42, 0.003); }
+    if (level >= 2) {
+      const wing = level >= 4 ? 0.5 : 0.26;
+      block(g, 0.26, wing, 0.2, c.facade({ wall, window: '#8db7cf', frame: '#fff', cols: 1, rows: level >= 4 ? 2 : 1, seed: 3 }), -0.2, 0, 0.26);
+      gable(g, 0.26, 0.2, 0.1, c.std(ROOFS[0], { map: c.textures.roof }), -0.2, wing, 0.26);
+    }
+    if (level >= 4) {
+      const timber = c.std('#84553d'), cream = c.std('#fff0d9');
+      // A rear sunroom makes the extension legible from the other side of the road.
+      const rear = level === 5 ? 0.51 : 0.28;
+      block(g, 0.48, rear, 0.135, c.facade({ wall: '#a9cebe', window: '#4f8491', frame: '#f7ebcc', cols: 3, rows: level - 3, seed: 31 }), 0, 0, -0.381);
+      block(g, 0.52, 0.035, 0.16, timber, 0, rear, -0.387);
+      for (const side of [-1, 1]) block(g, 0.035, rear, 0.035, cream, side * 0.23, 0, -0.444);
+      for (const x of [-0.03, 0.19]) block(g, 0.02, 0.38, 0.02, timber, x, 0.02, 0.31);
+      block(g, 0.27, 0.03, 0.15, cream, 0.08, 0.39, 0.26);
+      for (let i = 0; i < 6; i++) block(g, 0.012, 0.09, 0.012, cream, -0.04 + i * 0.048, 0.42, 0.33);
+      block(g, 0.27, 0.014, 0.02, timber, 0.08, 0.5, 0.33);
+      if (level === 5) for (const x of [-0.125, 0.125]) {
+        block(g, 0.13, 0.14, 0.18, cream, x, height, 0.095);
+        block(g, 0.078, 0.085, 0.012, c.std('#39637a'), x, height + 0.025, 0.19);
+        gable(g, 0.14, 0.17, 0.07, c.std(ROOFS[1]), x, height + 0.14, 0.095, 0.015);
+      }
+    }
+    if (level >= 3) {
+      tree(c, g, 0.3, 0.32, 0.55, false);
+      const fence = c.std('#f7f0db');
+      for (const [start, end] of [[-0.4, -0.04], [0.23, 0.41]]) {
+        for (let x = start; x <= end + 0.001; x += 0.09) block(g, 0.018, 0.098, 0.018, fence, x, 0, 0.42, 0.003);
+        for (const y of [0.022, 0.065]) block(g, end - start, 0.014, 0.014, fence, (start + end) / 2, y, 0.41, 0.002);
+      }
+    }
     return g;
   },
   townhouse: (c, level) => {
@@ -129,7 +158,7 @@ const MODELS: Record<string, Builder> = {
     const g = new THREE.Group();
     const floors = 5 + level * 2, height = floors * 0.24;
     block(g, 1.7, 0.04, 1.4, c.std('#c9c3b8'), 0, 0, 0);
-    block(g, 1.55, height, 1.15, c.facade({ wall: ['#e9e1d3', '#d7dde4', '#e4d3c6'][level - 1], window: '#7fa8c4', frame: '#f8f8f8', cols: 6, rows: floors, door: true, seed: 30 + level }), 0, 0.04, -0.05);
+    block(g, 1.55, height, 1.15, c.facade({ wall: ['#e9e1d3', '#d7dde4', '#e4d3c6', '#cee1db', '#efd9c1'][level - 1], window: '#7fa8c4', frame: '#f8f8f8', cols: 6, rows: floors, door: true, seed: 30 + level }), 0, 0.04, -0.05);
     const slab = c.std('#f4f4f2', { roughness: 0.6 });
     const rail = c.std('#7d8a94', { roughness: 0.4, metalness: 0.6 });
     for (let floor = 1; floor < floors; floor += 1) {
@@ -186,8 +215,9 @@ const MODELS: Record<string, Builder> = {
     const vault = add(g, new THREE.CylinderGeometry(0.52, 0.52, 1.52, 40, 1, false, 0, Math.PI), c.std('#7a9a8a', { roughness: 0.4, metalness: 0.3 }), 0, 0.44, -0.2);
     vault.rotation.z = Math.PI / 2; vault.rotation.y = Math.PI / 2; vault.scale.set(1, 1, 0.55);
     const colors = ['#d9534f', '#4f8fd8', '#f0ad4e', '#5cb85c', '#9b59b6'];
-    for (let i = 0; i < 2 + level; i += 1) {
-      const x = -0.65 + i * (1.3 / (1 + level));
+    const stalls = Math.min(5, 2 + level);
+    for (let i = 0; i < stalls; i += 1) {
+      const x = -0.65 + i * (1.3 / (stalls - 1));
       block(g, 0.26, 0.12, 0.2, c.std('#8a6446'), x, 0.04, 0.6, 0.01);
       add(g, new THREE.ConeGeometry(0.2, 0.12, 4), c.std(colors[i % colors.length], { roughness: 0.9 }), x, 0.32, 0.6).rotation.y = Math.PI / 4;
       cylinder(g, 0.006, 0.006, 0.14, c.std('#555'), x, 0.16, 0.6, 6);
@@ -202,9 +232,40 @@ const MODELS: Record<string, Builder> = {
     block(g, 1.8, 0.05, 1.8, c.std('#cfc9be', { map: c.textures.pavement }), 0, 0, 0);
     block(g, 1.4, floors * floorH, 1.2, glass, 0, 0.05, -0.05, 0.02);
     const fin = c.std('#e4e8ec', { metalness: 0.5, roughness: 0.3 });
-    [-0.7, 0.7].forEach(x => block(g, 0.04, floors * floorH, 1.22, fin, x, 0.05, -0.05, 0.004));
+    for (const x of [-0.7, 0.7]) for (const z of [-0.63, 0.53])
+      block(g, 0.04, floors * floorH, 0.06, fin, x, 0.05, z, 0.004);
     block(g, 1.44, 0.07, 1.24, fin, 0, 0.05 + floors * floorH, -0.05, 0.01);
-    block(g, 0.5, 0.2, 0.4, c.std('#9aa3aa'), 0.3, 0.12 + floors * floorH, -0.2, 0.01);
+    if (level < 5) block(g, 0.5, 0.2, 0.4, c.std('#9aa3aa'), 0.3, 0.12 + floors * floorH, -0.2, 0.01);
+    const teal = c.std('#17576a', { metalness: 0.28, roughness: 0.28 });
+    if (level >= 2) {
+      const lobby = c.facade({ wall: '#365b6b', window: '#64aebc', frame: '#e5ddcb', cols: 5, rows: 2, door: true, seed: 87 });
+      block(g, 1.12, 0.44, 0.2, lobby, 0, 0.05, 0.63);
+      block(g, 1.28, 0.05, 0.34, teal, 0, 0.49, 0.695);
+      for (const x of [-0.52, 0.52]) cylinder(g, 0.025, 0.025, 0.44, fin, x, 0.05, 0.81, 10);
+    } else block(g, 0.23, 0.21, 0.035, teal, 0, 0.05, 0.56);
+    if (level >= 3) {
+      // A projecting lift core, with a glazed shaft and a roof machine room.
+      const h = floors * floorH;
+      block(g, 0.21, h + 0.14, 0.34, fin, 0.77, 0.05, -0.25);
+      block(g, 0.04, h, 0.21, teal, 0.87, 0.05, -0.25);
+      block(g, 0.32, 0.16, 0.42, teal, 0.72, h + 0.19, -0.25);
+    }
+    if (level >= 4) {
+      const foliage = c.std('#39805c');
+      for (let floor = 5; floor < floors; floor += 6) {
+        const y = floor * floorH, side = floor % 12 < 6 ? 1 : -1;
+        block(g, 1.05, 0.06, 0.27, fin, side * 0.25, y, 0.65);
+        block(g, 0.94, 0.1, 0.09, foliage, side * 0.25, y + 0.06, 0.72);
+        block(g, 0.14, 0.32, 0.54, glass, side * 0.76, y, 0.35);
+        block(g, 1.4, 0.06, 0.21, fin, 0, y, -0.74);
+        block(g, 1.22, 0.11, 0.09, foliage, 0, y + 0.06, -0.79);
+      }
+      if (level === 5) {
+        const atrium = c.facade({ wall: '#193b54', window: '#339692', frame: '#f0e5cd', cols: 6, rows: 4, glass: true, seed: 89 });
+        block(g, 1.02, 0.81, 0.86, atrium, 0.13, 0.12 + floors * floorH, -0.1);
+        block(g, 1.12, 0.06, 0.96, fin, 0.13, 0.93 + floors * floorH, -0.1);
+      }
+    }
     return g;
   },
   bank: (c, level) => {
@@ -532,15 +593,15 @@ export const bake = (group: THREE.Group): Prefab => {
   return { parts, height: box.max.y, smoke: (group.userData.smoke as THREE.Vector3[]) || [], ...roofPad };
 };
 
-// Models have their own designs for levels 1-3; every upgrade from level 2 also adds the shared
-// dressing in upgradeDressing.ts, which is all that distinguishes levels 4 and 5.
+// Build the full architecture before selecting a landing site. Ground additions
+// stay clear of the roof, passenger hatches and the airport apron.
 export const buildModel = (type: string, c: ModelContext, level: number, size: number) => {
-  const expansion = expansionById.get(type), designed = Math.min(level, 3);
-  const model = expansion ? buildExpansionModel(expansion, c, designed) : MODELS[type](c, designed, size);
-  if (type === 'hall' || level < 2) return model;
+  const expansion = expansionById.get(type);
+  const model = expansion ? buildExpansionModel(expansion, c, level) : MODELS[type](c, level, size);
+  if (type === 'hall' || level < 2 || ['airport', 'cottage', 'office', 'solar'].includes(type)) return model;
   model.updateMatrixWorld(true);
   const { pad } = findRoofPad(model, new THREE.Box3().setFromObject(model));
-  const dressed = dressUpgrade(model, c, level, size, pad);
+  const dressed = dressUpgrade(model, c, level, size, getBuilding(type)!);
   dressed.userData.roofPad = pad;
   return dressed;
 };

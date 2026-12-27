@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import {
   BarChart3,
   ArrowLeft,
@@ -16,8 +17,9 @@ import {
   X,
 } from 'lucide-react';
 import { Cell, CartesianGrid, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from 'recharts';
-import { BudgetPlan, CURRENCIES, Expense, Subscription } from '../types';
-import { convertCurrency, getCurrencySymbol, getExpenseCalendarDays, getExpenseCategoryColor, chartCategoryColors, getMonthlyExpense, getYearlyExpenseData, getYearlyExpenseDataFromExpenses } from '../services/storageService';
+import { BudgetPlan, Expense, Loan, LoanPayment, Subscription } from '../types';
+import { convertCurrency, getExpenseCalendarDays, getExpenseCategoryColor, chartCategoryColors, getMonthlyExpense, getYearlyExpenseData, getYearlyExpenseDataFromExpenses } from '../services/storageService';
+import { LOAN_EXPENSE_CATEGORY, loanExpenses, possibleDuplicates } from '../services/loanExpenses';
 import BudgetPanel from './BudgetPanel';
 import { expenseMatchesSearch, splitSearchTerms } from '../services/expenseSearch';
 import { useReducedMotion } from './useReducedMotion';
@@ -26,6 +28,9 @@ import { formatAmount } from '../services/formatting';
 interface ExpenseTabProps {
   expenses: Expense[];
   subscriptions: Subscription[];
+  loans?: Loan[];
+  loanPayments?: LoanPayment[];
+  onOpenLoans?: () => void;
   budgetPlans: BudgetPlan[];
   baseCurrency: string;
   onCurrencyChange: (currency: string) => void;
@@ -61,7 +66,8 @@ type LedgerEntryRow = {
   name: string;
   category: string;
   amount: number;
-  source: 'Expense' | 'Subscription';
+  source: 'Expense' | 'Subscription' | 'Loan';
+  logged?: boolean; // loans: paid, rather than still expected
   nextDate: string;
   color: string;
   originalAmount: number;
@@ -154,9 +160,14 @@ const ExpenseLedgerRow: React.FC<{
                     Sub
                   </span>
                 )}
+                {entry.source === 'Loan' && (
+                  <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary">
+                    Loan
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 truncate text-[10px] text-secondary">
-                {showDate ? `${formatResultDate(entry.nextDate)} · ` : ''}{entry.category}
+                {showDate ? `${formatResultDate(entry.nextDate)} · ` : ''}{entry.source === 'Loan' ? (entry.logged ? 'Payment logged' : 'Planned payment') : entry.category}
                 {entry.originalCurrency !== baseCurrency ? ` · ${formatAmount(entry.originalAmount)} ${entry.originalCurrency}` : ''}
                 {entry.linkedCardName ? ` · ${entry.linkedCardName}` : ''}
               </p>
@@ -204,7 +215,7 @@ type YearlyExpensePoint = {
     name: string;
     amount: number;
     category: string;
-    source: 'Expense' | 'Subscription';
+    source: 'Expense' | 'Subscription' | 'Loan';
   }>;
 };
 
@@ -257,7 +268,7 @@ const ExpenseYearTooltip = ({ active, payload, label, baseCurrency }: {
   );
 };
 
-const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budgetPlans = [], baseCurrency, onCurrencyChange, onEditExpense, onDeleteExpense, onSaveBudgetPlan }) => {
+const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, loans = [], loanPayments = [], onOpenLoans, budgetPlans = [], baseCurrency, onCurrencyChange, onEditExpense, onDeleteExpense, onSaveBudgetPlan }) => {
   const reducedMotion = useReducedMotion();
   const [viewMode, setViewMode] = useState<ViewMode>('Monthly');
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
@@ -293,9 +304,18 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
     [expenses, selectedYear, selectedMonth]
   );
 
+  const yearLoans = useMemo(
+    () => loanExpenses(loans, loanPayments, `${selectedYear}-01-01`, `${selectedYear}-12-31`),
+    [loans, loanPayments, selectedYear],
+  );
   const calendarDays = useMemo(
-    () => getExpenseCalendarDays(expenses, syncedSubscriptions, selectedYear, selectedMonth, baseCurrency),
-    [expenses, syncedSubscriptions, selectedYear, selectedMonth, baseCurrency]
+    () => getExpenseCalendarDays(expenses, syncedSubscriptions, selectedYear, selectedMonth, baseCurrency, yearLoans),
+    [expenses, syncedSubscriptions, selectedYear, selectedMonth, baseCurrency, yearLoans]
+  );
+  const monthLoans = useMemo(() => yearLoans.filter(entry => Number(entry.date.slice(5, 7)) === selectedMonth + 1), [yearLoans, selectedMonth]);
+  const doubleCounted = useMemo(
+    () => possibleDuplicates(monthLoans, calendarDays.flatMap(day => day.entries).filter(entry => entry.source !== 'Loan')),
+    [monthLoans, calendarDays],
   );
 
   const scheduledSubscriptionEntries = useMemo(
@@ -309,7 +329,8 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
       (sum, entry) => sum + convertCurrency(entry.amount, entry.currency, baseCurrency),
       0,
     );
-    const monthlyTotal = expenseMonthly + subscriptionMonthly;
+    const loanMonthly = monthLoans.reduce((sum, entry) => sum + convertCurrency(entry.amount, entry.currency, baseCurrency), 0);
+    const monthlyTotal = expenseMonthly + subscriptionMonthly + loanMonthly;
     const yearlyTotal = monthlyTotal * 12;
     const monthDays = new Date(selectedYear, selectedMonth + 1, 0).getDate();
     const dailyAverage = monthlyTotal / monthDays;
@@ -327,6 +348,12 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
         value: convertCurrency(entry.amount, entry.currency, baseCurrency),
         source: 'Subscription' as const,
       })),
+      ...monthLoans.map(entry => ({
+        id: entry.id,
+        name: entry.name,
+        value: convertCurrency(entry.amount, entry.currency, baseCurrency),
+        source: 'Loan' as const,
+      })),
     ].sort((a, b) => b.value - a.value)[0];
 
     return {
@@ -338,26 +365,35 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
       subscriptionCount: scheduledSubscriptionEntries.length,
       recurringExpenseMonthly: expenseMonthly,
       subscriptionMonthly,
+      loanMonthly,
+      loanCount: monthLoans.length,
       expenseMonthly,
     };
-  }, [monthExpenses, scheduledSubscriptionEntries, baseCurrency, selectedMonth, selectedYear]);
+  }, [monthExpenses, scheduledSubscriptionEntries, monthLoans, baseCurrency, selectedMonth, selectedYear]);
 
   const yearlyExpenseData = useMemo(() => {
     const expenseData = getYearlyExpenseDataFromExpenses(expenses, selectedYear, baseCurrency);
     const subscriptionData = getYearlyExpenseData(syncedSubscriptions, selectedYear, baseCurrency);
     return expenseData.map((item, index) => {
+      const loanEntries = yearLoans.filter(entry => Number(entry.date.slice(5, 7)) === index + 1).map(entry => ({
+        name: entry.name,
+        amount: convertCurrency(entry.amount, entry.currency, baseCurrency),
+        category: LOAN_EXPENSE_CATEGORY,
+        source: 'Loan' as const,
+      }));
       const combinedEntries = [
         ...item.entries,
         ...(subscriptionData[index]?.entries || []),
+        ...loanEntries,
       ].sort((a, b) => b.amount - a.amount);
 
       return {
         ...item,
-        total: parseFloat((item.total + (subscriptionData[index]?.total || 0)).toFixed(2)),
+        total: parseFloat((item.total + (subscriptionData[index]?.total || 0) + loanEntries.reduce((sum, entry) => sum + entry.amount, 0)).toFixed(2)),
       entries: combinedEntries,
       };
     }) as YearlyExpensePoint[];
-  }, [expenses, syncedSubscriptions, selectedYear, baseCurrency]);
+  }, [expenses, syncedSubscriptions, yearLoans, selectedYear, baseCurrency]);
 
   const yearlyLoggedTotal = useMemo(
     () => yearlyExpenseData.reduce((sum, item) => sum + item.total, 0),
@@ -405,9 +441,10 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
     () => Array.from(new Set([
       ...expenses.map(expense => expense.category),
       ...subscriptions.map(subscription => subscription.category),
+      ...(yearLoans.length ? [LOAN_EXPENSE_CATEGORY] : []),
       ...Object.keys(currentBudgetPlan?.categoryLimits || {}),
     ])).filter(Boolean).sort(),
-    [expenses, subscriptions, currentBudgetPlan],
+    [expenses, subscriptions, yearLoans, currentBudgetPlan],
   );
 
   const selectedCalendarDayTotal = useMemo(() => {
@@ -454,6 +491,7 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
         category: entry.category,
         amount: convertCurrency(entry.amount, entry.currency, baseCurrency),
         source: entry.source,
+        logged: entry.logged,
         nextDate: entry.date,
         color: entry.color,
         originalAmount: entry.amount,
@@ -594,7 +632,7 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
           </p>
           <h2 className="text-2xl font-bold">{formatAmount(displayTotal)} {baseCurrency}</h2>
           <p className="text-xs mt-2 opacity-80 font-medium">
-            {viewLabel} {viewSpendLabel} from your logged expenses and synced subscription payments
+            {viewLabel} {viewSpendLabel} from your logged expenses, subscriptions and loan payments
           </p>
         </div>
         <div className="relative z-10 bg-white/10 p-3 rounded-xl backdrop-blur-sm border border-white/10">
@@ -700,6 +738,7 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
           {(['Daily', 'Monthly', 'Yearly'] as ViewMode[]).map(mode => (
             <button
               key={mode}
+              aria-pressed={viewMode === mode}
               onClick={() => setViewMode(mode)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${viewMode === mode ? 'bg-primary text-white shadow-sm' : 'text-secondary hover:text-textMain'}`}
             >
@@ -709,17 +748,9 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
         </div>
 
         <div className="flex gap-2">
-          <select
+          <CurrencySelect
             value={baseCurrency}
-            onChange={(e) => onCurrencyChange(e.target.value)}
-            className="bg-surface text-xs font-bold text-textMain py-1.5 px-3 rounded-lg border border-border outline-none focus:border-primary cursor-pointer"
-          >
-            {CURRENCIES.map(currency => (
-              <option key={currency} value={currency}>
-                {getCurrencySymbol(currency)} {currency}
-              </option>
-            ))}
-          </select>
+            onChange={(e) => onCurrencyChange(e.target.value)} aria-label="Display currency" compact />
         </div>
       </div>
 
@@ -751,8 +782,8 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
             <ListFilter size={16} className="text-orange-500" />
             <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider">Synced Bills</span>
           </div>
-          <p className="text-xl sm:text-2xl font-bold text-textMain">{formatAmount(stats.subscriptionMonthly)}</p>
-          <p className="text-[9px] sm:text-[10px] text-secondary mt-1 leading-snug">From subscriptions and renewal dates</p>
+          <p className="text-xl sm:text-2xl font-bold text-textMain">{formatAmount(stats.subscriptionMonthly + stats.loanMonthly)}</p>
+          <p className="text-[9px] sm:text-[10px] text-secondary mt-1 leading-snug">{stats.loanCount > 0 ? `${formatAmount(stats.subscriptionMonthly)} subscriptions, ${formatAmount(stats.loanMonthly)} loans` : 'From subscriptions and renewal dates'}</p>
         </div>
 
         <div className="bg-surface p-4 rounded-xl shadow-sm border border-border">
@@ -769,10 +800,17 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
             <PieChartIcon size={16} className="text-indigo-500" />
             <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider">Sources</span>
           </div>
-          <p className="text-xl sm:text-2xl font-bold text-textMain">{stats.expenseCount + stats.subscriptionCount}</p>
-          <p className="text-[9px] sm:text-[10px] text-secondary mt-1 leading-snug">{stats.expenseCount} expenses, {stats.subscriptionCount} subscriptions</p>
+          <p className="text-xl sm:text-2xl font-bold text-textMain">{stats.expenseCount + stats.subscriptionCount + stats.loanCount}</p>
+          <p className="text-[9px] sm:text-[10px] text-secondary mt-1 leading-snug">{stats.expenseCount} expenses, {stats.subscriptionCount} subscriptions{stats.loanCount > 0 ? `, ${stats.loanCount} loan payments` : ''}</p>
         </div>
       </div>
+
+      {doubleCounted.length > 0 && (
+        <div role="status" className="expense-note rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-textMain">
+          <p><b>{doubleCounted.join(', ')}</b> may be counted twice in {monthLabel}. A similar expense or subscription is also listed. Delete that one, or edit the loan and turn off “Count in monthly expenses”.</p>
+          {onOpenLoans && <button type="button" onClick={onOpenLoans} className="mt-1 font-bold text-primary hover:underline">Open Loans</button>}
+        </div>
+      )}
 
       <div ref={calendarRef} className="expense-calendar bg-surface p-6 rounded-xl shadow-sm border border-border">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

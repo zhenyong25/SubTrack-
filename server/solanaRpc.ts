@@ -31,5 +31,6 @@ export const handleSolanaRpc = async (request: Request, privateRpcUrl?: string):
       failures.push(`${endpoint === privateRpcUrl ? 'private RPC' : new URL(endpoint).host}: unreachable`);
     }
   }
-  return Response.json({ error: { message: `no Solana node answered (${failures.join('; ')})` } }, { status: 502 });
+  const hint = privateRpcUrl ? '' : '. Public Solana nodes no longer serve token lookups to apps; the server needs a private RPC URL (SOLANA_RPC_URL)';
+  return Response.json({ error: { message: `no Solana node answered (${failures.join('; ')})${hint}` } }, { status: 502 });
 };

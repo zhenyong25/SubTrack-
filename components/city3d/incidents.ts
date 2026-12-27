@@ -46,7 +46,7 @@ export class RoadIncidents {
   private bases: ResponseBase[] = [];
   private roads = new Set<number>();
   private nextId = 1; private seconds = 0;
-  constructor(scene: THREE.Scene, private traffic: Traffic) { this.batch = new PrimitiveBatch(scene, 'city-road-response', 2048); traffic.enableIncidents(true); }
+  constructor(scene: THREE.Scene, private traffic: Traffic) { this.batch = new PrimitiveBatch(scene, 'city-road-response', 2048); }
   setRoads(roads: Set<number>) {
     // A demolished road must never leave a held car or an orphaned emergency scene behind.
     for (const incident of [...this.active.values()]) if (!roads.has(incident.road) || !roads.has(incident.policeBase) || !roads.has(incident.towBase)) this.finish(incident, true);
@@ -143,5 +143,5 @@ export class RoadIncidents {
     }
     b.end();
   }
-  dispose() { for (const i of [...this.active.values()]) this.finish(i, true); this.traffic.setRoadClosures(new Set()); this.traffic.enableIncidents(false); this.batch.dispose(); }
+  dispose() { for (const i of [...this.active.values()]) this.finish(i, true); this.traffic.setRoadClosures(new Set()); this.batch.dispose(); }
 }

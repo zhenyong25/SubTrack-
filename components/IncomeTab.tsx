@@ -1,5 +1,6 @@
 ﻿import React, { useMemo, useState } from 'react';
 import Payslips from './Payslips';
+import { CurrencySelect } from './CurrencySelect';
 import { useReducedMotion } from './useReducedMotion';
 import {
   BarChart3,
@@ -15,8 +16,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Cell, CartesianGrid, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from 'recharts';
-import { CURRENCIES, Income } from '../types';
-import { getCurrencySymbol, getIncomeDistribution, getIncomeValueForMonth, getYearlyIncomeData } from '../services/storageService';
+import { Income } from '../types';
+import { getIncomeDistribution, getIncomeValueForMonth, getYearlyIncomeData } from '../services/storageService';
 import { formatAmount, formatShortDate } from '../services/formatting';
 
 interface IncomeTabProps {
@@ -195,6 +196,7 @@ const IncomeTab: React.FC<IncomeTabProps> = ({ incomes, baseCurrency, onCurrency
           {(['Daily', 'Monthly', 'Yearly'] as ViewMode[]).map(mode => (
             <button
               key={mode}
+              aria-pressed={viewMode === mode}
               onClick={() => setViewMode(mode)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${viewMode === mode ? 'bg-primary text-white shadow-sm' : 'text-secondary hover:text-textMain'}`}
             >
@@ -204,17 +206,9 @@ const IncomeTab: React.FC<IncomeTabProps> = ({ incomes, baseCurrency, onCurrency
         </div>
 
         <div className="flex space-x-2">
-          <select
+          <CurrencySelect
             value={baseCurrency}
-            onChange={(e) => onCurrencyChange(e.target.value)}
-            className="bg-surface text-xs font-bold text-textMain py-1.5 px-3 rounded-lg border border-border outline-none focus:border-primary cursor-pointer"
-          >
-            {CURRENCIES.map(currency => (
-              <option key={currency} value={currency}>
-                {getCurrencySymbol(currency)} {currency}
-              </option>
-            ))}
-          </select>
+            onChange={(e) => onCurrencyChange(e.target.value)} aria-label="Display currency" compact />
         </div>
       </div>
 

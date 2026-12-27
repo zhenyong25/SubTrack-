@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import {
   BarChart3,
   Bitcoin,
@@ -22,11 +23,15 @@ import {
   TrendingDown,
   TrendingUp,
   X,
+  Crosshair,
+  GraduationCap,
+  Target,
+  Telescope,
 } from 'lucide-react';
 import { CURRENCIES } from '../types';
 import type { CryptoSource, InvestmentAccount, InvestmentAccountType, InvestmentHolding, InvestmentKind, InvestmentPositionSide, InvestmentTransaction, InvestmentTransactionType, InvestmentValuation } from '../types';
 import { fetchStockIntradayHistory, type StockIntradayHistory, fetchStockQuote, isHongKongSymbol, normalizeTickerSymbol } from '../services/stockQuoteService';
-import { convertCurrency, getCurrencySymbol } from '../services/storageService';
+import { convertCurrency } from '../services/storageService';
 import { applyInvestmentTransaction, colorForInvestmentKind, compareValuations, getPositionMetrics, transactionTypeLabel, type PositionMetrics } from '../services/investmentService';
 import InvestmentLogo from './InvestmentLogo';
 import BrokerageLogo from './BrokerageLogo';
@@ -35,18 +40,28 @@ import TickerDetail from './TickerDetail';
 import PortfolioInsights, { type InsightPosition } from './PortfolioInsights';
 import PokerPanel, { type PokerPanelProps } from './PokerPanel';
 import CryptoPanel from './CryptoPanel';
+import CryptoTradesPanel from './CryptoTradesPanel';
+import CryptoMarketBoard from './CryptoMarketBoard';
 import PokemonHub from './PokemonHub';
 import { PokemonRecentCards } from './PokemonRecentCards';
-import { usePokemonCollection } from './usePokemonCollectionValue';
+import { usePokemonCardCount, usePokemonCollection } from './usePokemonCollectionValue';
 import { collectionHistory } from '../services/pptPriceService';
 import BrokerStatementsPanel from './BrokerStatementsPanel';
+import TradeTab from './TradeTab';
+// Lessons and labs load only when the Learn view is opened.
+const MarketTracker = React.lazy(() => import('./MarketTracker'));
+const StockLearn = React.lazy(() => import('./learn/StockLearn'));
+const PaperTradingTab = React.lazy(() => import('./paper/PaperTradingTab'));
+const MarketResearchPanel = React.lazy(() => import('./MarketResearchPanel'));
 import { STATEMENTS_CHANGED, openBrokerStatementStore } from '../services/brokerStatementStore';
 import { dividendTransactions } from '../services/statementDividends';
 import type { BrokerStatement } from '../services/brokerStatementParser';
 import { SeriesChart, SeriesChips, foldParts, moneyFormatters, slotColor, useDarkMode, useHiddenSeries, type ChartRow, type ChartSeries } from './SeriesChart';
 import CryptoSourceLogo from './CryptoSourceLogo';
 import { useCryptoPortfolio } from './useCryptoPortfolio';
+import { useCryptoHistoryGains } from './useCryptoHistoryGains';
 import { QUOTABLE_KINDS, useLivePrices } from './useLivePrices';
+import CategoryProfitChart from './CategoryProfitChart';
 import { summarize, type PricedBalance } from '../services/cryptoPortfolio';
 import { bankrollStats } from '../services/pokerService';
 
@@ -71,9 +86,11 @@ interface InvestmentTabProps {
   onSaveValuation: (valuation: InvestmentValuation) => void | Promise<void>;
   onDeleteValuation: (valuationId: string) => void;
   poker: PokerPanelProps;
+  onNotify: (message: string) => void;
   crypto: {
     sources: CryptoSource[];
     onSaveSource: (source: CryptoSource) => void;
+    onSaveSources?: (sources: CryptoSource[]) => void;
     onDeleteSource: (sourceId: string) => void;
   };
 }
@@ -130,6 +147,33 @@ const formatRelativeSeconds = (timestampMs: number): string => {
   return `${minutes}m ago`;
 };
 
+// Only the age label needs to render every second. Keep chart paths mounted between quotes.
+function LivePriceAge({ refreshedAt }: { refreshedAt: number | null }) {
+  const [, tick] = useState(0);
+  React.useEffect(() => {
+    if (refreshedAt === null) return;
+    const timer = window.setInterval(() => tick(value => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [refreshedAt]);
+  return <>Live{refreshedAt !== null && ' · ' + formatRelativeSeconds(refreshedAt)}</>;
+}
+
+const PortfolioChart = React.memo(function PortfolioChart({ rows, series, hidden, dark, baseCurrency, rangeMode }: {
+  rows: ChartRow[];
+  series: ChartSeries[];
+  hidden: Set<string>;
+  dark: boolean;
+  baseCurrency: string;
+  rangeMode: RangeMode;
+}) {
+  return (
+    <SeriesChart id="portfolio" data={rows} xKey="timestamp" timeAxis series={series} hidden={hidden} dark={dark}
+      format={value => formatMoney(value, baseCurrency)} axisFormat={moneyFormatters(baseCurrency).axis}
+      tickFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { hour: 'numeric', minute: '2-digit' } : rangeMode === 'MAX' || rangeMode.endsWith('Y') ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })}
+      labelFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} />
+  );
+});
+
 const startOfWeek = (date: Date) => {
   const result = new Date(date);
   const day = result.getDay();
@@ -175,7 +219,9 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   onDeleteValuation,
   poker,
   crypto,
+  onNotify,
 }) => {
+  const [trackerOpen, setTrackerOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<InvestmentCategory>('All');
 
   const valuationsByHolding = useMemo(() => {
@@ -233,7 +279,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyFailures, setHistoryFailures] = useState(0);
   const dark = useDarkMode();
-  const [stocksView, setStocksView] = useState<'portfolio' | 'statements'>('portfolio');
+  const [stocksView, setStocksView] = useState<'portfolio' | 'statements' | 'research' | 'trade' | 'learn' | 'paper'>('portfolio');
   // Uploaded brokerage statements, for the dividends they record.
   const [brokerStatements, setBrokerStatements] = useState<BrokerStatement[]>([]);
   React.useEffect(() => {
@@ -274,6 +320,8 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [selectedAccount, setSelectedAccount] = useState<AccountFilter>('all');
   const [selectedCryptoSource, setSelectedCryptoSource] = useState('all');
   const [cryptoAddRequest, setCryptoAddRequest] = useState(0);
+  const [cryptoView, setCryptoView] = useState<'holdings' | 'market' | 'trades'>('holdings');
+  const [cryptoHistoryRequest, setCryptoHistoryRequest] = useState<{ sourceId: string; count: number }>(); // opens an exchange's history from Trades
   const [isAccountManagerOpen, setIsAccountManagerOpen] = useState(false);
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const [accountName, setAccountName] = useState('');
@@ -287,16 +335,8 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [quoteNote, setQuoteNote] = useState('');
   const [refreshingHoldingId, setRefreshingHoldingId] = useState<string | null>(null);
   const priceRefreshedAt = useLivePrices(investments, onUpdateHolding);
-  const [, forceRelativeTimeTick] = useState(0);
   const [tickerDetailHoldingId, setTickerDetailHoldingId] = useState<string | null>(null);
 
-  // Purely cosmetic: forces a re-render every second so the "Xs ago" badge counts up smoothly
-  // between polling cycles instead of appearing frozen at "0s ago" until the next refresh.
-  React.useEffect(() => {
-    if (priceRefreshedAt === null) return;
-    const intervalId = setInterval(() => forceRelativeTimeTick(tick => tick + 1), 1000);
-    return () => clearInterval(intervalId);
-  }, [priceRefreshedAt]);
   const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null);
 
   React.useEffect(() => {
@@ -753,6 +793,12 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
 
   const isPoker = selectedCategory === 'Poker';
   const showStatements = selectedCategory === 'Stocks' && stocksView === 'statements';
+  const showTrade = selectedCategory === 'Stocks' && stocksView === 'trade';
+  const showLearn = selectedCategory === 'Stocks' && stocksView === 'learn';
+  const showPaper = selectedCategory === 'Stocks' && stocksView === 'paper';
+  const showResearch = selectedCategory === 'Stocks' && stocksView === 'research';
+  // Statements and Trade replace the portfolio views below rather than sitting on top of them.
+  const stocksSubview = showStatements || showResearch || showTrade || showLearn || showPaper;
   const isCrypto = selectedCategory === 'Crypto';
   React.useEffect(() => { if (!isCrypto) setCryptoAddRequest(0); }, [isCrypto]);
   // Manually added crypto holdings join the wallets in the live crypto view (valued in USD).
@@ -770,6 +816,12 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
       };
     }), [investments]);
   const cryptoPortfolio = useCryptoPortfolio(crypto.sources, manualCrypto);
+  const [investedRequest, setInvestedRequest] = useState(0); // opens Crypto > Amounts invested
+  const [historyVersion, setHistoryVersion] = useState(0); // bumped when a transaction history may have changed
+  const historyGains = useCryptoHistoryGains(crypto.sources, historyVersion);
+  // Live prices by coin, so open positions on the Trades view are valued like the dashboard.
+  const cryptoCoinLogos = useMemo(() => new Map(cryptoPortfolio.summary.assets.filter(asset => asset.logo).map(asset => [asset.symbol.toUpperCase(), asset.logo!])), [cryptoPortfolio.summary.assets]);
+  const cryptoLivePrices = useMemo(() => new Map(cryptoPortfolio.summary.assets.filter(asset => asset.priceUsd !== undefined).map(asset => [asset.symbol.toUpperCase(), asset.priceUsd!])), [cryptoPortfolio.summary.assets]);
   React.useEffect(() => {
     if (selectedCryptoSource !== 'all' && selectedCryptoSource !== 'manual' && !crypto.sources.some(source => source.id === selectedCryptoSource)) setSelectedCryptoSource('all');
   }, [crypto.sources, selectedCryptoSource]);
@@ -780,6 +832,32 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   }, [cryptoPortfolio, selectedCryptoSource]);
   const pokerAccent = colorForInvestmentKind('Poker (MTT)');
   const pokerBankroll = useMemo(() => bankrollStats(poker.bankroll, poker.tournaments, poker.sessions), [poker.bankroll, poker.tournaments, poker.sessions]);
+  // Tournament ROI: profit over buy-ins, the usual poker measure. Return on deposits misleads when
+  // only some deposits are logged.
+  // Crypto return: the synced sources with an amount invested, value now against what went in.
+  // An exchange with a synced history uses it: value now + taken out - put in, over what was put in
+  // (the transaction history's estimate). Other sources use their amount invested.
+  const cryptoReturn = useMemo(() => {
+    let cost = 0, gain = 0, counted = 0;
+    crypto.sources.forEach(source => {
+      const value = convertCurrency(cryptoPortfolio.summary.bySource[source.id] || 0, 'USD', baseCurrency);
+      const history = historyGains.get(source.id);
+      if (history) {
+        cost += convertCurrency(history.putInUsd, 'USD', baseCurrency);
+        gain += value + convertCurrency(history.takenOutUsd - history.putInUsd, 'USD', baseCurrency);
+        counted++;
+      } else if (source.investedAmount != null) {
+        const invested = convertCurrency(source.investedAmount, source.investedCurrency || baseCurrency, baseCurrency);
+        cost += invested; gain += value - invested; counted++;
+      }
+    });
+    if (!counted) return undefined;
+    return { cost, gain, pct: cost > 0 ? gain / cost : undefined, partial: counted < crypto.sources.length };
+  }, [crypto.sources, cryptoPortfolio.summary.bySource, baseCurrency, historyGains]);
+  const pokerRoi = useMemo(() => {
+    const buyIns = poker.tournaments.reduce((sum, t) => sum + Number(t.buyInUsd || 0), 0);
+    return buyIns > 0 ? pokerBankroll.tournamentProfit / buyIns : undefined;
+  }, [poker.tournaments, pokerBankroll.tournamentProfit]);
 
   const categorySummary = useMemo(() => {
     return CATEGORIES.filter(isHoldingKind).map(category => {
@@ -861,6 +939,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   // each day, the cards you hold at that day's market price (held flat between price days).
   const isPokemon = selectedCategory === 'Pokemon Cards';
   const pokemon = usePokemonCollection(baseCurrency, isPokemon);
+  const pokemonCardCount = usePokemonCardCount();
   const collectionDays = useMemo(() => isPokemon && pokemon.cards ? collectionHistory(pokemon.cards, card => pokemon.valued[card.id]?.points || []) : [],
     [isPokemon, pokemon.cards, pokemon.valued]);
   const chartView = useMemo(() => {
@@ -1031,15 +1110,10 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1">Currency</label>
-                    <select
+                    <CurrencySelect
                       value={accountCurrency}
                       onChange={e => setAccountCurrency(e.target.value)}
-                      className="w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain outline-none focus:border-primary [color-scheme:light] dark:[color-scheme:dark]"
-                    >
-                      {(CURRENCIES.includes(accountCurrency) ? CURRENCIES : [accountCurrency, ...CURRENCIES]).map(code => (
-                        <option key={code} value={code}>{getCurrencySymbol(code)} {code}</option>
-                      ))}
-                    </select>
+                      className="w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain outline-none focus:border-primary [color-scheme:light] dark:[color-scheme:dark]" codes={(CURRENCIES.includes(accountCurrency) ? CURRENCIES : [accountCurrency, ...CURRENCIES])} aria-label="Currency" />
                   </div>
                 </div>
                 <div>
@@ -1089,42 +1163,53 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
             <h3 className="text-sm font-bold text-textMain uppercase tracking-wide">Select a Category</h3>
             <p className="text-xs text-secondary mt-1">Choose a portfolio to view and add entries.</p>
           </div>
-          <div className={`${isPoker ? 'hidden' : 'hidden sm:flex'} items-center gap-2 text-secondary text-xs`}>
+          <div className={`${isPoker || trackerOpen ? 'hidden' : 'hidden sm:flex'} items-center gap-2 text-secondary text-xs`}>
             <ChevronDown size={14} />
             {chartData.label}
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2 ${trackerOpen ? 'col-span-full' : ''}`}>
           {CATEGORIES.map(category => {
             const count = category === 'Crypto' ? crypto.sources.length : category === 'All'
               ? accountInvestments.length
               : category === 'Poker'
                 ? poker.tournaments.length + poker.sessions.length
-                : accountInvestments.filter(investment => investment.kind === category).length;
+                : category === 'Pokemon Cards'
+                  ? pokemonCardCount ?? 0
+                  : accountInvestments.filter(investment => investment.kind === category).length;
 
             return (
               <button
                 key={category}
-                onClick={() => setSelectedCategory(category)}
-                aria-pressed={selectedCategory === category}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-bold transition-colors ${selectedCategory === category ? 'bg-primary text-white border-primary shadow-sm' : 'bg-background text-secondary border-border hover:text-textMain hover:border-primary/40'}`}
+                onClick={() => { setTrackerOpen(false); setSelectedCategory(category); }}
+                aria-pressed={!trackerOpen && selectedCategory === category}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-bold transition-colors ${!trackerOpen && selectedCategory === category ? 'bg-primary text-white border-primary shadow-sm' : 'bg-background text-secondary border-border hover:text-textMain hover:border-primary/40'}`}
               >
                 {(() => { const Icon = CATEGORY_ICONS[category]; return Icon ? <Icon size={14} aria-hidden className="shrink-0" /> : null; })()}
                 {category}
-                <span className="opacity-70">({count})</span>
+                <span>({count})</span>
               </button>
             );
           })}
+          <button type="button" aria-pressed={trackerOpen} onClick={() => setTrackerOpen(true)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-bold ${trackerOpen ? 'border-primary bg-primary text-white' : 'border-border bg-background text-textMain hover:border-primary/40'}`}>
+            <Crosshair size={14} />Market tracker
+          </button>
         </div>
 
-        {!isPoker && (
+        {!trackerOpen && !isPoker && (
         <div className="mt-4 border-t border-border pt-3">
           <div className="flex items-center justify-between gap-3 mb-2">
             <p className="text-[10px] font-bold uppercase tracking-wide text-secondary">Account</p>
             <button
               type="button"
-              onClick={() => isCrypto ? setCryptoAddRequest(value => value + 1) : openAccountManager()}
+              onClick={() => {
+                if (isCrypto) {
+                  setCryptoView('holdings');
+                  setCryptoAddRequest(value => value + 1);
+                } else openAccountManager();
+              }}
               className="flex items-center gap-1 text-xs font-bold text-primary hover:opacity-80"
             >
               {accounts.length > 0 ? <Settings2 size={12} /> : <Plus size={12} />}
@@ -1161,7 +1246,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 >
                   {accountsById.get(option.id) && <BrokerageLogo account={accountsById.get(option.id)!} className="h-6 w-6" />}
                   {option.label}
-                  <span className="opacity-70">({option.count})</span>
+                  <span>({option.count})</span>
                 </button>
               ))}
             </div>
@@ -1173,21 +1258,64 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
       </div>
 
 
+      {trackerOpen ? <React.Suspense fallback={<p className="text-sm text-secondary">Loading tracker…</p>}><MarketTracker /></React.Suspense> : <>
       {selectedCategory === 'Stocks' && (
-        <div role="tablist" aria-label="Stocks" className="flex gap-1 rounded-2xl border border-border bg-surface p-1">
-          {([['portfolio', 'Portfolio', LineChartIcon], ['statements', 'Statements', FileText]] as const).map(([id, label, Icon]) => (
+        <div role="tablist" aria-label="Stocks" className="grid w-full grid-cols-3 gap-1 rounded-xl border border-border bg-background p-1 sm:flex sm:w-fit">
+          {([['portfolio', 'Portfolio', LineChartIcon], ['statements', 'Statements', FileText], ['research', 'Research', Telescope], ['trade', 'Trade', Crosshair], ['learn', 'Learn', GraduationCap], ['paper', 'Paper trade', Target]] as const).map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={stocksView === id} onClick={() => setStocksView(id)}
-              className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold transition-colors ${stocksView === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>
-              <Icon size={15} /> {label}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-bold transition-all sm:flex-none ${stocksView === id ? 'bg-surface text-textMain shadow-sm ring-1 ring-border' : 'text-secondary hover:text-textMain'}`}>
+              <Icon size={14} className={stocksView === id ? 'text-primary' : ''} /> {label}
+              {id === 'trade' && <span className="rounded-full bg-amber-500 px-1.5 py-px text-[9px] font-black uppercase tracking-wide text-white" title="Still being tested">Beta</span>}
             </button>
           ))}
         </div>
       )}
       {showStatements && <BrokerStatementsPanel baseCurrency={baseCurrency} />}
+      {showResearch && (
+        <React.Suspense fallback={<p className="flex items-center gap-2 text-xs text-secondary"><Loader2 size={14} className="animate-spin" />Loading research…</p>}>
+          <MarketResearchPanel holdingSymbols={investments.filter(holding => holding.kind === 'Stocks' && holding.symbol).map(holding => holding.symbol!)} />
+        </React.Suspense>
+      )}
+      {showLearn && (
+        <React.Suspense fallback={<p className="flex items-center gap-2 text-xs text-secondary"><Loader2 size={14} className="animate-spin" />Loading lessons…</p>}>
+          <StockLearn holdingSymbols={investments.filter(holding => holding.kind === 'Stocks' && holding.symbol).map(holding => holding.symbol!)} onPractice={() => setStocksView('paper')} />
+        </React.Suspense>
+      )}
+      {showPaper && (
+        <React.Suspense fallback={<p className="flex items-center gap-2 text-xs text-secondary"><Loader2 size={14} className="animate-spin" />Loading paper trading…</p>}>
+          <PaperTradingTab holdingSymbols={investments.filter(holding => holding.kind === 'Stocks' && holding.symbol).map(holding => holding.symbol!)} />
+        </React.Suspense>
+      )}
+      {showTrade && (
+        <TradeTab
+          embedded
+          holdingSymbols={investments.filter(holding => holding.kind === 'Stocks' && holding.symbol).map(holding => holding.symbol!)}
+          onNotify={onNotify}
+        />
+      )}
 
-      {isPoker && <PokerPanel {...poker} baseCurrency={baseCurrency} />}
-      {isCrypto && (
-        <CryptoPanel
+      {isPoker && <PokerPanel {...poker} baseCurrency={baseCurrency} onNotify={onNotify} />}
+      {isCrypto && <>
+        <div aria-label="Crypto views" role="group" className="flex w-fit max-w-full gap-1 rounded-xl border border-border bg-background p-1">
+          {([['holdings', 'Holdings', Bitcoin], ['market', 'Market', BarChart3], ['trades', 'Trades', CandlestickChart]] as const).map(([id, label, Icon]) => (
+            <button key={id} type="button" aria-pressed={cryptoView === id} onClick={() => setCryptoView(id)}
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold ${cryptoView === id ? 'bg-surface text-textMain shadow-sm ring-1 ring-border' : 'text-secondary hover:text-textMain'}`}>
+              <Icon size={15} className={cryptoView === id ? 'text-primary' : ''} />{label}
+            </button>
+          ))}
+        </div>
+        {cryptoView === 'market' && <CryptoMarketBoard />}
+        {cryptoView === 'trades' && (
+          <CryptoTradesPanel
+            sources={crypto.sources}
+            coinLogos={cryptoCoinLogos}
+            refreshKey={historyVersion}
+            livePrices={cryptoLivePrices}
+            onOpenHistory={source => { setCryptoView('holdings'); setCryptoHistoryRequest(current => ({ sourceId: source.id, count: (current?.count ?? 0) + 1 })); }}
+          />
+        )}
+        <div hidden={cryptoView !== 'holdings'}>
+          <CryptoPanel
           sources={crypto.sources}
           selectedSource={selectedCryptoSource}
           onSelectSource={setSelectedCryptoSource}
@@ -1196,11 +1324,17 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
           portfolio={scopedCryptoPortfolio}
           baseCurrency={baseCurrency}
           onSaveSource={crypto.onSaveSource}
+          onSaveSources={crypto.onSaveSources}
+          investedRequest={investedRequest}
+          historyGains={historyGains}
+          onHistoryChanged={() => setHistoryVersion(count => count + 1)}
+          historyRequest={cryptoHistoryRequest}
           onDeleteSource={crypto.onDeleteSource}
-        />
-      )}
+          />
+        </div>
+      </>}
 
-      {!isPoker && !isCrypto && !showStatements && (<>
+      {!isPoker && !isCrypto && !stocksSubview && (<>
       <div className="investment-chart rounded-[1.5rem] p-5 shadow-2xl border overflow-hidden relative bg-slate-50 text-slate-950 border-slate-200 dark:bg-[#111111] dark:text-white dark:border-white/10">
         <div className="absolute inset-0 opacity-60 pointer-events-none bg-[radial-gradient(circle_at_top_right,_rgba(6,182,212,0.08),_transparent_30%),radial-gradient(circle_at_bottom_left,_rgba(34,211,238,0.06),_transparent_30%)] dark:bg-[radial-gradient(circle_at_top_right,_rgba(6,182,212,0.12),_transparent_30%),radial-gradient(circle_at_bottom_left,_rgba(34,211,238,0.08),_transparent_30%)]" />
         <div className="absolute -right-6 -top-8 w-32 h-32 rounded-full bg-cyan-400/10 blur-2xl" />
@@ -1210,7 +1344,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
               <div className="flex flex-wrap items-center gap-2 text-slate-600 text-sm font-bold dark:text-white/65">
                 <BrokerageLogo account={accountsById.get(selectedAccount)} className="h-9 w-9" />
                 <span className="text-slate-700 dark:text-white/70">Portfolio</span>
-                <span className="text-cyan-600 dark:text-cyan-400">{selectedAccountLabel}</span>
+                <span className="text-cyan-800 dark:text-cyan-300">{selectedAccountLabel}</span>
                 {selectedAccount !== 'all' && selectedAccount !== 'unassigned' && accountsById.get(selectedAccount) && (
                   <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-600 dark:text-cyan-300">
                     {accountsById.get(selectedAccount)!.accountType}
@@ -1218,14 +1352,14 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 )}
                 {hasQuotableHoldings && (
                   <span
-                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300"
                     title="Stock/crypto prices refresh automatically every 20s while this tab is open and visible"
                   >
                     <span className="relative flex h-1.5 w-1.5">
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                       <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     </span>
-                    Live{priceRefreshedAt ? ` · ${formatRelativeSeconds(priceRefreshedAt)}` : ''}
+                    <LivePriceAge refreshedAt={priceRefreshedAt} />
                   </span>
                 )}
               </div>
@@ -1233,9 +1367,9 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-none">{portfolioHidden ? '****' : formatMoney(portfolioValue, baseCurrency)}</h2>
                 <p className="text-sm sm:text-base text-slate-600 font-medium dark:text-white/65">{portfolioHidden ? 'Balance hidden' : 'Total across selected holdings'}</p>
               </div>
-              <div className={`mt-3 inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-bold border ${gainValue >= 0 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-600 dark:text-emerald-400' : 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-300'}`}>
+              <div className={`mt-3 inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-bold border ${gainValue >= 0 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-800 dark:text-emerald-300' : 'bg-red-500/10 border-red-500/25 text-red-800 dark:text-red-300'}`}>
                 <span>{portfolioHidden ? '****' : `${gainValue >= 0 ? '+' : ''}${formatMoney(gainValue, baseCurrency)}`}</span>
-                <span className="opacity-90">{portfolioHidden ? '****' : `${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(2)}% vs. what you paid`}</span>
+                <span>{portfolioHidden ? '****' : `${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(2)}% vs. what you paid`}</span>
               </div>
             </div>
             <button type="button" onClick={() => setPortfolioHidden(value => !value)} aria-pressed={portfolioHidden} className="shrink-0 mt-1 text-slate-500 hover:text-cyan-600 transition-colors dark:text-white/55 dark:hover:text-cyan-300" aria-label="Toggle portfolio visibility">
@@ -1260,7 +1394,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
 
           <div className="rounded-[1.25rem] border border-slate-200 bg-white/90 p-4 shadow-inner shadow-black/5 dark:border-white/10 dark:bg-white/[0.025] dark:shadow-black/20">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-slate-500 font-bold dark:text-white/45">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-secondary font-bold">
                 Portfolio value history
               </p>
               <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-slate-600 dark:text-white/60">
@@ -1302,10 +1436,8 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
             )}
             <div className={`relative h-[260px] sm:h-[300px] w-full overflow-x-auto overscroll-x-contain rounded-xl ${portfolioHidden ? 'invisible' : ''}`} role="region" aria-label="Scrollable investment chart">
               <div className="h-full transition-[width] duration-200" style={{ width: `${chartZoom * 100}%`, minWidth: '100%' }}>
-                <SeriesChart id="portfolio" data={chartView.rows} xKey="timestamp" timeAxis series={chartView.series} hidden={hiddenParts} dark={dark}
-                  format={value => formatMoney(value, baseCurrency)} axisFormat={moneyFormatters(baseCurrency).axis}
-                  tickFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { hour: 'numeric', minute: '2-digit' } : rangeMode === 'MAX' || rangeMode.endsWith('Y') ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })}
-                  labelFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} />
+                <PortfolioChart rows={chartView.rows} series={chartView.series} hidden={hiddenParts}
+                  dark={dark} baseCurrency={baseCurrency} rangeMode={rangeMode} />
               </div>
             </div>
             {!portfolioHidden && selectedInvestments.length > 0 && chartData.history.length > 1 && (() => {
@@ -1315,7 +1447,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 Change over {chartData.label.toLowerCase()}: <span className={`font-bold tabular-nums ${change >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>{change > 0 ? '+' : ''}{formatMoney(change, baseCurrency)}{first > 0 ? ` (${change >= 0 ? '+' : ''}${(change / first * 100).toFixed(2)}%)` : ''}</span>
               </p>;
             })()}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-white/50">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-secondary">
               <p>
                 {historyLoading ? 'Loading market price history...' : 'Saved valuations anchor recorded holdings. Other holdings use market prices and current quantities from their acquisition date, where known; current prices fill missing history. Current FX rates apply.' + (historyFailures ? ` Market history unavailable for ${historyFailures} holding(s).` : '')}
               </p>
@@ -1367,8 +1499,10 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   disabled={!opensDetail}
                   onClick={() => opensDetail && setTickerDetailHoldingId(transaction.investmentId)}
                   aria-label={opensDetail ? `View ${holding!.symbol} chart and transactions` : undefined}
-                  className="min-w-0 flex-1 text-left enabled:hover:opacity-80 disabled:cursor-default"
+                  className="flex min-w-0 flex-1 items-start gap-3 text-left enabled:hover:opacity-80 disabled:cursor-default"
                 >
+                  {holding && <InvestmentLogo investment={holding} className="mt-0.5 h-9 w-9 shrink-0 rounded-lg !p-0.5 text-[10px]" />}
+                  <div className="min-w-0 flex-1">
                   {holding && (
                     <p className="mb-1 flex items-center gap-1 text-xs font-black text-textMain truncate">
                       {holding.symbol || holding.name}
@@ -1389,6 +1523,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                     {transaction.fees ? ` · fees ${transaction.fees.toFixed(2)}` : ''}
                     {transaction.notes ? ` · ${transaction.notes}` : ''}
                   </p>
+                  </div>
                 </button>
                 <div className="flex items-center gap-2 shrink-0">
                 <div className="text-right">
@@ -1734,15 +1869,10 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1">Currency</label>
-                    <select
+                    <CurrencySelect
                       value={newHoldingCurrency}
                       onChange={e => setNewHoldingCurrency(e.target.value)}
-                      className="w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain outline-none focus:border-primary [color-scheme:light] dark:[color-scheme:dark]"
-                    >
-                      {(CURRENCIES.includes(newHoldingCurrency) ? CURRENCIES : [newHoldingCurrency, ...CURRENCIES]).map(code => (
-                        <option key={code} value={code}>{getCurrencySymbol(code)} {code}</option>
-                      ))}
-                    </select>
+                      className="w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain outline-none focus:border-primary [color-scheme:light] dark:[color-scheme:dark]" codes={(CURRENCIES.includes(newHoldingCurrency) ? CURRENCIES : [newHoldingCurrency, ...CURRENCIES])} aria-label="Currency" />
                   </div>
                 </div>
 
@@ -1882,7 +2012,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
         </div>
       )}
 
-      {!showStatements && <section className="investment-categories bg-surface rounded-2xl border border-border p-4 shadow-sm" aria-labelledby="portfolio-categories-heading">
+      {!stocksSubview && <section className="investment-categories bg-surface rounded-2xl border border-border p-4 shadow-sm" aria-labelledby="portfolio-categories-heading">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">Browse portfolios</p>
@@ -1923,15 +2053,21 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 {summary.category === 'Crypto' && (crypto.sources.length > 0 || cryptoPortfolio.summary.totalUsd > 0) ? (
                   <>
                     <p className="mt-3 text-lg font-extrabold tabular-nums text-textMain sm:text-xl">{formatMoney(convertCurrency(cryptoPortfolio.summary.totalUsd, 'USD', baseCurrency), baseCurrency)}</p>
-                    <p className={`mt-1 text-[11px] font-semibold ${toneFor(cryptoPortfolio.summary.change24hUsd) === 'text-textMain' ? 'text-secondary' : toneFor(cryptoPortfolio.summary.change24hUsd)}`}>
-                      {cryptoPortfolio.summary.change24hPct === undefined ? 'Live' : `${cryptoPortfolio.summary.change24hPct > 0 ? '+' : ''}${cryptoPortfolio.summary.change24hPct.toFixed(1)}% today · live`}
-                    </p>
+                    {cryptoReturn?.pct !== undefined ? (
+                      <p className={`mt-1 text-[11px] font-semibold ${toneFor(cryptoReturn.gain) === 'text-textMain' ? 'text-secondary' : toneFor(cryptoReturn.gain)}`} title={`${formatMoney(cryptoReturn.gain, baseCurrency)} on ${formatMoney(cryptoReturn.cost, baseCurrency)} put in${cryptoReturn.partial ? ', for the wallets with an amount invested or a synced history' : ''}`}>
+                        {formatMoney(cryptoReturn.gain, baseCurrency)} ({cryptoReturn.pct > 0 ? '+' : ''}{(cryptoReturn.pct * 100).toFixed(1)}%) {cryptoReturn.gain < 0 ? 'loss' : 'gain'}{cryptoPortfolio.summary.change24hPct === undefined ? '' : ` · ${cryptoPortfolio.summary.change24hPct > 0 ? '+' : ''}${cryptoPortfolio.summary.change24hPct.toFixed(1)}% today`}
+                      </p>
+                    ) : (
+                      <p className={`mt-1 text-[11px] font-semibold ${toneFor(cryptoPortfolio.summary.change24hUsd) === 'text-textMain' ? 'text-secondary' : toneFor(cryptoPortfolio.summary.change24hUsd)}`}>
+                        {cryptoPortfolio.summary.change24hPct === undefined ? 'Live' : `${cryptoPortfolio.summary.change24hPct > 0 ? '+' : ''}${cryptoPortfolio.summary.change24hPct.toFixed(1)}% today · live`}
+                      </p>
+                    )}
                   </>
                 ) : (
                   <>
                     <p className="mt-3 text-lg font-extrabold tabular-nums text-textMain sm:text-xl">{formatMoney(summary.value, baseCurrency)}</p>
                     <p className={`mt-1 text-[11px] font-semibold ${summary.gain > 0 ? 'text-emerald-500' : summary.gain < 0 ? 'text-red-500' : 'text-secondary'}`}>
-                      {summary.gain > 0 ? '+' : ''}{summary.gainPct.toFixed(1)}% {summary.category === 'Pokemon Cards' ? 'change' : 'gain'}
+                      {summary.gain > 0 ? '+' : ''}{summary.gainPct.toFixed(1)}% {summary.category === 'Pokemon Cards' ? 'change' : 'return'}
                     </p>
                   </>
                 )}
@@ -1955,15 +2091,18 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
               </span>
               <span className="shrink-0 text-[11px] text-secondary">{poker.tournaments.length} MTT · {poker.sessions.length} cash</span>
             </div>
-            <p className="mt-3 text-lg font-extrabold tabular-nums text-textMain sm:text-xl">{formatMoney(pokerBankroll.bankroll, 'USD')}</p>
-            <p className={`mt-1 text-[11px] font-semibold ${toneFor(pokerBankroll.totalProfit) === 'text-textMain' ? 'text-secondary' : toneFor(pokerBankroll.totalProfit)}`}>
-              {pokerBankroll.returnOnDeposits === undefined ? 'Bankroll' : `${pokerBankroll.returnOnDeposits > 0 ? '+' : ''}${(pokerBankroll.returnOnDeposits * 100).toFixed(1)}% return on deposits`}
+            <p className="mt-3 text-lg font-extrabold tabular-nums text-textMain sm:text-xl" title={`${formatMoney(pokerBankroll.bankroll, 'USD')} bankroll`}>{formatMoney(convertCurrency(pokerBankroll.bankroll, 'USD', baseCurrency), baseCurrency)}</p>
+            <p className={`mt-1 text-[11px] font-semibold ${toneFor(pokerRoi ?? pokerBankroll.totalProfit) === 'text-textMain' ? 'text-secondary' : toneFor(pokerRoi ?? pokerBankroll.totalProfit)}`}>
+              {pokerRoi === undefined ? 'Bankroll' : `${pokerRoi > 0 ? '+' : ''}${(pokerRoi * 100).toFixed(1)}% tournament ROI`}
             </p>
           </button>
         </div>
+        <CategoryProfitChart holdings={accountInvestments} valuations={valuations} tournaments={poker.tournaments} sessions={poker.sessions} bankroll={poker.bankroll}
+          baseCurrency={baseCurrency} dark={dark} cryptoSources={crypto.sources} cryptoBalances={cryptoPortfolio.priced} cryptoHistoryGains={historyGains} cryptoValueBySource={cryptoPortfolio.summary.bySource}
+          onAddInvested={crypto.onSaveSources ? () => { setSelectedCategory('Crypto'); setCryptoView('holdings'); setInvestedRequest(count => count + 1); } : undefined} />
       </section>}
 
-      {!isPoker && !isCrypto && !showStatements && (<>
+      {!isPoker && !isCrypto && !stocksSubview && (<>
       <section className="investment-summary bg-surface rounded-2xl border border-border p-4 shadow-sm" aria-labelledby="selected-portfolio-heading">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">Performance snapshot</p>
@@ -2020,7 +2159,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
       />
       </>)}
 
-      {!isPoker && !showStatements && (<>
+      {!isPoker && !stocksSubview && (<>
       <div className="investment-holdings bg-surface rounded-2xl border border-border p-4 shadow-sm">
         <div className="flex items-center justify-between gap-3 mb-4">
           <div>
@@ -2212,6 +2351,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
         )}
       </div>
       </>)}
+      </>}
     </div>
   );
 };

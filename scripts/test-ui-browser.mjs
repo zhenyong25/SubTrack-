@@ -15,7 +15,7 @@ const output = process.argv.includes('--before') ? 'artifacts/ui-review/before' 
 const executable = process.env.CHROME_PATH || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].find(existsSync);
 if (!executable) throw new Error('Set CHROME_PATH to Chromium.');
 const directory = mkdtempSync(path.join(tmpdir(), 'subtrack-ui-'));
-const tabs = ['Subscriptions', 'Cards', 'Expenses', 'Income', 'Investments', 'Trade', 'Net worth', 'Debts', 'Goals', 'Insurance', 'My City', 'Settings'];
+const tabs = ['Subscriptions', 'Cards', 'Expenses', 'Income', 'Investments', 'Net worth', 'Debts', 'Loans', 'Goals', 'Insurance', 'My City', 'Settings'];
 const report = { errors: [], screens: [] };
 let browser, socket, server;
 try {
@@ -30,6 +30,9 @@ try {
   const css = readFileSync(path.join('dist/assets', readdirSync('dist/assets').find(f => f.startsWith('index-') && f.endsWith('.css'))));
   server = createServer((req, res) => {
     if (req.url === '/app.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles.find(f => f.path.endsWith('.js'))?.contents || bundle.outputFiles[0].contents); }
+    else if (/^\/assets\/[\w.-]+\.woff2$/.test(req.url) && existsSync('dist' + req.url)) {
+      res.setHeader('Content-Type', 'font/woff2'); res.end(readFileSync('dist' + req.url));
+    }
     else if (req.url === '/styles.css') { res.setHeader('Content-Type', 'text/css'); res.end(css); }
     else if (req.url === '/' || req.url.startsWith('/?')) { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>'); }
     else { res.writeHead(404); res.end(); }
@@ -84,35 +87,154 @@ try {
     assert.ok(alpha.background >= 25 && alpha.background <= 26, 'Theme background opacity works');
     assert.equal(alpha.border, 51, 'Theme border opacity works');
   }
+  const typography = process.argv.includes('--typography');
+  const metrics = new Map();
+  if (typography) {
+    // Reduced motion hides low-contrast intermediate frames. Test real touch
+    // switches with animations enabled before taking the stable screenshots.
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const tap = async selector => {
+      const target = JSON.stringify(selector);
+      await waitFor(`!!document.querySelector(${target})`);
+      const point = await evaluate(`(async () => {
+        const button = document.querySelector(${target});
+        button.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+        await new Promise(requestAnimationFrame);
+        const r = button.getBoundingClientRect();
+        return {x:r.x+r.width/2,y:r.y+r.height/2};
+      })()`);
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    await evaluate("document.documentElement.classList.remove('dark')");
+    for (const [width, height] of [[820,1180],[1180,820]]) {
+      await send('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile:true});
+      await tap('.app-navigation button[aria-label="Investments"]');
+      await waitFor("!!document.querySelector('.investment-controls')");
+      await evaluate(`document.querySelectorAll('.investment-controls button').forEach(b => {
+        if (b.textContent.trim().startsWith('Pokemon Cards')) b.dataset.testTarget = 'pokemon';
+      })`);
+      await tap('[data-test-target="pokemon"]');
+      await tap('[role=tablist][aria-label="Pokémon cards"] [role=tab]:nth-child(3)');
+      await waitFor(`!!document.querySelector('[role=tablist][aria-label="Pokémon cards"] [role=tab]:nth-child(3)[aria-selected=true]')`);
+      const problems = await evaluate(`(() => {
+        const issues = [];
+        const view = document.querySelector('.investment-layout');
+        if (getComputedStyle(view).animationName === 'fadeIn') issues.push('Page fades from white');
+        for (const b of document.querySelectorAll('.app-navigation button, .investment-controls button[aria-pressed], [role=tab]')) {
+          const css = getComputedStyle(b);
+          if (css.transitionProperty.split(', ').some(p => ['color','background-color','all'].includes(p))) issues.push(b.innerText);
+          if (css.color === 'rgb(255, 255, 255)' && css.backgroundColor !== 'rgb(37, 99, 235)') issues.push('Missing blue fill ' + b.innerText);
+        }
+        return issues;
+      })()`);
+      assert.deepEqual(problems, [], 'Tablet tab contrast at ' + width);
+      await tap('.app-navigation button[aria-label="Cards"]');
+      await waitFor(`!!document.querySelector('.cards-layout')`);
+    }
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await evaluate("localStorage.removeItem('subtrack_pokemon_tab')");
+    assert.ok(await evaluate(`document.fonts.load('650 12px "Inter Variable"', 'Investments').then(matches => matches.length > 0)`), 'Bundled variable font loaded');
+  }
   for (const width of formsOnly ? [] : widths) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: width < 640 });
     for (const theme of ['light', 'dark']) {
       await evaluate(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`);
       await new Promise(resolve => setTimeout(resolve, 200));
       for (const tab of tabs) {
-        await evaluate(`document.querySelector('.app-navigation button[aria-label="${tab === 'Trade' ? 'Trade (beta)' : tab}"]').click(); window.scrollTo(0,0);`);
+        await evaluate(`document.querySelector('.app-navigation button[aria-label="${tab}"]').click(); window.scrollTo(0,0);`);
         await waitFor(`!!document.querySelector('.app-main > *')`);
         await inspect(tab, width, theme, [390, 1440].includes(width));
+        if (tab === 'Investments' && width === 1440 && theme === 'light') {
+          // A clock tick used to replace all the SVG paths even with no new prices.
+          await waitFor(`document.querySelector('.investment-chart .recharts-line-curve') &&
+            document.querySelector('.investment-chart [title^="Stock/crypto"]')?.textContent.includes('ago')`);
+          const point = await evaluate(`(() => {
+            const grid = document.querySelector('.investment-chart .recharts-cartesian-grid');
+            grid.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const rect = grid.getBoundingClientRect();
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+          })()`);
+          await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+          await waitFor(`document.querySelector('.investment-chart .recharts-tooltip-wrapper')?.textContent.includes('Total')`);
+          const stable = await evaluate(`(async () => {
+            const chart = document.querySelector('.investment-chart');
+            const badge = chart.querySelector('[title^="Stock/crypto"]');
+            const initial = badge.textContent;
+            const paths = [...chart.querySelectorAll('.recharts-line-curve, .recharts-area-area')];
+            const tooltip = chart.querySelector('.recharts-tooltip-wrapper');
+            await new Promise(resolve => setTimeout(resolve, 2200));
+            return initial !== badge.textContent && paths.length > 0 && paths.every(path => path.isConnected)
+              && tooltip.isConnected && getComputedStyle(tooltip).visibility === 'visible';
+          })()`);
+          assert.ok(stable, 'Portfolio curves and tooltip stay mounted while the live badge counts up');
+          await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+        }
+        if (typography) {
+          if (tab === 'Investments') {
+            await evaluate(`Array.from(document.querySelectorAll('.investment-controls button')).find(b => b.textContent.trim().startsWith('Pokemon Cards')).click()`);
+            await waitFor(`!!document.querySelector('[aria-label="View"]')`);
+            await evaluate(`document.querySelector('[aria-label="View"]').scrollIntoView({block: 'center'})`);
+            await inspect('Pokemon', width, theme, true);
+          }
+          const samples = await evaluate(`(() => {
+            const rows = {};
+            for (const node of document.querySelectorAll('.app-nav-label,main h2,main h3,main button,main label,main input,main select,main p')) {
+              if (!node.offsetWidth || !node.offsetHeight) continue;
+              const style = getComputedStyle(node);
+              const id = node.tagName + ':' + (node.innerText || node.ariaLabel || node.placeholder || '').trim();
+              if (id.endsWith(':') || id in rows) continue;
+              rows[id] = [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.letterSpacing];
+            }
+            return rows;
+          })()`);
+          const key = width + '-' + tab;
+          if (theme === 'light') metrics.set(key, samples);
+          else {
+            const before = metrics.get(key);
+            const shared = Object.keys(samples).filter(id => before[id]);
+            assert.ok(shared.length, key + ' no matching text');
+            for (const id of shared) assert.deepEqual(samples[id], before[id], key + ' ' + id);
+            console.log(key, shared.length, 'matching text styles');
+          }
+        }
       }
     }
-    console.log(`Reviewed 12 main screens at ${width}px in light and dark mode.`);
+    console.log(`Reviewed ${tabs.length} main screens at ${width}px in light and dark mode.`);
   }
   // Secondary views have different layouts and denser controls than their parent screens.
   for (const width of mainOnly ? [] : [390, 1440]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: width < 640 });
     await evaluate(`document.documentElement.classList.remove('dark')`);
     for (const tab of formsOnly ? [] : ['Trade', 'Cards', 'Investments', 'Net worth']) {
-      await evaluate(`document.querySelector('.app-navigation button[aria-label="${tab === 'Trade' ? 'Trade (beta)' : tab}"]').click(); window.scrollTo(0,0);`);
+      // Trade lives under Investments > Stocks.
+      await evaluate(`document.querySelector('.app-navigation button[aria-label="${tab === 'Trade' ? 'Investments' : tab}"]').click(); window.scrollTo(0,0);`);
       await new Promise(resolve => setTimeout(resolve, 200));
+      if (tab === 'Trade') {
+        await evaluate(`Array.from(document.querySelectorAll('.investment-controls button')).find(b => b.textContent.trim().startsWith('Stocks')).click()`);
+        assert.ok(await click('Trade'), 'Stocks: Trade view is available');
+        await new Promise(resolve => setTimeout(resolve, 400));
+      }
       const options = tab === 'Trade' ? ['Hot', 'Scanner', 'Options', 'Journal', 'Rules', 'Earnings', 'Patterns'] : tab === 'Cards' ? ['Card board', 'Singapore cards', 'Malaysia cards'] : tab === 'Investments' ? ['Returns', 'Dividends', 'Tax lots'] : ['Forecast', 'Financial review'];
       for (const option of options) {
         assert.ok(await click(option), `${tab}: ${option} is available`);
         await inspect(`${tab}-${option}`, width, 'light');
       }
       if (tab === 'Investments') {
+        // Asset categories: the cards and the profit-over-time chart below them.
+        await evaluate(`document.querySelector('.investment-categories')?.scrollIntoView({ block: 'start' })`);
+        await inspect('Investments-categories', width, 'light');
+        await evaluate('window.scrollTo(0, 0)');
         for (const category of ['Crypto', 'Pokemon Cards', 'Poker']) {
           await evaluate(`Array.from(document.querySelectorAll('.investment-controls button')).find(b => b.textContent.trim().startsWith(${JSON.stringify(category)})).click()`);
           await inspect(`Investments-${category}`, width, 'light');
+          if (category === 'Crypto' && await click('Add wallet')) {
+            await waitFor(`!!document.querySelector('[role="dialog"] input[aria-label="Amount invested"]')`);
+            await inspect('Crypto-add-wallet', width, 'light');
+            await evaluate(`document.querySelector('[role="dialog"] button[aria-label="Close"]').click()`);
+          }
           if (category === 'Pokemon Cards') {
             for (const view of ['Shops & gyms', 'Events', 'Grading & repair', 'Scam watch']) {
               assert.ok(await click(view)); await inspect(`Pokemon-${view}`, width, 'light');
@@ -174,8 +296,10 @@ try {
     }
   }
   // Switching destinations restores the page to the top; resizing keeps navigation visible.
-  await evaluate(`document.querySelector('.app-navigation button[aria-label="Subscriptions"]').click(); window.scrollTo(0, 900); document.querySelector('.app-navigation button[aria-label="Settings"]').click()`);
-  await waitFor('window.scrollY === 0');
+  await evaluate(`document.querySelector('.app-navigation button[aria-label="Subscriptions"]').click()`);
+  await waitFor(`!!document.querySelector('.app-navigation button[aria-label="Subscriptions"][aria-current="page"]')`);
+  await evaluate(`window.scrollTo(0, 900); document.querySelector('.app-navigation button[aria-label="Settings"]').click()`);
+  await waitFor(`!!document.querySelector('.app-navigation button[aria-label="Settings"][aria-current="page"]') && window.scrollY === 0`);
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 1000, deviceScaleFactor: 1, mobile: true });
   await inspect('Settings-after-resize', 320, 'light', false);
   for (const mode of mainOnly ? [] : ['empty', 'auth']) {
@@ -185,7 +309,7 @@ try {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: width < 640 });
       if (mode === 'auth') await inspect('Authentication', width, 'dark');
       else for (const tab of tabs.filter(tab => tab !== 'My City')) {
-        await evaluate(`document.querySelector('.app-navigation button[aria-label="${tab === 'Trade' ? 'Trade (beta)' : tab}"]').click()`);
+        await evaluate(`document.querySelector('.app-navigation button[aria-label="${tab}"]').click()`);
         await inspect(`${tab}-empty`, width, 'light', width === 320);
       }
     }

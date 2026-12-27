@@ -13,12 +13,12 @@ export interface ImportDraft { transaction: CsvTransaction; action: 'expense' | 
 const normalize = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export const sourceMarker = (source: ImportSource) => `[statement:${source.kind}:${source.id}]`;
 
-export function parseCsv(text: string, delimiter = ','): CsvTable {
+export function parseCsv(text: string, delimiter = ',', maxRows = 500): CsvTable {
   if (text.length > 2_000_000) throw new Error('Choose a CSV smaller than 2 MB.');
   if (![',', ';', '\t'].includes(delimiter)) throw new Error('Choose a supported delimiter.');
   const rows: string[][] = []; let row: string[] = []; let cell = ''; let quoted = false; let closed = false;
   const pushCell = () => { row.push(cell.trim()); cell = ''; closed = false; };
-  const pushRow = () => { pushCell(); if (row.some(Boolean)) rows.push(row); row = []; if (rows.length > 501) throw new Error('Import up to 500 transactions at a time. Split larger statements into smaller files.'); };
+  const pushRow = () => { pushCell(); if (row.some(Boolean)) rows.push(row); row = []; if (rows.length > maxRows + 1) throw new Error(`Import up to ${maxRows} transactions at a time. Split larger statements into smaller files.`); };
   const input = text.replace(/^\uFEFF/, '');
   for (let index = 0; index < input.length; index++) {
     const char = input[index];

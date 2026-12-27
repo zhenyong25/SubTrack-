@@ -3,6 +3,7 @@ import type { PokemonTrackedCard } from '../services/pokemonCardService';
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
 import { freeMarketPoints } from '../services/pokemonMarketService';
 import { ownedValuePoints, type PptPoint, type ValueSource } from '../services/pptPriceService';
+import { loadPptPrices } from '../services/pptPriceStore';
 import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import { quoteToUsd, useUsdRates, type Fx } from './PokemonPptPrices';
 
@@ -27,13 +28,31 @@ export function useUsdFx(currency: string): Fx {
 export const POKEMON_CARDS_EVENT = 'subtrack:pokemon-cards';
 export const announcePokemonCards = (cards: PokemonTrackedCard[]) => window.dispatchEvent(new CustomEvent(POKEMON_CARDS_EVENT, { detail: cards }));
 
+// Just how many cards the tracker holds, without pricing them: for labels shown on every tab.
+export function usePokemonCardCount(): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    openPokemonCardStore().then(store => { if (active) setCount(current => current ?? store.cards.length); }).catch(() => { if (active) setCount(current => current ?? 0); });
+    const listen = (event: Event) => { const next = (event as CustomEvent<PokemonTrackedCard[]>).detail; if (Array.isArray(next)) setCount(next.length); };
+    window.addEventListener(POKEMON_CARDS_EVENT, listen);
+    return () => { active = false; window.removeEventListener(POKEMON_CARDS_EVENT, listen); };
+  }, []);
+  return count;
+}
+
 export function usePokemonCollection(currency: string, enabled = true) {
   const [cards, setCards] = useState<PokemonTrackedCard[] | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    openPokemonCardStore().then(store => { if (active) setCards(current => current ?? store.cards); }).catch(() => { if (active) setCards(current => current ?? []); });
+    openPokemonCardStore().then(async store => {
+      if (!active) return;
+      setCards(current => current ?? store.cards);
+      await loadPptPrices(store.cards);
+      if (active) setTick(n => n + 1);
+    }).catch(() => { if (active) setCards(current => current ?? []); });
     const listen = (event: Event) => { const next = (event as CustomEvent<PokemonTrackedCard[]>).detail; if (Array.isArray(next)) { setCards(next); setTick(n => n + 1); } };
     window.addEventListener(POKEMON_CARDS_EVENT, listen);
     return () => { active = false; window.removeEventListener(POKEMON_CARDS_EVENT, listen); };

@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import type { Session } from '@supabase/supabase-js';
 import { cloudSync } from './services/cloudSyncService';
 import { muteAnnouncements, onDataChanged, setSyncAccount } from './services/crossTabSync';
-import { PiggyBank, Search, CheckCircle, Plus, Landmark, TrendingUp, Wallet, HandCoins, CandlestickChart, Building2 } from 'lucide-react';
+import { PiggyBank, Search, CheckCircle, Plus, Landmark, TrendingUp, Wallet, HandCoins, Building2 } from 'lucide-react';
 import FinanceWorld from './components/FinanceWorld';
 import AuthScreen from './components/AuthScreen';
 import Dashboard from './components/Dashboard';
@@ -13,19 +13,20 @@ import AddExpense from './components/AddExpense';
 import SubscriptionDetail from './components/SubscriptionDetail';
 import Settings from './components/Settings';
 import SavingsGoalsTab from './components/SavingsGoalsTab';
+import ReferralsTab from './components/ReferralsTab';
 import InsuranceTab from './components/InsuranceTab';
 import TaxTab from './components/TaxTab';
-import { Receipt, ShieldCheck } from 'lucide-react';
+import { Calculator, Gift, Receipt, ShieldCheck } from 'lucide-react';
 import CardDetail from './components/CardDetail';
 import CardEditModal from './components/CardEditModal';
 import CardsTab from './components/CardsTab';
 import IncomeTab from './components/IncomeTab';
 import ExpenseTab from './components/ExpenseTab';
 import InvestmentTab from './components/InvestmentTab';
-import TradeTab from './components/TradeTab';
 import { deleteAccountStatement, deleteInvestmentHolding, deleteInvestmentTransaction, deletePaymentCard, downloadAccountStatement, uploadAccountStatement } from './services/appDataService';
 import CashFlowTab from './components/CashFlowTab';
 import DebtsTab from './components/DebtsTab';
+import LoansTab from './components/LoansTab';
 import SmartReminders from './components/SmartReminders';
 import { applyInvestmentTransaction, isPortfolioHolding } from './services/investmentService';
 import { Subscription, BillingCycle, UserProfile, PaymentCard, Income, Expense, BudgetPlan, CardBenefit, CashbackProgram, InvestmentAccount, InvestmentHolding, InvestmentTransaction, InvestmentValuation, CardPointTransaction, PokerMttTournament, PokerMttBankrollTransaction, PokerCashSession, CryptoSource, CashAccount, CashBalanceEntry, RetirementFund, RetirementBalanceEntry, AccountStatement, AccountStatementKind, Loan, LoanPayment } from './types';
@@ -43,10 +44,11 @@ enum Tab {
   Expenses = 'Expenses',
   Income = 'Income',
   Investment = 'Investment',
-  Trade = 'Trade',
   CashFlow = 'CashFlow',
   Debts = 'Debts',
+  Loans = 'Loans',
   Goals = 'Goals',
+  Referrals = 'Referrals',
   Insurance = 'Insurance',
   Tax = 'Tax',
   World = 'World',
@@ -54,7 +56,7 @@ enum Tab {
 }
 
 // Tables whose screens reload themselves when another tab changes them.
-const SELF_LOADED_TABLES = ['insurance_policies', 'tax_years', 'savings_goals', 'receivables', 'receivable_entries', 'option_trades'];
+const SELF_LOADED_TABLES = ['insurance_policies', 'tax_years', 'savings_goals', 'receivables', 'receivable_entries', 'option_trades', 'referral_codes', 'financial_accounts'];
 
 const applyCategoryColorsToExpenses = (items: Expense[]): Expense[] =>
   items.map(expense => {
@@ -65,7 +67,7 @@ const applyCategoryColorsToExpenses = (items: Expense[]): Expense[] =>
 function App() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const closeGlobalSearch = useCallback(() => setIsSearchOpen(false), []);
-  const [activeTab, setActiveTab] = useState<Tab>(Tab.Dashboard);
+  const [activeTab, setActiveTab] = useState<Tab>(Tab.Expenses);
   const navigationRef = useRef<HTMLElement>(null);
   const [worldReviewRequested, setWorldReviewRequested] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
@@ -137,8 +139,13 @@ function App() {
       navigation.scrollTo({ left: selected.offsetLeft - (navigation.clientWidth - selected.offsetWidth) / 2, behavior: 'instant' });
     };
     revealDestination();
-    window.addEventListener('resize', revealDestination);
-    return () => window.removeEventListener('resize', revealDestination);
+    // Recheck after layout, including when the web font changes label widths.
+    const observer = new ResizeObserver(revealDestination);
+    if (navigationRef.current) {
+      observer.observe(navigationRef.current);
+      for (const button of navigationRef.current.children) observer.observe(button);
+    }
+    return () => observer.disconnect();
   }, [activeTab, isLoading]);
 
   const searchableRecords = useMemo(() => buildSearchRecords({
@@ -443,7 +450,7 @@ function App() {
       setIsAddingIncome(false);
       setEditingExpense(undefined);
       setIsAddingExpense(false);
-      setActiveTab(Tab.Dashboard);
+      setActiveTab(Tab.Expenses);
       showToast('Signed out.');
   };
 
@@ -892,6 +899,12 @@ function App() {
     void saveLoanPayments(updated).then(failure => failure ? reportSyncFailure(failure) : showToast('Payment logged.'));
   };
 
+  const handleUpdateLoanPayment = (payment: LoanPayment) => {
+    const updated = loanPayments.map(existing => (existing.id === payment.id ? payment : existing));
+    setLoanPayments(updated);
+    void saveLoanPayments(updated).then(failure => failure ? reportSyncFailure(failure) : showToast('Saved.'));
+  };
+
   const handleDeleteLoanPayment = (paymentId: string) => {
     const updated = loanPayments.filter(payment => payment.id !== paymentId);
     setLoanPayments(updated);
@@ -936,6 +949,25 @@ function App() {
     else showToast(`${exists ? 'Updated' : 'Logged'} ${tournament.tournamentName}`);
   };
 
+  // Bulk import (GG tournament summaries): one save and one message for the whole batch. Entries
+  // with an existing id are hand-logged tournaments the import linked; they replace the old copy.
+  const handleImportPokerTournaments = async (input: PokerMttTournament[]) => {
+    if (input.length === 0) return;
+    const investmentId = input.some(item => !item.investmentId) ? await ensurePokerHoldingId() : '';
+    const incoming = new Map(input.map(item => [item.id, item.investmentId ? item : { ...item, investmentId }]));
+    const linked = pokerMttTournaments.filter(item => incoming.has(item.id)).length;
+    const kept = pokerMttTournaments.map(item => incoming.get(item.id) || item);
+    const added = [...incoming.values()].filter(item => !pokerMttTournaments.some(existing => existing.id === item.id));
+    const updated = [...kept, ...added];
+    setPokerMttTournaments(updated);
+    const failure = await savePokerMttTournaments(updated);
+    if (failure) reportSyncFailure(failure);
+    else {
+      const message = [added.length && `imported ${added.length} tournament${added.length === 1 ? '' : 's'}`, linked && `linked ${linked} you'd logged`].filter(Boolean).join(', ');
+      showToast(message.charAt(0).toUpperCase() + message.slice(1));
+    }
+  };
+
   const handleDeletePokerTournament = async (tournamentId: string) => {
     const updated = pokerMttTournaments.filter(item => item.id !== tournamentId);
     setPokerMttTournaments(updated);
@@ -952,6 +984,27 @@ function App() {
     const failure = await savePokerCashSessions(updated);
     if (failure) reportSyncFailure(failure);
     else showToast(exists ? 'Session updated.' : 'Session logged.');
+  };
+
+  // Cash sessions built from imported hand histories: add or update them, and remove the
+  // ones the person chose to replace (stale hand-built sessions, or ones logged by hand).
+  const handleSyncPokerSessions = async (incoming: PokerCashSession[], removeIds: string[]) => {
+    if (incoming.length === 0 && removeIds.length === 0) return;
+    const investmentId = incoming.some(item => !item.investmentId) ? await ensurePokerHoldingId() : '';
+    const byId = new Map(incoming.map(item => [item.id, item.investmentId ? item : { ...item, investmentId }]));
+    const removed = new Set(removeIds);
+    const kept = pokerCashSessions.filter(item => !removed.has(item.id)).map(item => byId.get(item.id) || item);
+    const added = [...byId.values()].filter(item => !pokerCashSessions.some(existing => existing.id === item.id));
+    const updated = [...kept, ...added];
+    setPokerCashSessions(updated);
+    let failure = await savePokerCashSessions(updated);
+    for (const id of removeIds) failure = (await deletePokerCashSession(id, updated)) || failure;
+    if (failure) reportSyncFailure(failure);
+    else {
+      const changed = incoming.length - added.length;
+      const message = [added.length && `added ${added.length} session${added.length === 1 ? '' : 's'} from your hands`, changed && `updated ${changed}`, removeIds.length && `removed ${removeIds.length}`].filter(Boolean).join(', ');
+      showToast(message.charAt(0).toUpperCase() + message.slice(1));
+    }
   };
 
   const handleDeletePokerSession = async (sessionId: string) => {
@@ -989,6 +1042,17 @@ function App() {
     const failure = await saveCryptoSources(updated);
     if (failure) reportSyncFailure(failure);
     else showToast(exists ? `Updated ${source.label}` : `Added ${source.label} - scanning…`);
+  };
+
+  // Several sources at once (e.g. the amounts invested for every wallet), saved in one write.
+  const handleSaveCryptoSources = async (changed: CryptoSource[]) => {
+    if (!changed.length) return;
+    const byId = new Map(changed.map(source => [source.id, source]));
+    const updated = cryptoSources.map(item => byId.get(item.id) || item);
+    setCryptoSources(updated);
+    const failure = await saveCryptoSources(updated);
+    if (failure) reportSyncFailure(failure);
+    else showToast(`Saved the amount invested for ${changed.length} wallet${changed.length === 1 ? '' : 's'} and exchange${changed.length === 1 ? '' : 's'}`);
   };
 
   const handleDeleteCryptoSource = async (sourceId: string) => {
@@ -1081,7 +1145,7 @@ function App() {
     else showToast(`Deleted ${account.name}`);
   };
 
-  const portfolioHoldings = investments.filter(isPortfolioHolding);
+  const portfolioHoldings = useMemo(() => investments.filter(isPortfolioHolding), [investments]);
 
   const handleClearData = async () => {
       if(confirm("This will wipe all your subscriptions, income sources, expenses, and cards. Are you sure?")) {
@@ -1392,6 +1456,7 @@ function App() {
             <CardsTab
                 ownerKey={session?.user.id || 'local'}
                 cards={cards}
+                cashAccounts={cashAccounts}
                 subscriptions={subscriptions}
                 expenses={expenses}
                 cardBenefits={cardBenefits}
@@ -1408,6 +1473,9 @@ function App() {
             <ExpenseTab
                 expenses={expenses}
                 subscriptions={subscriptions}
+                loans={loans}
+                loanPayments={loanPayments}
+                onOpenLoans={() => setActiveTab(Tab.Loans)}
                 budgetPlans={budgetPlans}
                 baseCurrency={userProfile.currency}
                 onCurrencyChange={handleCurrencyChange}
@@ -1429,16 +1497,10 @@ function App() {
             />
         )}
 
-        {activeTab === Tab.Trade && (
-            <TradeTab
-                holdingSymbols={portfolioHoldings.filter(holding => holding.kind === 'Stocks' && holding.symbol).map(holding => holding.symbol!)}
-                onNotify={showToast}
-            />
-        )}
-
         {activeTab === Tab.Investment && (
         <InvestmentTab
                 baseCurrency={userProfile.currency}
+                onNotify={showToast}
                 investments={portfolioHoldings}
                 accounts={investmentAccounts}
                 onSaveAccount={handleSaveInvestmentAccount}
@@ -1457,15 +1519,18 @@ function App() {
                     sessions: pokerCashSessions,
                     bankroll: pokerMttBankrollTransactions,
                     onSaveTournament: handleSavePokerTournament,
+                    onImportTournaments: handleImportPokerTournaments,
                     onDeleteTournament: handleDeletePokerTournament,
                     onSaveSession: handleSavePokerSession,
                     onDeleteSession: handleDeletePokerSession,
+                    onSyncSessions: handleSyncPokerSessions,
                     onSaveBankrollEvent: handleSavePokerBankrollEvent,
                     onDeleteBankrollEvent: handleDeletePokerBankrollEvent,
                 }}
                 crypto={{
                     sources: cryptoSources,
                     onSaveSource: handleSaveCryptoSource,
+                    onSaveSources: handleSaveCryptoSources,
                     onDeleteSource: handleDeleteCryptoSource,
                 }}
             />
@@ -1479,6 +1544,7 @@ function App() {
                 onSaveLoan={handleSaveLoan}
                 onDeleteLoan={handleDeleteLoan}
                 onAddPayment={handleAddLoanPayment}
+                onUpdatePayment={handleUpdateLoanPayment}
                 onDeletePayment={handleDeleteLoanPayment}
                 cards={cards}
                 cardStatements={accountStatements.filter(statement => statement.accountKind === 'Card')}
@@ -1488,6 +1554,10 @@ function App() {
                 onFocusHandled={() => setDebtFocusCardId(null)}
             />
         )}
+
+        {activeTab === Tab.Loans && <LoansTab key={session?.user.id || 'local'} baseCurrency={userProfile.currency} loans={loans} payments={loanPayments}
+            onSaveLoan={handleSaveLoan} onDeleteLoan={handleDeleteLoan} onAddPayment={handleAddLoanPayment} onUpdatePayment={handleUpdateLoanPayment} onDeletePayment={handleDeleteLoanPayment}
+            onOpenExpenses={() => setActiveTab(Tab.Expenses)} />}
 
         {activeTab === Tab.CashFlow && (
             <CashFlowTab
@@ -1519,6 +1589,7 @@ function App() {
             />
         )}
 
+        {activeTab === Tab.Referrals && <ReferralsTab key={session?.user.id || 'local'} />}
         {activeTab === Tab.Goals && <SavingsGoalsTab key={session?.user.id || 'local'} baseCurrency={userProfile.currency} focusGoalId={focusGoalId} onFocusHandled={() => setFocusGoalId(null)} />}
         {activeTab === Tab.Insurance && <InsuranceTab key={session?.user.id || 'local'} baseCurrency={userProfile.currency} linked={{ incomes, subscriptions, expenses, onAddSubscription: handleAddSubscriptionFromInsurance, onAddExpense: handleAddExpenseFromStatement }} />}
         {activeTab === Tab.Tax && <TaxTab key={session?.user.id || 'local'} incomes={incomes} />}
@@ -1557,15 +1628,15 @@ function App() {
         style={{ bottom: 'calc(env(safe-area-inset-bottom) + 1.5rem)' }}
       >
         <button 
-          aria-label="Subscriptions"
-          aria-current={activeTab === Tab.Dashboard ? 'page' : undefined}
-          onClick={() => setActiveTab(Tab.Dashboard)}
-          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Dashboard ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
+          aria-label="Expenses"
+          aria-current={activeTab === Tab.Expenses ? 'page' : undefined}
+          onClick={() => setActiveTab(Tab.Expenses)}
+          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Expenses ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
         >
-          <div className={`p-1 rounded-lg ${activeTab === Tab.Dashboard ? 'bg-primary/10' : 'bg-transparent'}`}>
-             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></svg>
+          <div className={`p-1 rounded-lg ${activeTab === Tab.Expenses ? 'bg-primary/10' : 'bg-transparent'}`}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18" /><path d="M6 7h12" /><path d="M8 17h8" /></svg>
           </div>
-          <span className="app-nav-label">Subscriptions</span>
+          <span className="app-nav-label">Expenses</span>
         </button>
         <button 
           aria-label="Cards"
@@ -1579,15 +1650,15 @@ function App() {
           <span className="app-nav-label">Cards</span>
         </button>
         <button 
-          aria-label="Expenses"
-          aria-current={activeTab === Tab.Expenses ? 'page' : undefined}
-          onClick={() => setActiveTab(Tab.Expenses)}
-          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Expenses ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
+          aria-label="Subscriptions"
+          aria-current={activeTab === Tab.Dashboard ? 'page' : undefined}
+          onClick={() => setActiveTab(Tab.Dashboard)}
+          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Dashboard ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
         >
-          <div className={`p-1 rounded-lg ${activeTab === Tab.Expenses ? 'bg-primary/10' : 'bg-transparent'}`}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18" /><path d="M6 7h12" /><path d="M8 17h8" /></svg>
+          <div className={`p-1 rounded-lg ${activeTab === Tab.Dashboard ? 'bg-primary/10' : 'bg-transparent'}`}>
+             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></svg>
           </div>
-          <span className="app-nav-label">Expenses</span>
+          <span className="app-nav-label">Subscriptions</span>
         </button>
         <button 
           aria-label="Income"
@@ -1612,22 +1683,6 @@ function App() {
           <span className="app-nav-label">Investments</span>
         </button>
         <button
-          aria-label="Trade (beta)"
-          aria-current={activeTab === Tab.Trade ? 'page' : undefined}
-          onClick={() => setActiveTab(Tab.Trade)}
-          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Trade ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
-        >
-          <div className={`relative p-1 rounded-lg ${activeTab === Tab.Trade ? 'bg-primary/10' : 'bg-transparent'}`}>
-            <CandlestickChart size={20} />
-            {/* Icon-only nav (phones): a small beta mark; the desktop label carries its own pill. */}
-            <span className="absolute -right-1.5 -top-1 rounded-full bg-amber-500 px-1 text-[8px] font-black leading-[12px] text-white lg:hidden" aria-hidden="true">β</span>
-          </div>
-          <span className="app-nav-label">
-            Trade
-            <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 py-px align-middle text-[9px] font-black uppercase tracking-wide text-white">Beta</span>
-          </span>
-        </button>
-        <button
           aria-label="Net worth"
           aria-current={activeTab === Tab.CashFlow ? 'page' : undefined}
           onClick={() => { setWorldReviewRequested(false); setActiveTab(Tab.CashFlow); }}
@@ -1650,6 +1705,15 @@ function App() {
           <span className="app-nav-label">Debts</span>
         </button>
         <button
+          aria-label="Loans"
+          aria-current={activeTab === Tab.Loans ? 'page' : undefined}
+          onClick={() => setActiveTab(Tab.Loans)}
+          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Loans ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
+        >
+          <div className={`p-1 rounded-lg ${activeTab === Tab.Loans ? 'bg-primary/10' : 'bg-transparent'}`}><Calculator size={20} /></div>
+          <span className="app-nav-label">Loans</span>
+        </button>
+        <button
           aria-label="Goals"
           aria-current={activeTab === Tab.Goals ? 'page' : undefined}
           onClick={() => setActiveTab(Tab.Goals)}
@@ -1657,6 +1721,15 @@ function App() {
         >
           <div className={`p-1 rounded-lg ${activeTab === Tab.Goals ? 'bg-primary/10' : 'bg-transparent'}`}><PiggyBank size={20} /></div>
           <span className="app-nav-label">Goals</span>
+        </button>
+        <button
+          aria-label="Referrals"
+          aria-current={activeTab === Tab.Referrals ? 'page' : undefined}
+          onClick={() => setActiveTab(Tab.Referrals)}
+          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Referrals ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
+        >
+          <div className={`p-1 rounded-lg ${activeTab === Tab.Referrals ? 'bg-primary/10' : 'bg-transparent'}`}><Gift size={20} /></div>
+          <span className="app-nav-label">Referrals</span>
         </button>
         <button
           aria-label="Insurance"

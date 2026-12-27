@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { Check, CreditCard, ExternalLink, GripVertical, LayoutDashboard, Loader2, Plus, RefreshCw, Search, Undo2 } from 'lucide-react';
 import type { PaymentCard } from '../types';
 import CardFace from './CardFace';
@@ -12,7 +13,7 @@ const messageOf = (e: unknown) => e instanceof Error ? e.message : 'The card boa
 export default function CardPlanningBoard({ owner, ownCards, baseCurrency }: { key?: string; owner: string; ownCards: PaymentCard[]; baseCurrency: string }) {
   const [country, setCountry] = useState<MarketCountry>('my');
   return <section className="min-w-0 space-y-4" aria-label="Card board">
-    <header className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-border bg-surface p-5"><div><p className="text-[10px] font-bold uppercase tracking-widest text-primary">Plan your card mix</p><h2 className="mt-1 flex items-center gap-2 text-xl font-extrabold text-textMain"><LayoutDashboard size={21} />Card board</h2><p className="mt-1 text-xs text-secondary">Drag cards onto your board, plan each month, and choose where to use them.</p></div><label className="text-[11px] font-semibold text-secondary">Board currency<select aria-label="Board currency" value={country} onChange={e => setCountry(e.target.value as MarketCountry)} className={`${field} mt-1`}><option value="my">Malaysia · MYR</option><option value="sg">Singapore · SGD</option></select></label></header>
+    <header className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-border bg-surface p-5"><div><p className="text-[10px] font-bold uppercase tracking-widest text-primary">Plan your card mix</p><h2 className="mt-1 flex items-center gap-2 text-xl font-extrabold text-textMain"><LayoutDashboard size={21} />Card board</h2><p className="mt-1 text-xs text-secondary">Drag cards onto your board, plan each month, and choose where to use them.</p></div><label className="w-32 text-[11px] font-semibold text-secondary">Board currency<CurrencySelect aria-label="Board currency" value={country} onChange={e => setCountry(e.target.value as MarketCountry)} className={`${field} mt-1`} markets={{ my: { code: 'MYR', name: 'Malaysia' }, sg: { code: 'SGD', name: 'Singapore' } }} /></label></header>
     <PlanningWorkspace key={`${owner}:${country}`} owner={owner} country={country} ownCards={ownCards} baseCurrency={baseCurrency} />
   </section>;
 }

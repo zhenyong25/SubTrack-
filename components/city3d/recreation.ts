@@ -14,7 +14,7 @@ export interface RecreationPlace {
   boatTrip?: BoatTrip; // transient voyage clock shared by the boat and all its passengers
   serviceRole?: 'sanitation';
 }
-export interface RecreationResident { id: number; employed: boolean; road: number; door: number | null; position: THREE.Vector3 }
+export interface RecreationResident { id: number; employed: boolean; road: number; door: number | null; position: THREE.Vector3; favourites?: readonly string[] }
 export interface ActivityPose {
   position: THREE.Vector3; heading: number; walking: boolean; scale: number;
   rootPitch?: number; rootRoll?: number; torsoPitch?: number;
@@ -177,7 +177,8 @@ export class RecreationVisits {
           let best = -1, score = Infinity;
           free.forEach((person, i) => {
             if (tried.has(i)) return;
-            const value = person.position.distanceToSquared(place.center) + (person.employed ? 400 : 0);
+            const interest = person.favourites?.includes(place.type) ? 16 : 0;
+            const value = person.position.distanceToSquared(place.center) + (person.employed ? 400 : 0) - interest;
             if (value < score) { score = value; best = i; }
           });
           if (best < 0) break;

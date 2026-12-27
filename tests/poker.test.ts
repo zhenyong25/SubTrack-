@@ -130,3 +130,19 @@ test('ranges include today and look back the right number of days', () => {
   assert.equal(inRange('2026-01-01', 'ytd', '2026-10-24'), true);
   assert.equal(inRange('2025-12-31', 'ytd', '2026-10-24'), false);
 });
+
+test('all time counts every row, so results always match the bankroll', async () => {
+  const { filterPokerTournaments, filterPokerSessions } = await import('../services/pokerDashboardService');
+  const { inRange: within, tournamentProfit: tp, sessionProfit: sp } = await import('../services/pokerService');
+  const tournaments = [
+    { id: 'a', investmentId: 'p', tournamentDate: '2026-12-01', tournamentName: 'A', entries: 1, buyInUsd: 10, cashoutUsd: 0, bountyUsd: 0 },
+    { id: 'b', investmentId: 'p', tournamentDate: '2026-12-13', tournamentName: 'B', entries: 1, buyInUsd: 5, cashoutUsd: 30, bountyUsd: 0 }, // a day ahead
+  ];
+  const sessions = [{ id: 's', investmentId: 'p', sessionDate: '2026-12-13', buyInUsd: 25, cashOutUsd: 20 }];
+  const today = '2026-12-12';
+  const filters = { search: '', result: 'all' as const, sort: 'newest' as const };
+  const roll = bankrollStats([], tournaments, sessions);
+  assert.equal(filterPokerTournaments(tournaments, 'all', today, filters).reduce((sum, t) => sum + tp(t), 0), roll.tournamentProfit);
+  assert.equal(filterPokerSessions(sessions, 'all', today, filters).reduce((sum, s) => sum + sp(s), 0), roll.cashProfit);
+  assert.equal(within('2026-12-13', '30d', today), false); // the dated ranges still end today
+});
