@@ -49,7 +49,7 @@ export function writeWithSpace(write: () => void) {
     try { write(); return; }
     catch (error) {
       if (!isQuotaError(error) || !freeStep(step)) {
-        if (isQuotaError(error)) throw new Error('This device\'s storage is full, so the card could not be saved. Delete some photos or other app data and try again.');
+        if (isQuotaError(error)) throw new Error('Browser storage is full. This update could not be saved. Back up your records before removing any data.');
         throw error;
       }
     }

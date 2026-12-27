@@ -24,6 +24,10 @@ try {
     };
     import PokemonCardPicker from './components/PokemonCardPicker';
     import PokemonCardPanel from './components/PokemonCardPanel';
+    import { openPokemonCardStore } from './services/pokemonCardStorage';
+    import { pokemonDeviceStore } from './services/pokemonDeviceStore';
+    window.openCards = openPokemonCardStore;
+    window.deviceCards = pokemonDeviceStore;
     window.fetch = async (url) => {
       if (url.endsWith('/sets/sv03.5')) return Response.json({id:'sv03.5', name:'151', cards:[{id:'a',localId:'001',name:'Bulbasaur'},{id:'b',localId:'002',name:'Ivysaur'}]});
       if (url === '/pokemon-prices/ja.json') {
@@ -260,7 +264,44 @@ try {
   assert.deepEqual(await evaluate('[window.quickCopy.variant, window.quickCopy.grade]'), ['Master Ball', 'Raw']);
   await select('#market-set select[aria-label^="Variant for Bulbasaur"]', 'Reverse Holo');
   await waitFor("document.querySelector('#market-set').innerText.includes('No matching raw price')");
-  console.log('Browser checks passed: variant pricing and quick add, set quotes, sorting, image fallback, exact Chinese identity, automatic raw/PSA fetching without price entry, snapshot persistence, and preserving prices on refresh failure.');
+  // Fill this isolated profile's actual Web Storage quota, then save and reopen.
+  const overflow = await evaluate(`(async () => {
+    const store = await window.openCards();
+    const first = store.cards[0];
+    for (let size = 1024 * 256; size >= 16; size /= 16) {
+      try {
+        for (let i = 0; i < 64; i++) localStorage.setItem('fixture:' + size + ':' + i, 'x'.repeat(size));
+      } catch (e) { if (e.name !== 'QuotaExceededError') throw e; }
+    }
+    const next = [...store.cards, { ...first, id: 'extra-copy', notes: 'a'.repeat(4096) }];
+    const original = localStorage.getItem('${storage}');
+    const originalPending = localStorage.getItem('${storage}:pending');
+    const put = IDBObjectStore.prototype.put;
+    let rejected = false;
+    try {
+      IDBObjectStore.prototype.put = () => { throw new DOMException('No space', 'QuotaExceededError'); };
+      await store.save(next);
+    } catch { rejected = true; }
+    finally { IDBObjectStore.prototype.put = put; }
+    if (!rejected || localStorage.getItem('${storage}') !== original || localStorage.getItem('${storage}:pending') !== originalPending) {
+      throw new Error('A failed migration changed the original collection or pending marker');
+    }
+    await store.save(next);
+    const device = await window.deviceCards('${storage}');
+    const migrated = await device.read();
+    const reopened = await window.openCards();
+    await reopened.save(reopened.cards.filter(card => card.id !== first.id));
+    const latest = await device.read();
+    return [localStorage.getItem('${storage}') === null, reopened.cards.length === store.cards.length + 1,
+      JSON.parse(migrated.cards)[0].id === first.id, latest.pending, latest.deleted.includes(first.id),
+      JSON.parse(latest.cards).some(card => card.id === 'extra-copy')];
+  })()`);
+  assert.deepEqual(overflow, [true, true, true, slowCloud, slowCloud, true]);
+  await evaluate('window.beforeReload = true');
+  await send('Page.reload');
+  await waitFor("!window.beforeReload && typeof window.openCards === 'function' && !!document.querySelector('select')");
+  assert.ok(await evaluate("(async () => (await window.openCards()).cards.some(card => card.id === 'extra-copy'))()"));
+  console.log('Browser checks passed, including full localStorage, deletion and reload.');
 } finally {
   socket?.close();
   if (browser && browser.exitCode === null) { browser.kill(); await Promise.race([new Promise(resolve => browser.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 2000))]); }
