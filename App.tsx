@@ -56,7 +56,7 @@ enum Tab {
 }
 
 // Tables whose screens reload themselves when another tab changes them.
-const SELF_LOADED_TABLES = ['insurance_policies', 'tax_years', 'savings_goals', 'receivables', 'receivable_entries', 'option_trades', 'referral_codes'];
+const SELF_LOADED_TABLES = ['insurance_policies', 'tax_years', 'savings_goals', 'receivables', 'receivable_entries', 'option_trades', 'referral_codes', 'financial_accounts'];
 
 const applyCategoryColorsToExpenses = (items: Expense[]): Expense[] =>
   items.map(expense => {
@@ -1456,6 +1456,7 @@ function App() {
             <CardsTab
                 ownerKey={session?.user.id || 'local'}
                 cards={cards}
+                cashAccounts={cashAccounts}
                 subscriptions={subscriptions}
                 expenses={expenses}
                 cardBenefits={cardBenefits}

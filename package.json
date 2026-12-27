@@ -78,6 +78,7 @@
     "test:agents": "node scripts/test-city-agents.mjs",
     "test:receivables": "node scripts/test-receivables.mjs",
     "test:referrals": "node scripts/test-referrals.mjs",
+    "test:accounts": "node scripts/test-financial-accounts.mjs",
     "test:cardmarket": "node scripts/test-card-market.mjs",
     "build:pokemon-sets": "node scripts/build-pokemon-set-index.mjs && npm run build:pokemon-cards",
     "build:pokemon-cards": "node scripts/build-pokemon-card-lists.mjs"

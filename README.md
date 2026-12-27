@@ -13,7 +13,7 @@
 | Area | What you can do |
 | --- | --- |
 | **Subscriptions** | Track recurring bills, free trials, renewal dates, shared payments, and payment history. Search a bundled service catalog, use service logos, and compare spending by year, category, and card. |
-| **Cards** | Manage credit, debit, and multi-currency cards; track linked spending, limits, expiry dates, miles, points, and cashback rules. Browse Singapore/Malaysia card catalogues and plan a monthly card mix on the card board. |
+| **Cards** | Manage credit, debit, and multi-currency cards; track linked spending, limits, expiry dates, miles, points, and cashback rules. Browse Singapore/Malaysia card catalogues and plan a monthly card mix on the card board. The Accounts view keeps logins and account numbers, masked and tagged to cards. |
 | **Expenses** | Record and search spending, review a monthly calendar and category charts, set total/category budgets, and import statement CSVs with duplicate checks. Reconcile card PDF statements against recorded expenses. |
 | **Income** | Track recurring and one-time income, active/passive sources, categories, and annual trends. Store and view payslips by pay month when authenticated file storage is configured. |
 | **Tax** | Estimate Singapore tax by YA, visualize income minus deductions and reliefs, and project up to 15 years from active SGD income schedules with editable growth, bonus and relief assumptions. Review locally extracted NOA PDF totals separately from estimates and keep private cloud attachments. |
@@ -132,6 +132,7 @@ Feature migrations live in the root as `supabase_*.sql`. They are incremental mi
 | Cash accounts and retirement funds | [Cash accounts](supabase_cash_accounts_schema.sql), [EPF/CPF funds](supabase_retirement_funds_schema.sql) |
 | Statements and payslips | [Statement storage](supabase_account_statements_schema.sql), [reconciliation](docs/statement-reconciliation.md), [payslips](docs/payslips.md) |
 | Trading and options journals | [Trading schema](supabase_trading_schema.sql), [options setup](docs/options.md) |
+| Account directory | [Accounts schema](supabase_financial_accounts_schema.sql). Its password field is not encrypted; use hints or dummy values. |
 | Loans and receivables | [Loan schema](supabase_loans_schema.sql), [money owed to me](docs/receivables.md) |
 | Savings and insurance | [Savings setup](docs/savings-goals.md), [insurance setup](docs/insurance.md) |
 | Tax records and NOAs | [Tax schema](supabase_tax_schema.sql); NOA files use the existing private `account-statements` bucket under the signed-in user's `tax/` folder. |

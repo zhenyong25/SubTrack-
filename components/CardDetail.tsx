@@ -8,6 +8,7 @@ import { isCashbackCard } from '../services/cashbackService';
 import { getCardExpiryStatus, getCardMonthlySpend } from '../services/storageService';
 import CardLogo from './CardLogo';
 import CashbackPanel from './CashbackPanel';
+import { CardLinkedAccounts } from './AccountsPanel';
 import StatementsList from './StatementsList';
 import StatementReconcilePanel from './StatementReconcilePanel';
 import { AlertTriangle, ArrowLeft, Pencil, Plus, Trash2, TrendingUp, CalendarDays, ChevronLeft, ChevronRight, Edit3, HandCoins } from 'lucide-react';
@@ -387,6 +388,8 @@ const CardDetail: React.FC<CardDetailProps> = ({
                     <div className="absolute top-0 right-0 w-full h-full bg-gradient-to-bl from-white/20 to-transparent rounded-2xl pointer-events-none"></div>
                     </div>
                 </div>
+
+                <CardLinkedAccounts cardId={card.id} />
 
                 <div className="grid grid-cols-2 gap-3 mb-6">
                     <div className="rounded-xl border border-border bg-background p-4">

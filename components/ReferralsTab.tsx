@@ -23,7 +23,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 /** Shows a short "Copied" tick on whichever button was used last. */
-function useCopyFeedback() {
+export function useCopyFeedback() {
   const [copied, setCopied] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -36,7 +36,7 @@ function useCopyFeedback() {
   return { copied, copy };
 }
 
-function Modal({ title, busy = false, onClose, wide = false, children }: { title: string; busy?: boolean; onClose: () => void; wide?: boolean; children?: React.ReactNode }) {
+export function Modal({ title, busy = false, onClose, wide = false, children }: { title: string; busy?: boolean; onClose: () => void; wide?: boolean; children?: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const busyRef = useRef(busy); const closeRef = useRef(onClose); busyRef.current = busy; closeRef.current = onClose;
   useEffect(() => {

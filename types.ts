@@ -368,6 +368,21 @@ export interface CashAccount {
   updatedAt?: string;
 }
 
+// A login or account number in the Cards tab's Accounts view, tagged to cards and other accounts.
+export interface FinancialAccount {
+  id: string;
+  name: string;
+  category: string;
+  loginIds: string[]; // User IDs and account numbers
+  password?: string; // Hint or dummy value: hidden on screen but not encrypted
+  notes?: string;
+  cardIds: string[];
+  cashAccountIds: string[]; // Net worth accounts
+  linkedAccountIds: string[]; // Other FinancialAccounts; stored on one side, shown on both
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CashBalanceEntry {
   id: string;
   accountId: string;
