@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { formatAmount } from '../services/formatting';
 import { AlertTriangle, CalendarClock, CheckCircle2, ChevronDown, FileText, HandCoins, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { CURRENCIES } from '../types';
 import type { AccountStatement, Loan, LoanEntryType, LoanInterestMethod, LoanKind, LoanPayment, PaymentCard } from '../types';
-import { convertCurrency, getCurrencySymbol } from '../services/storageService';
+import { convertCurrency } from '../services/storageService';
 import { findBank } from '../services/bankLogoService';
 import BankLogo from './BankLogo';
 import ReceivablesPanel from './ReceivablesPanel';
@@ -899,9 +899,7 @@ const DebtsTab: React.FC<DebtsTabProps> = ({ baseCurrency, loans, payments, onSa
             </div>
             <div>
               <label className={LABEL_CLASS} htmlFor="loan-currency">Currency</label>
-              <select id="loan-currency" value={loanForm.currency} onChange={event => updateForm({ currency: event.target.value })} className={SELECT_CLASS}>
-                {CURRENCIES.map(code => <option key={code} value={code}>{getCurrencySymbol(code)} {code}</option>)}
-              </select>
+              <CurrencySelect id="loan-currency" value={loanForm.currency} onChange={event => updateForm({ currency: event.target.value })} className={SELECT_CLASS} />
             </div>
           </div>
 

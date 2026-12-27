@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { Eye, EyeOff, PiggyBank, Pencil, Plus, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { RetirementBalanceEntry, RetirementFund, RetirementScheme } from '../types';
 import { getCurrencySymbol } from '../services/storageService';
@@ -479,15 +480,10 @@ const RetirementFundsPanel: React.FC<RetirementFundsPanelProps> = ({
 
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1">Currency</label>
-                <select
+                <CurrencySelect
                   value={fundForm.currency}
                   onChange={e => setFundForm(prev => ({ ...prev, currency: e.target.value }))}
-                  className={SELECT_CLASS}
-                >
-                  {Array.from(new Set([SCHEMES[fundForm.scheme].currency, fundForm.currency, 'MYR', 'SGD'])).map(code => (
-                    <option key={code} value={code}>{getCurrencySymbol(code)} {code}</option>
-                  ))}
-                </select>
+                  className={SELECT_CLASS} codes={Array.from(new Set([SCHEMES[fundForm.scheme].currency, fundForm.currency, 'MYR', 'SGD']))} aria-label="Currency" />
               </div>
 
               <div>

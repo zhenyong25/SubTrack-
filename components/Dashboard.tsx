@@ -1,11 +1,13 @@
 
 import React, { useMemo, useState, useEffect } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
-import { Subscription, BillingCycle, CURRENCIES, PaymentCard } from '../types';
-import { getMonthlyCost, getYearlyExpenseData, convertCurrency, getCurrencySymbol, getExpenseCategoryColor, chartCategoryColors } from '../services/storageService';
+import { Subscription, BillingCycle, PaymentCard } from '../types';
+import { getMonthlyCost, getYearlyExpenseData, convertCurrency, getExpenseCategoryColor, chartCategoryColors } from '../services/storageService';
 import { CreditCard, Calendar, TrendingUp, ArrowUpRight, BarChart3, ChevronLeft, ChevronRight, Clock, PlusCircle } from 'lucide-react';
 import CardLogo from './CardLogo';
 import SubscriptionList from './SubscriptionList';
+import { MonthBreakdown, MonthTooltip } from './MonthlySubscriptionBreakdown';
 import { useReducedMotion } from './useReducedMotion';
 import { formatAmount } from '../services/formatting';
 
@@ -29,6 +31,9 @@ const Dashboard: React.FC<DashboardProps> = ({ subscriptions, cards, baseCurrenc
 
   // Year state for Chart
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+
+  // The month whose full subscription list is open under the chart.
+  const [openMonth, setOpenMonth] = useState<number | null>(null);
 
   // Sync Chart Year when Card Filter Date changes years
   useEffect(() => {
@@ -256,15 +261,9 @@ const Dashboard: React.FC<DashboardProps> = ({ subscriptions, cards, baseCurrenc
          </div>
 
          <div className="flex space-x-2">
-            <select 
+            <CurrencySelect
             value={baseCurrency}
-            onChange={(e) => onCurrencyChange(e.target.value)}
-            className="bg-surface text-xs font-bold text-textMain py-1.5 px-3 rounded-lg border border-border outline-none focus:border-primary cursor-pointer"
-            >
-            {CURRENCIES.map(c => (
-                <option key={c} value={c}>{getCurrencySymbol(c)} {c}</option>
-            ))}
-            </select>
+            onChange={(e) => onCurrencyChange(e.target.value)} aria-label="Display currency" compact />
          </div>
       </div>
 
@@ -346,7 +345,10 @@ const Dashboard: React.FC<DashboardProps> = ({ subscriptions, cards, baseCurrenc
           </div>
           <div className="h-56 w-full min-w-0">
             <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-                <BarChart data={yearlyChartData}>
+                <BarChart data={yearlyChartData} className="cursor-pointer [&_g]:outline-none" onClick={state => {
+                    const index = Number(state?.activeTooltipIndex ?? NaN);
+                    if (Number.isInteger(index)) setOpenMonth(current => (current === index ? null : index));
+                }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" opacity={0.5} />
                     <XAxis 
                         dataKey="name" 
@@ -363,15 +365,10 @@ const Dashboard: React.FC<DashboardProps> = ({ subscriptions, cards, baseCurrenc
                     />
                     <Tooltip 
                         cursor={{fill: 'var(--color-text-main)', opacity: 0.05}} 
-                        contentStyle={{ 
-                            backgroundColor: 'var(--color-surface)', 
-                            borderColor: 'var(--color-border)', 
-                            color: 'var(--color-text-main)', 
-                            borderRadius: '8px',
-                            boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)' 
-                        }}
-                        itemStyle={{ color: 'var(--color-primary)', fontSize: '12px', fontWeight: 'bold' }}
-                        formatter={(value: number) => [`${value.toFixed(0)} ${baseCurrency}`, 'Cost']}
+                        position={{ y: 0 }}
+                        allowEscapeViewBox={{ x: false, y: true }}
+                        wrapperStyle={{ zIndex: 30 }}
+                        content={<MonthTooltip year={selectedYear} currency={baseCurrency} openMonth={openMonth === null ? undefined : yearlyChartData[openMonth].name} />}
                     />
                     <Bar dataKey="total" radius={[4, 4, 0, 0]} isAnimationActive={!reducedMotion}>
                         {yearlyChartData.map((entry, index) => (
@@ -385,6 +382,7 @@ const Dashboard: React.FC<DashboardProps> = ({ subscriptions, cards, baseCurrenc
                 </BarChart>
             </ResponsiveContainer>
           </div>
+          {openMonth !== null && <MonthBreakdown month={yearlyChartData[openMonth]} year={selectedYear} currency={baseCurrency} onClose={() => setOpenMonth(null)} />}
       </div>
 
       {/* Subscriptions */}

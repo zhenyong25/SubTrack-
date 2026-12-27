@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { ShieldCheck, Plane, Plus, Pencil, Trash2, X, RefreshCw, Sparkles } from 'lucide-react';
-import { CURRENCIES } from '../types';
 import { BenefitsEditor, BenefitsList, ImportPanel } from './InsuranceImport';
 import { DocumentsEditor, DocumentsList } from './InsuranceDocuments';
 import { InsuranceWorkspace } from './InsuranceWorkspace';
@@ -60,7 +60,7 @@ function PolicyForm({ policy, isNew, startWithImport, onClose, onSaved }: { poli
         {field('insuredPerson', 'Insured person(s)', 'text', true)}{field('policyNumber', 'Policy number')}
         <label className="text-xs font-semibold text-secondary sm:col-span-2">Individual insured people (one per line)<textarea className={input} rows={2} maxLength={2000} value={(draft.people ?? []).join('\n')} onChange={e => setDraft({ ...draft, people: e.target.value.split('\n') })} placeholder={'Alex\nSam'} /></label>
         <label className="text-xs font-semibold text-secondary">Insurance type<select className={input} value={draft.kind} onChange={e => setDraft({ ...draft, kind: e.target.value as InsurancePolicy['kind'] })}>{INSURANCE_KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
-        <label className="text-xs font-semibold text-secondary">Currency<select className={input} value={draft.currency} onChange={e => setDraft({ ...draft, currency: e.target.value })}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></label>
+        <label className="text-xs font-semibold text-secondary">Currency<CurrencySelect className={input} value={draft.currency} onChange={e => setDraft({ ...draft, currency: e.target.value })} /></label>
         {field('premium', 'Premium per payment', 'number', true)}
         <label className="text-xs font-semibold text-secondary">Payment frequency<select className={input} value={draft.frequency} onChange={e => setDraft({ ...draft, frequency: e.target.value as InsurancePolicy['frequency'] })}>{['Monthly', 'Quarterly', 'Yearly', 'One-time'].map(f => <option key={f}>{f}</option>)}</select></label>
         {field('coverage', 'Main coverage limit / sum assured', 'number')}{field('deductible', 'Deductible / excess', 'number')}
@@ -123,7 +123,7 @@ export default function InsuranceTab({ baseCurrency, linked }: { baseCurrency: s
         {(() => { const group = NAV.find(g => g.items.some(([id]) => id === section)); return group && group.items.length > 1 ? <div role="tablist" aria-label={`${group.label} views`} className="flex flex-wrap gap-1 rounded-xl bg-surface p-1">{group.items.map(([id, label]) => <button key={id} role="tab" data-section={id} aria-selected={section === id} onClick={() => setSection(id)} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${section === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{label}</button>)}</div> : <span />; })()}
         <div className="flex flex-wrap items-center gap-3">
           {['Overview', 'Policies'].includes(section) && <label className="flex items-center gap-2 text-xs text-secondary">Show<select aria-label="Policy type" className="rounded-lg border border-border bg-surface p-2 text-textMain" value={view} onChange={e => setView(e.target.value)}>{['All', 'Personal', 'Travel'].map(v => <option key={v} value={v}>{v === 'All' ? 'All policies' : v}</option>)}</select></label>}
-          <label className="flex items-center gap-2 text-xs text-secondary">Currency<select aria-label="Metrics currency" className="rounded-lg border border-border bg-surface p-2 text-textMain" value={currency} onChange={e => setCurrency(e.target.value)}>{[...new Set([baseCurrency, ...policies.map(p => p.currency)])].map(c => <option key={c}>{c}</option>)}</select></label>
+          <label className="flex items-center gap-2 text-xs text-secondary">Currency<CurrencySelect aria-label="Metrics currency" value={currency} onChange={e => setCurrency(e.target.value)} codes={[...new Set([baseCurrency, ...policies.map(p => p.currency)])]} compact /></label>
         </div>
       </div>
       {['Overview', 'Policies'].includes(section) ? <>

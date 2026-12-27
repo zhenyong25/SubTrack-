@@ -1,8 +1,8 @@
 
 import React, { useState, useEffect } from 'react';
-import { Subscription, BillingCycle, CURRENCIES, DEFAULT_CATEGORIES, CardType, PaymentCard, PaymentCardKind } from '../types';
+import { CurrencySelect } from './CurrencySelect';
+import { Subscription, BillingCycle, DEFAULT_CATEGORIES, CardType, PaymentCard, PaymentCardKind } from '../types';
 import { X, Plus, Check, DollarSign, Loader2, Tag, CreditCard as CardIcon, Users } from 'lucide-react';
-import { getCurrencySymbol } from '../services/storageService';
 import ServicePicker from './ServicePicker';
 import { findExactService } from '../services/serviceCatalog';
 import { useServiceCatalog } from '../services/serviceCatalogStore';
@@ -209,13 +209,10 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
             </div>
             <div>
                  <label htmlFor="subscription-currency" className="block text-xs font-semibold text-secondary uppercase mb-1">Currency</label>
-                 <select id="subscription-currency"
+                 <CurrencySelect id="subscription-currency"
                    value={currency}
                    onChange={e => setCurrency(e.target.value)}
-                   className="w-full bg-surface border border-border rounded-xl p-3 text-textMain focus:border-primary outline-none text-sm"
-                 >
-                     {CURRENCIES.map(c => <option key={c} value={c}>{getCurrencySymbol(c)} {c}</option>)}
-                 </select>
+                   className="w-full bg-surface border border-border rounded-xl p-3 text-textMain focus:border-primary outline-none text-sm" />
             </div>
           </div>
 

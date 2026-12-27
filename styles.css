@@ -651,3 +651,121 @@ html:has(.city-map-frame[aria-modal="true"]) { overflow: hidden; }
   .city-event-bounce, .city-achievement-ready, .city-celebrate { animation: none; }
   .city-coin-burst { display: none; }
 }
+
+/* Currency controls keep the native form element for keyboard and mobile pickers. */
+.currency-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  border-radius: 12px;
+  color: var(--color-text-main);
+  transition: border-color .16s, box-shadow .16s, background-color .16s;
+}
+.currency-compact {
+  flex: none;
+  padding: 8px 10px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 2px 4px #0f172a08;
+  font-size: 13px;
+  line-height: 20px;
+}
+.currency-control:hover { border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border)); }
+.currency-control:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 14%, transparent);
+}
+.currency-control:has(:disabled) { opacity: .6; border-color: var(--color-border); }
+.currency-display {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  pointer-events: none;
+}
+.currency-compact .currency-display { container-type: normal; }
+.currency-display strong { min-width: 3ch; }
+.currency-display strong, .currency-edit input {
+  font-weight: 700;
+  letter-spacing: .025em;
+  text-transform: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.currency-name {
+  color: var(--color-secondary);
+  font-weight: 450;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.currency-arrow { flex: none; margin-left: auto; color: var(--color-secondary); transition: transform .18s; }
+.currency-control:has(select:open) .currency-arrow { transform: rotate(180deg); color: var(--color-primary-text); }
+.currency-flag, .currency-control option::before {
+  display: block;
+  flex: none;
+  width: 22px;
+  height: 15px;
+  border-radius: 3px;
+  background: var(--currency-flag) center / cover;
+  box-shadow: 0 0 0 1px #64748b33;
+}
+@container (max-width: 200px) { .currency-name { display: none; } }
+@container (max-width: 85px) {
+  .currency-display .currency-flag { display: none; }
+  .currency-display strong { font-size: 12px; }
+}
+@container (max-width: 58px) { .currency-arrow { display: none; } }
+.currency-control select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  appearance: none;
+  color: transparent;
+  background: transparent;
+  border: none;
+  outline: none;
+  cursor: pointer;
+}
+.currency-control select:disabled { cursor: not-allowed; }
+.currency-control option { color: var(--color-text-main); background: var(--color-surface); }
+.currency-edit input { flex: 1; width: 0; background: transparent; outline: none; }
+@supports (appearance: base-select) {
+  .currency-control select, .currency-control select::picker(select) { appearance: base-select; }
+  .currency-control select::picker-icon { display: none; }
+  .currency-control select::picker(select) {
+    margin-block: 6px;
+    padding: 5px;
+    width: min(310px, 94vw);
+    max-height: min(365px, 50dvh);
+    border: 1px solid var(--color-border);
+    border-radius: 15px;
+    background: var(--color-surface);
+    box-shadow: 0 14px 40px #02061729;
+    overscroll-behavior: contain;
+  }
+  .currency-control option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 10px;
+    border-radius: 9px;
+    font: 500 13px/1.4 "Inter Variable", system-ui, sans-serif;
+    text-transform: none;
+    letter-spacing: normal;
+    cursor: pointer;
+  }
+  .currency-control option[style]::before { content: ""; }
+  .currency-control option::checkmark { order: 1; margin-left: auto; }
+  .currency-control option:checked { color: var(--color-primary-text); font-weight: 700; background: color-mix(in srgb, var(--color-primary) 11%, transparent); }
+  .currency-control option:is(:hover,:focus-visible) { background: color-mix(in srgb, var(--color-primary) 17%, transparent); }
+}

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import {
   BarChart3,
   ArrowLeft,
@@ -16,8 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { Cell, CartesianGrid, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from 'recharts';
-import { BudgetPlan, CURRENCIES, Expense, Subscription } from '../types';
-import { convertCurrency, getCurrencySymbol, getExpenseCalendarDays, getExpenseCategoryColor, chartCategoryColors, getMonthlyExpense, getYearlyExpenseData, getYearlyExpenseDataFromExpenses } from '../services/storageService';
+import { BudgetPlan, Expense, Subscription } from '../types';
+import { convertCurrency, getExpenseCalendarDays, getExpenseCategoryColor, chartCategoryColors, getMonthlyExpense, getYearlyExpenseData, getYearlyExpenseDataFromExpenses } from '../services/storageService';
 import BudgetPanel from './BudgetPanel';
 import { expenseMatchesSearch, splitSearchTerms } from '../services/expenseSearch';
 import { useReducedMotion } from './useReducedMotion';
@@ -710,17 +711,9 @@ const ExpenseTab: React.FC<ExpenseTabProps> = ({ expenses, subscriptions, budget
         </div>
 
         <div className="flex gap-2">
-          <select
+          <CurrencySelect
             value={baseCurrency}
-            onChange={(e) => onCurrencyChange(e.target.value)}
-            className="bg-surface text-xs font-bold text-textMain py-1.5 px-3 rounded-lg border border-border outline-none focus:border-primary cursor-pointer"
-          >
-            {CURRENCIES.map(currency => (
-              <option key={currency} value={currency}>
-                {getCurrencySymbol(currency)} {currency}
-              </option>
-            ))}
-          </select>
+            onChange={(e) => onCurrencyChange(e.target.value)} aria-label="Display currency" compact />
         </div>
       </div>
 

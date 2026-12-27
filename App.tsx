@@ -16,7 +16,7 @@ import SavingsGoalsTab from './components/SavingsGoalsTab';
 import ReferralsTab from './components/ReferralsTab';
 import InsuranceTab from './components/InsuranceTab';
 import TaxTab from './components/TaxTab';
-import { Gift, Receipt, ShieldCheck } from 'lucide-react';
+import { Calculator, Gift, Receipt, ShieldCheck } from 'lucide-react';
 import CardDetail from './components/CardDetail';
 import CardEditModal from './components/CardEditModal';
 import CardsTab from './components/CardsTab';
@@ -26,6 +26,7 @@ import InvestmentTab from './components/InvestmentTab';
 import { deleteAccountStatement, deleteInvestmentHolding, deleteInvestmentTransaction, deletePaymentCard, downloadAccountStatement, uploadAccountStatement } from './services/appDataService';
 import CashFlowTab from './components/CashFlowTab';
 import DebtsTab from './components/DebtsTab';
+import LoansTab from './components/LoansTab';
 import SmartReminders from './components/SmartReminders';
 import { applyInvestmentTransaction, isPortfolioHolding } from './services/investmentService';
 import { Subscription, BillingCycle, UserProfile, PaymentCard, Income, Expense, BudgetPlan, CardBenefit, CashbackProgram, InvestmentAccount, InvestmentHolding, InvestmentTransaction, InvestmentValuation, CardPointTransaction, PokerMttTournament, PokerMttBankrollTransaction, PokerCashSession, CryptoSource, CashAccount, CashBalanceEntry, RetirementFund, RetirementBalanceEntry, AccountStatement, AccountStatementKind, Loan, LoanPayment } from './types';
@@ -45,6 +46,7 @@ enum Tab {
   Investment = 'Investment',
   CashFlow = 'CashFlow',
   Debts = 'Debts',
+  Loans = 'Loans',
   Goals = 'Goals',
   Referrals = 'Referrals',
   Insurance = 'Insurance',
@@ -1549,6 +1551,8 @@ function App() {
             />
         )}
 
+        {activeTab === Tab.Loans && <LoansTab key={session?.user.id || 'local'} baseCurrency={userProfile.currency} loans={loans} payments={loanPayments} onOpenDebts={() => setActiveTab(Tab.Debts)} />}
+
         {activeTab === Tab.CashFlow && (
             <CashFlowTab
                 initialView={worldReviewRequested ? 'review' : 'overview'}
@@ -1693,6 +1697,15 @@ function App() {
             <HandCoins size={20} />
           </div>
           <span className="app-nav-label">Debts</span>
+        </button>
+        <button
+          aria-label="Loans"
+          aria-current={activeTab === Tab.Loans ? 'page' : undefined}
+          onClick={() => setActiveTab(Tab.Loans)}
+          className={`flex flex-col items-center space-y-1 transition-all duration-200 ${activeTab === Tab.Loans ? 'text-primary scale-110' : 'text-secondary hover:text-textMain'}`}
+        >
+          <div className={`p-1 rounded-lg ${activeTab === Tab.Loans ? 'bg-primary/10' : 'bg-transparent'}`}><Calculator size={20} /></div>
+          <span className="app-nav-label">Loans</span>
         </button>
         <button
           aria-label="Goals"

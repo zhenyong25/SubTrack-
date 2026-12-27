@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import {
   BarChart3,
   Bitcoin,
@@ -30,7 +31,7 @@ import {
 import { CURRENCIES } from '../types';
 import type { CryptoSource, InvestmentAccount, InvestmentAccountType, InvestmentHolding, InvestmentKind, InvestmentPositionSide, InvestmentTransaction, InvestmentTransactionType, InvestmentValuation } from '../types';
 import { fetchStockIntradayHistory, type StockIntradayHistory, fetchStockQuote, isHongKongSymbol, normalizeTickerSymbol } from '../services/stockQuoteService';
-import { convertCurrency, getCurrencySymbol } from '../services/storageService';
+import { convertCurrency } from '../services/storageService';
 import { applyInvestmentTransaction, colorForInvestmentKind, compareValuations, getPositionMetrics, transactionTypeLabel, type PositionMetrics } from '../services/investmentService';
 import InvestmentLogo from './InvestmentLogo';
 import BrokerageLogo from './BrokerageLogo';
@@ -1090,15 +1091,10 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1">Currency</label>
-                    <select
+                    <CurrencySelect
                       value={accountCurrency}
                       onChange={e => setAccountCurrency(e.target.value)}
-                      className="w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain outline-none focus:border-primary [color-scheme:light] dark:[color-scheme:dark]"
-                    >
-                      {(CURRENCIES.includes(accountCurrency) ? CURRENCIES : [accountCurrency, ...CURRENCIES]).map(code => (
-                        <option key={code} value={code}>{getCurrencySymbol(code)} {code}</option>
-                      ))}
-                    </select>
+                      className="w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain outline-none focus:border-primary [color-scheme:light] dark:[color-scheme:dark]" codes={(CURRENCIES.includes(accountCurrency) ? CURRENCIES : [accountCurrency, ...CURRENCIES])} aria-label="Currency" />
                   </div>
                 </div>
                 <div>
@@ -1856,15 +1852,10 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1">Currency</label>
-                    <select
+                    <CurrencySelect
                       value={newHoldingCurrency}
                       onChange={e => setNewHoldingCurrency(e.target.value)}
-                      className="w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain outline-none focus:border-primary [color-scheme:light] dark:[color-scheme:dark]"
-                    >
-                      {(CURRENCIES.includes(newHoldingCurrency) ? CURRENCIES : [newHoldingCurrency, ...CURRENCIES]).map(code => (
-                        <option key={code} value={code}>{getCurrencySymbol(code)} {code}</option>
-                      ))}
-                    </select>
+                      className="w-full bg-background border border-border rounded-xl p-3 text-sm text-textMain outline-none focus:border-primary [color-scheme:light] dark:[color-scheme:dark]" codes={(CURRENCIES.includes(newHoldingCurrency) ? CURRENCIES : [newHoldingCurrency, ...CURRENCIES])} aria-label="Currency" />
                   </div>
                 </div>
 

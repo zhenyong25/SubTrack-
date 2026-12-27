@@ -1,6 +1,7 @@
 
 import React, { useState } from 'react';
-import { Subscription, BillingCycle, CURRENCIES } from '../types';
+import { CurrencySelect } from './CurrencySelect';
+import { Subscription, BillingCycle } from '../types';
 import { getUrgencyLevel, convertCurrency } from '../services/storageService';
 import { CalendarClock, ChevronRight, Tag } from 'lucide-react';
 import CardLogo from './CardLogo';
@@ -100,17 +101,9 @@ const SubscriptionList: React.FC<SubscriptionListProps> = ({ subscriptions, base
         </div>
 
         {/* Currency Selector */}
-        <div className="flex items-center bg-surface/80 backdrop-blur-md p-1 rounded-lg border border-border/60 shadow-sm">
-            <select 
+        <CurrencySelect
                 value={baseCurrency}
-                onChange={(e) => onCurrencyChange(e.target.value)}
-                className="bg-transparent text-[10px] font-bold text-textMain py-1 px-2 rounded outline-none cursor-pointer"
-            >
-                {CURRENCIES.map(c => (
-                    <option key={c} value={c}>{c}</option>
-                ))}
-            </select>
-        </div>
+                onChange={(e) => onCurrencyChange(e.target.value)} aria-label="Display currency" compact />
       </div>
 
       {sortedSubs.length === 0 && (

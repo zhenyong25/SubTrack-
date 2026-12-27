@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { CurrencyCodeInput } from './CurrencySelect';
 import { Check, Clock, ExternalLink, Layers, Loader2, MapPin, Pencil, Plus, RefreshCw, Search, ShieldCheck, Trash2, TrendingDown, TrendingUp, Truck, Wrench, X } from 'lucide-react';
 import {
   SUBMISSION_SERVICES, STAGE_PRESETS, isSubmissionComplete, submissionStageIndex, submissionStages, submissionSummary, submissionTiming, withStage,
@@ -686,7 +687,7 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
 
               <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3 sm:grid-cols-[minmax(0,1fr)_6rem_auto]">
                 <Field label="Total cost"><input type="number" inputMode="decimal" min="0" step="0.01" className={input} value={draft.cost ?? ''} onChange={e => setDraft({ ...draft, cost: e.target.value === '' ? null : Math.max(0, Number(e.target.value)) })} /></Field>
-                <Field label="Currency"><input className={input} maxLength={3} value={draft.currency} onChange={e => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} /></Field>
+                <Field label="Currency"><CurrencyCodeInput className={input} maxLength={3} value={draft.currency} onChange={e => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} /></Field>
                 <label className="col-span-2 flex items-center gap-2 self-end rounded-xl border border-border px-3 py-2 text-sm font-semibold sm:col-span-1">
                   <input type="checkbox" checked={!!draft.paid} onChange={e => setDraft({ ...draft, paid: e.target.checked })} /> Paid
                 </label>

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { Check, CircleDollarSign, Loader2, Tag, X } from 'lucide-react';
-import { CURRENCIES, Income, IncomeCycle, IncomeKind, IncomeMode } from '../types';
-import { getCurrencySymbol } from '../services/storageService';
+import { Income, IncomeCycle, IncomeKind, IncomeMode } from '../types';
 
 interface AddIncomeProps {
   onSave: (income: Omit<Income, 'id'>) => void | Promise<void>;
@@ -146,13 +146,10 @@ const AddIncome: React.FC<AddIncomeProps> = ({ onSave, onCancel, initialData }) 
             </div>
             <div>
               <label htmlFor="income-currency" className="block text-xs font-semibold text-secondary uppercase mb-1">Currency</label>
-              <select id="income-currency"
+              <CurrencySelect id="income-currency"
                 value={currency}
                 onChange={e => setCurrency(e.target.value)}
-                className="w-full bg-surface border border-border rounded-xl p-3 text-textMain focus:border-primary outline-none text-sm"
-              >
-                {CURRENCIES.map(c => <option key={c} value={c}>{getCurrencySymbol(c)} {c}</option>)}
-              </select>
+                className="w-full bg-surface border border-border rounded-xl p-3 text-textMain focus:border-primary outline-none text-sm" />
             </div>
           </div>
 

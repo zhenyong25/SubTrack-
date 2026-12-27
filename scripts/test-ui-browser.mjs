@@ -15,7 +15,7 @@ const output = process.argv.includes('--before') ? 'artifacts/ui-review/before' 
 const executable = process.env.CHROME_PATH || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].find(existsSync);
 if (!executable) throw new Error('Set CHROME_PATH to Chromium.');
 const directory = mkdtempSync(path.join(tmpdir(), 'subtrack-ui-'));
-const tabs = ['Subscriptions', 'Cards', 'Expenses', 'Income', 'Investments', 'Net worth', 'Debts', 'Goals', 'Insurance', 'My City', 'Settings'];
+const tabs = ['Subscriptions', 'Cards', 'Expenses', 'Income', 'Investments', 'Net worth', 'Debts', 'Loans', 'Goals', 'Insurance', 'My City', 'Settings'];
 const report = { errors: [], screens: [] };
 let browser, socket, server;
 try {

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   ArrowDownRight,
@@ -13,7 +14,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AccountStatement, AccountStatementKind, CryptoSource, CashAccount, CashAccountType, CashBalanceEntry, CURRENCIES, InvestmentHolding, InvestmentKind, InvestmentValuation, PaymentCard, RetirementBalanceEntry, RetirementFund } from '../types';
+import { AccountStatement, AccountStatementKind, CryptoSource, CashAccount, CashAccountType, CashBalanceEntry, InvestmentHolding, InvestmentKind, InvestmentValuation, PaymentCard, RetirementBalanceEntry, RetirementFund } from '../types';
 import { convertCurrency, getCurrencySymbol } from '../services/storageService';
 import StatementsList from './StatementsList';
 import RetirementFundsPanel from './RetirementFundsPanel';
@@ -672,14 +673,10 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
       <section className="cashflow-summary bg-surface rounded-2xl border border-border shadow-sm p-5">
         <div className="flex items-start justify-between gap-3">
           <p className="text-[10px] font-bold uppercase tracking-widest text-secondary">Net worth</p>
-          <select
+          <CurrencySelect
             value={displayCurrency}
             onChange={e => setDisplayCurrency(e.target.value)}
-            className="bg-background border border-border rounded-lg px-2 py-1 text-[10px] font-bold text-textMain focus:border-primary outline-none [color-scheme:light] dark:[color-scheme:dark]"
-            aria-label="Display currency"
-          >
-            {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
+            aria-label="Display currency" compact />
         </div>
         <div className="mt-1 flex items-baseline gap-2 flex-wrap">
           <span className="text-3xl font-extrabold text-textMain">{formatAmount(netWorthNow)}</span>
@@ -1132,13 +1129,10 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold uppercase tracking-wide text-secondary mb-1">Currency</label>
-                  <select
+                  <CurrencySelect
                     value={accountForm.currency}
                     onChange={e => setAccountForm(prev => ({ ...prev, currency: e.target.value }))}
-                    className={SELECT_CLASS}
-                  >
-                    {CURRENCIES.map(c => <option key={c} value={c}>{getCurrencySymbol(c)} {c}</option>)}
-                  </select>
+                    className={SELECT_CLASS} aria-label="Currency" />
                 </div>
               </div>
 

@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { ArrowLeft, Plus, Save, Trash2, TriangleAlert, Wand2 } from 'lucide-react';
-import { CashbackCategory, CashbackProgram, CashbackTier, CURRENCIES, PaymentCard } from '../types';
+import { CashbackCategory, CashbackProgram, CashbackTier, PaymentCard } from '../types';
 import { buildProgramFromPreset, CASHBACK_PRESETS } from '../services/cashbackService';
-import { getCurrencySymbol } from '../services/storageService';
 
 interface CashbackProgramEditorProps {
   card: PaymentCard;
@@ -299,9 +299,7 @@ const CashbackProgramEditor: React.FC<CashbackProgramEditorProps> = ({ card, pro
           </p>
           <div>
             <label className={LABEL_CLASS}>Currency</label>
-            <select value={currency} onChange={e => setCurrency(e.target.value)} className={INPUT_CLASS}>
-              {CURRENCIES.map(code => <option key={code} value={code}>{getCurrencySymbol(code)} {code}</option>)}
-            </select>
+            <CurrencySelect value={currency} onChange={e => setCurrency(e.target.value)} className={INPUT_CLASS} aria-label="Currency" />
           </div>
         </section>
 

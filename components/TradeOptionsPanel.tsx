@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { optionMetrics, optionPnl, validateOption, type OptionTrade } from '../services/optionsMath';
 import { loadOptions, persistOption } from '../services/optionsStoreService';
 import { useRemoteRefresh } from '../services/crossTabSync';
 import { normalizeTickerSymbol } from '../services/stockQuoteService';
 import type { TradeRules } from '../services/tradingMath';
-import { CURRENCIES } from '../types';
 import InvestmentLogo from './InvestmentLogo';
 import { Field, INPUT_CLASS, money, Panel, Stat, toneFor } from './tradeUi';
 
@@ -65,7 +65,7 @@ export default function TradeOptionsPanel({ rules, onNotify }: { rules: TradeRul
             <Field label="Expiration" htmlFor="option-expiry"><input id="option-expiry" type="date" min={draft.tradeDate} value={draft.expiry} onChange={event => update('expiry', event.target.value)} className={INPUT_CLASS} /></Field>
             {numeric('strike', 'Strike price')}{numeric('premium', 'Entry premium / share')}{numeric('contracts', 'Contracts', '1')}{numeric('multiplier', 'Shares per contract', '1')}
             {numeric('fees', 'Total fees (entry + exit)')}
-            <Field label="Currency" htmlFor="option-currency"><select id="option-currency" value={draft.currency} onChange={event => update('currency', event.target.value)} className={INPUT_CLASS}>{CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}</select></Field>
+            <Field label="Currency" htmlFor="option-currency"><CurrencySelect id="option-currency" value={draft.currency} onChange={event => update('currency', event.target.value)} className={INPUT_CLASS} /></Field>
           </div>
           <p className="mt-2 text-[11px] text-secondary">The default multiplier is 100. Check the actual contract specification, especially adjusted contracts.</p>
           <label className="mt-4 flex items-center gap-2 text-sm text-textMain"><input type="checkbox" checked={draft.exitPremium != null} onChange={event => setDraft(previous => ({ ...previous, exitPremium: event.target.checked ? 0 : undefined, exitDate: event.target.checked ? (today() > previous.expiry && previous.expiry ? previous.expiry : today()) : undefined }))} /> Closed trade / record an exit</label>

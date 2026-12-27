@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowRight, ArrowUpDown, BarChart3, CalendarDays, Hand, LayoutDashboard, ListOrdered, Pencil, RefreshCw, Plus, Search, SlidersHorizontal, Trash2, Trophy, Upload, Wallet, X, Coins, Club, Crosshair, Crown, Diamond, Flame, Gem, Heart, Layers, Moon, Rocket, Spade, Sun, Zap } from 'lucide-react';
 import PokerAnalysisView from './PokerAnalysisView';
@@ -7,7 +8,6 @@ import PokerCashAnalysisView from './PokerCashAnalysisView';
 import CashSessionSyncDialog from './CashSessionSyncDialog';
 import { isHandSession } from '../services/pokerCashAnalysis';
 import PokerImportDialog from './PokerImportDialog';
-import { CURRENCIES } from '../types';
 import type { PokerCashSession, PokerMttBankrollEventType, PokerMttBankrollTransaction, PokerMttTournament } from '../types';
 import { fallbackRate, fetchUsdRate, type FxRate } from '../services/fxService';
 import { filterPokerEvents, filterPokerSessions, filterPokerTournaments, pokerBankrollHistory, type PokerFilters } from '../services/pokerDashboardService';
@@ -891,9 +891,7 @@ const PokerPanel: React.FC<PokerPanelProps> = props => {
             ))}
             {field('poker-date', 'Date', <input id="poker-date" type="date" value={date} max={today} onChange={event => setDate(event.target.value)} className={INPUT_CLASS} />)}
             {eventType !== 'Adjustment' && field('poker-currency', 'Sent in', (
-              <select id="poker-currency" value={depositCurrency} onChange={event => { setDepositCurrency(event.target.value); setUsdCredited(''); loadRate(event.target.value); }} className={INPUT_CLASS}>
-                {CURRENCIES.map(code => <option key={code}>{code}</option>)}
-              </select>
+              <CurrencySelect id="poker-currency" value={depositCurrency} onChange={event => { setDepositCurrency(event.target.value); setUsdCredited(''); loadRate(event.target.value); }} className={INPUT_CLASS} />
             ))}
             {field('poker-amount', eventType === 'Adjustment' ? 'Amount in USD (negative to reduce)' : `Amount (${eventCurrency})`, (
               <input id="poker-amount" autoFocus type="number" inputMode="decimal" step="any" min={eventType === 'Adjustment' ? undefined : '0'} value={amount} onChange={event => setAmount(event.target.value)} placeholder={eventCurrency === 'USD' ? '100.00' : '500.00'} className={INPUT_CLASS} />

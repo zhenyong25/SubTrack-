@@ -26,6 +26,16 @@ export default defineConfig(({ mode }) => {
         port: 3000,
         host: '0.0.0.0',
       },
+      // Keep the currency artwork independently cacheable and the app below the PWA per-file limit.
+      build: {
+        rollupOptions: {
+          output: {
+            manualChunks(id) {
+              if (id.includes('/country-flag-icons/')) return 'currency-flags';
+            },
+          },
+        },
+      },
       plugins: [
         react(),
         {

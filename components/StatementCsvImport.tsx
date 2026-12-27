@@ -1,7 +1,7 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileUp, Loader2, X } from 'lucide-react';
+import { CurrencySelect } from './CurrencySelect';
 import type { CashAccount, Expense, Income, PaymentCard, Subscription } from '../types';
-import { CURRENCIES } from '../types';
 import { getExpenseCategories } from '../services/storageService';
 import { mapCsvRows, parseCsv, reconcileCsv, recordedExpensesNotInCsv, suggestMapping, type CsvMapping, type CsvTable, type CsvTransaction, type ImportCandidate, type ImportSource } from '../services/statementCsvService';
 import { saveStatementImport, type ImportResult } from '../services/statementImportService';
@@ -54,7 +54,7 @@ export default function StatementCsvImport(props: Props) {
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{column('Date', 'date')}{column('Description', 'description')}<label className="space-y-1 text-xs text-secondary">Amount layout<select aria-label="CSV amount layout" value={mapping.mode} onChange={event => updateMapping({ mode: event.target.value as CsvMapping['mode'] })} className={control}><option value="signed">One signed amount column</option><option value="split">Separate debit and credit columns</option></select></label>{mapping.mode === 'signed' ? column('Amount', 'amount') : <>{column('Debit', 'debit')}{column('Credit', 'credit')}</>}{column('Currency', 'currency', true)}{column('Reference', 'reference', true)}
           <label className="space-y-1 text-xs text-secondary">Date format<select aria-label="CSV date format" value={mapping.dateFormat} onChange={event => updateMapping({ dateFormat: event.target.value as CsvMapping['dateFormat'] })} className={control}><option value="ISO">YYYY-MM-DD</option><option value="DMY">DD/MM/YYYY</option><option value="MDY">MM/DD/YYYY</option></select></label>
           <label className="space-y-1 text-xs text-secondary">Decimal separator<select aria-label="CSV decimal separator" value={mapping.decimal} onChange={event => updateMapping({ decimal: event.target.value as '.' | ',' })} className={control}><option value=".">Dot (1,234.56)</option><option value=",">Comma (1.234,56)</option></select></label>
-          <label className="space-y-1 text-xs text-secondary">Default currency<select aria-label="CSV default currency" value={mapping.defaultCurrency} onChange={event => updateMapping({ defaultCurrency: event.target.value })} className={control}>{CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}</select></label>
+          <label className="space-y-1 text-xs text-secondary">Default currency<CurrencySelect aria-label="CSV default currency" value={mapping.defaultCurrency} onChange={event => updateMapping({ defaultCurrency: event.target.value })} className={control} /></label>
           {mapping.mode === 'signed' && <label className="space-y-1 text-xs text-secondary">Expense sign<select aria-label="CSV expense sign" value={mapping.expenseSign} onChange={event => updateMapping({ expenseSign: event.target.value as 'negative' | 'positive' })} className={control}><option value="negative">Negative amounts are expenses (bank)</option><option value="positive">Positive amounts are expenses (card)</option></select></label>}
         </div>
         <div className="max-h-32 overflow-auto rounded-lg border border-border p-2 text-[10px] text-secondary"><p className="mb-1 font-bold">First rows from your file</p>{table.rows.slice(0, 3).map((row, index) => <p key={index} className="break-words">{row.join(' | ')}</p>)}</div>

@@ -763,6 +763,9 @@ export const getYearlyExpenseData = (subs: Subscription[], year: number, baseCur
       name: m,
       total: 0,
       entries: [] as Array<{
+        id: string;
+        serviceId?: string;
+        logoUrl?: string;
         name: string;
         amount: number;
         category: string;
@@ -818,6 +821,9 @@ export const getYearlyExpenseData = (subs: Subscription[], year: number, baseCur
             data[monthIdx].total += costToAdd;
             if (costToAdd > 0) {
                 data[monthIdx].entries.push({
+                    id: sub.id,
+                    serviceId: sub.serviceId,
+                    logoUrl: sub.logoUrl,
                     name: sub.name,
                     amount: costToAdd,
                     category: sub.category,

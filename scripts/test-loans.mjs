@@ -6,8 +6,8 @@ import path from 'node:path';
 
 const directory = mkdtempSync(path.join(tmpdir(), 'subtrack-loan-'));
 try {
-  const outfile = path.join(directory, 'loan.test.mjs');
-  await build({ entryPoints: ['tests/loan.test.ts'], bundle: true, platform: 'node', format: 'esm', outfile });
-  const result = spawnSync(process.execPath, ['--test', outfile], { stdio: 'inherit' });
+  const names = ['loan', 'loanCalculators'];
+  await build({ entryPoints: names.map(name => `tests/${name}.test.ts`), bundle: true, platform: 'node', format: 'esm', outdir: directory, outExtension: { '.js': '.mjs' } });
+  const result = spawnSync(process.execPath, ['--test', ...names.map(name => path.join(directory, `${name}.test.mjs`))], { stdio: 'inherit' });
   process.exitCode = result.status ?? 1;
 } finally { rmSync(directory, { recursive: true, force: true }); }

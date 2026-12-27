@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { Check, ChevronDown, CircleDollarSign, Loader2, Tag, X } from 'lucide-react';
-import { CashbackProgram, CURRENCIES, Expense, PaymentCard } from '../types';
+import { CashbackProgram, Expense, PaymentCard } from '../types';
 import { computeCashback, getProgramForCycle, getStatementCycle, isCashbackCard } from '../services/cashbackService';
 import {
   DEFAULT_EXPENSE_CATEGORIES as DEFAULT_CATEGORIES,
@@ -266,15 +267,11 @@ const AddExpense: React.FC<AddExpenseProps> = ({ onSave, onCancel, initialData, 
             <div className="min-w-0">
               <label htmlFor="expense-currency" className={LABEL_CLASS}>Currency</label>
               <div className="relative">
-                <select
+                <CurrencySelect
                   id="expense-currency"
                   value={currency}
                   onChange={e => setCurrency(e.target.value)}
-                  className={`${FIELD_CLASS} appearance-none pr-9 cursor-pointer`}
-                >
-                  {CURRENCIES.map(c => <option key={c} value={c}>{getCurrencySymbol(c)} {c}</option>)}
-                </select>
-                <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-secondary" />
+                  className={FIELD_CLASS} />
               </div>
             </div>
           </div>

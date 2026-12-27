@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Coins, ExternalLink, Eye, EyeOff, History, KeyRound, Landmark, Loader2, Minus, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Wallet, X } from 'lucide-react';
 import type { CryptoChain, CryptoExchange, CryptoSource } from '../types';
 import { EXCHANGES, setExchangeKeys } from '../services/cryptoExchangeService';
@@ -268,9 +269,7 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
       <p className={LABEL_CLASS}>Amount invested (optional)</p>
       <div className="grid grid-cols-[1fr_6rem] gap-2">
         <input id={`${prefix}-invested`} aria-label="Amount invested" inputMode="decimal" value={invested.amount} onChange={event => setInvested(current => ({ ...current, amount: event.target.value }))} placeholder="0.00" className={INPUT_CLASS} />
-        <select aria-label="Currency invested" value={invested.currency} onChange={event => setInvested(current => ({ ...current, currency: event.target.value }))} className={INPUT_CLASS}>
-          {[...new Set([baseCurrency, 'USD', 'SGD', 'MYR', 'EUR', 'GBP'])].map(code => <option key={code} value={code}>{code}</option>)}
-        </select>
+        <CurrencySelect aria-label="Currency invested" value={invested.currency} onChange={event => setInvested(current => ({ ...current, currency: event.target.value }))} className={INPUT_CLASS} codes={[...new Set([baseCurrency, 'USD', 'SGD', 'MYR', 'EUR', 'GBP'])]} />
       </div>
       <label htmlFor={`${prefix}-since`} className={`${LABEL_CLASS} mt-2 block`}>Invested since (optional)</label>
       <input id={`${prefix}-since`} type="date" value={invested.since} onChange={event => setInvested(current => ({ ...current, since: event.target.value }))} className={INPUT_CLASS} />
@@ -766,9 +765,7 @@ const CryptoPanel: React.FC<CryptoPanelProps> = ({ sources: allSources, selected
                         <span className="min-w-0"><span className="block truncate text-sm font-semibold text-textMain">{source.label}</span><span className="text-[11px] text-secondary">Now {usd(allPortfolio.summary.bySource[source.id] || 0)}</span></span>
                       </div>
                       <input aria-label={`Amount invested in ${source.label}`} inputMode="decimal" value={draft.amount} onChange={event => set({ amount: event.target.value })} placeholder="0.00" className={`${INPUT_CLASS} ${draftValid(draft) ? '' : 'border-red-500'}`} />
-                      <select aria-label={`Currency for ${source.label}`} value={draft.currency} onChange={event => set({ currency: event.target.value })} className={INPUT_CLASS}>
-                        {[...new Set([baseCurrency, 'USD', 'SGD', 'MYR', 'EUR', 'GBP'])].map(code => <option key={code} value={code}>{code}</option>)}
-                      </select>
+                      <CurrencySelect aria-label={`Currency for ${source.label}`} value={draft.currency} onChange={event => set({ currency: event.target.value })} className={INPUT_CLASS} codes={[...new Set([baseCurrency, 'USD', 'SGD', 'MYR', 'EUR', 'GBP'])]} />
                       <input aria-label={`Invested since, ${source.label}`} title="Invested since (optional)" type="date" value={draft.since} onChange={event => set({ since: event.target.value })} className={`${INPUT_CLASS} col-span-2 sm:col-span-1`} />
                     </li>
                   );

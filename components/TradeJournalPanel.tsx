@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CurrencySelect } from './CurrencySelect';
 import { BookOpen, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { MISTAKES, SETUP_LABELS, isClosed, journalStats, tradePnl, tradeR, tradeRisk, type Bucket, type JournalTrade, type TradeRules } from '../services/tradingMath';
 import { Field, INPUT_CLASS, Panel, Stat, money, nyNow, pct, signedR, toneFor } from './tradeUi';
@@ -268,9 +269,7 @@ const TradeJournalPanel: React.FC<TradeJournalPanelProps> = ({ rules, journal, o
                 <Field label="Stop (planned)" htmlFor="j-stop"><input id="j-stop" type="number" inputMode="decimal" step="0.01" value={form.stop} onChange={e => update({ stop: e.target.value })} className={INPUT_CLASS} /></Field>
                 <Field label="Target (optional)" htmlFor="j-target"><input id="j-target" type="number" inputMode="decimal" step="0.01" value={form.target} onChange={e => update({ target: e.target.value })} className={INPUT_CLASS} /></Field>
                 <Field label="Currency" htmlFor="j-currency">
-                  <select id="j-currency" value={form.currency} onChange={e => update({ currency: e.target.value })} className={INPUT_CLASS}>
-                    {[...new Set([form.currency, ...CURRENCIES])].map(code => <option key={code} value={code}>{code}</option>)}
-                  </select>
+                  <CurrencySelect id="j-currency" value={form.currency} onChange={e => update({ currency: e.target.value })} className={INPUT_CLASS} codes={[...new Set([form.currency, ...CURRENCIES])]} />
                 </Field>
                 <Field label="Fees" htmlFor="j-fees"><input id="j-fees" type="number" inputMode="decimal" step="0.01" min="0" value={form.fees} onChange={e => update({ fees: e.target.value })} className={INPUT_CLASS} /></Field>
                 <Field label="Exit price" htmlFor="j-exit" hint="Leave blank while the trade is open"><input id="j-exit" type="number" inputMode="decimal" step="0.01" value={form.exitPrice} onChange={e => update({ exitPrice: e.target.value })} className={INPUT_CLASS} /></Field>
