@@ -147,6 +147,33 @@ const formatRelativeSeconds = (timestampMs: number): string => {
   return `${minutes}m ago`;
 };
 
+// Only the age label needs to render every second. Keep chart paths mounted between quotes.
+function LivePriceAge({ refreshedAt }: { refreshedAt: number | null }) {
+  const [, tick] = useState(0);
+  React.useEffect(() => {
+    if (refreshedAt === null) return;
+    const timer = window.setInterval(() => tick(value => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [refreshedAt]);
+  return <>Live{refreshedAt !== null && ' · ' + formatRelativeSeconds(refreshedAt)}</>;
+}
+
+const PortfolioChart = React.memo(function PortfolioChart({ rows, series, hidden, dark, baseCurrency, rangeMode }: {
+  rows: ChartRow[];
+  series: ChartSeries[];
+  hidden: Set<string>;
+  dark: boolean;
+  baseCurrency: string;
+  rangeMode: RangeMode;
+}) {
+  return (
+    <SeriesChart id="portfolio" data={rows} xKey="timestamp" timeAxis series={series} hidden={hidden} dark={dark}
+      format={value => formatMoney(value, baseCurrency)} axisFormat={moneyFormatters(baseCurrency).axis}
+      tickFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { hour: 'numeric', minute: '2-digit' } : rangeMode === 'MAX' || rangeMode.endsWith('Y') ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })}
+      labelFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} />
+  );
+});
+
 const startOfWeek = (date: Date) => {
   const result = new Date(date);
   const day = result.getDay();
@@ -308,16 +335,8 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [quoteNote, setQuoteNote] = useState('');
   const [refreshingHoldingId, setRefreshingHoldingId] = useState<string | null>(null);
   const priceRefreshedAt = useLivePrices(investments, onUpdateHolding);
-  const [, forceRelativeTimeTick] = useState(0);
   const [tickerDetailHoldingId, setTickerDetailHoldingId] = useState<string | null>(null);
 
-  // Purely cosmetic: forces a re-render every second so the "Xs ago" badge counts up smoothly
-  // between polling cycles instead of appearing frozen at "0s ago" until the next refresh.
-  React.useEffect(() => {
-    if (priceRefreshedAt === null) return;
-    const intervalId = setInterval(() => forceRelativeTimeTick(tick => tick + 1), 1000);
-    return () => clearInterval(intervalId);
-  }, [priceRefreshedAt]);
   const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null);
 
   React.useEffect(() => {
@@ -1340,7 +1359,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                       <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     </span>
-                    Live{priceRefreshedAt ? ` · ${formatRelativeSeconds(priceRefreshedAt)}` : ''}
+                    <LivePriceAge refreshedAt={priceRefreshedAt} />
                   </span>
                 )}
               </div>
@@ -1417,10 +1436,8 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
             )}
             <div className={`relative h-[260px] sm:h-[300px] w-full overflow-x-auto overscroll-x-contain rounded-xl ${portfolioHidden ? 'invisible' : ''}`} role="region" aria-label="Scrollable investment chart">
               <div className="h-full transition-[width] duration-200" style={{ width: `${chartZoom * 100}%`, minWidth: '100%' }}>
-                <SeriesChart id="portfolio" data={chartView.rows} xKey="timestamp" timeAxis series={chartView.series} hidden={hiddenParts} dark={dark}
-                  format={value => formatMoney(value, baseCurrency)} axisFormat={moneyFormatters(baseCurrency).axis}
-                  tickFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { hour: 'numeric', minute: '2-digit' } : rangeMode === 'MAX' || rangeMode.endsWith('Y') ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })}
-                  labelFormat={value => new Date(Number(value)).toLocaleString(undefined, rangeMode === '1D' ? { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} />
+                <PortfolioChart rows={chartView.rows} series={chartView.series} hidden={hiddenParts}
+                  dark={dark} baseCurrency={baseCurrency} rangeMode={rangeMode} />
               </div>
             </div>
             {!portfolioHidden && selectedInvestments.length > 0 && chartData.history.length > 1 && (() => {

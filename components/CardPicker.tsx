@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Check, ChevronDown, CreditCard } from 'lucide-react';
+import { Banknote, Check, ChevronDown, CreditCard } from 'lucide-react';
 import { PaymentCard } from '../types';
 import { findBank } from '../services/bankLogoService';
 import BankLogo from './BankLogo';
@@ -11,11 +11,18 @@ interface Props {
   cards: PaymentCard[];
   value: string;
   onChange: (cardId: string) => void;
+  cashOption?: boolean;
 }
 
 const KIND_LABEL: Record<PaymentCard['kind'], string> = { Credit: 'Credit', Debit: 'Debit', MultiCurrency: 'Multi-currency' };
 
-const CardOption: React.FC<{ card?: PaymentCard }> = ({ card }) => {
+const CardOption: React.FC<{ card?: PaymentCard; cashOption?: boolean }> = ({ card, cashOption }) => {
+  if (!card && cashOption) return <>
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+      <Banknote size={20} aria-hidden="true" />
+    </span>
+    <span className="flex-1 text-sm font-semibold">Cash or other</span>
+  </>;
   const icon = (
     <span aria-hidden="true" className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${card ? 'bg-primary/10 text-primary' : 'border border-dashed border-border text-secondary'}`}>
       <CreditCard size={16} />
@@ -28,16 +35,23 @@ const CardOption: React.FC<{ card?: PaymentCard }> = ({ card }) => {
     <>
       <BankLogo bank={bank} className="h-8 w-8" fallback={icon} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium leading-tight">{card.name}</span>
-        <span className="block truncate text-[11px] leading-tight text-secondary">{KIND_LABEL[card.kind] ?? card.kind} · •••• {card.last4Digits}</span>
+        <span className="block truncate text-sm font-semibold leading-tight">{card.name}</span>
+        <span className="mt-1 block truncate text-xs leading-tight text-secondary">
+          {KIND_LABEL[card.kind] ?? card.kind}
+          {card.last4Digits && <span className="tabular-nums"> · •••• {card.last4Digits}</span>}
+        </span>
       </span>
-      {card.type && card.type !== 'Other' && <span className="flex shrink-0 items-center"><CardLogo type={card.type} name={card.name} /></span>}
+      {card.type && card.type !== 'Other' && (
+        <span role="img" aria-label={card.type} className="flex h-7 min-w-11 shrink-0 items-center justify-center rounded-md border border-border bg-white px-1.5 [color-scheme:light] [&>*]:mr-0 [&>span.text-textMain]:text-slate-900">
+          <CardLogo type={card.type} name={card.name} />
+        </span>
+      )}
     </>
   );
 };
 
 // A card dropdown with bank and network logos, which a native <select> can't show.
-export default function CardPicker({ id, labelId, cards, value, onChange }: Props) {
+export default function CardPicker({ id, labelId, cards, value, onChange, cashOption }: Props) {
   const listId = useId();
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -93,9 +107,9 @@ export default function CardPicker({ id, labelId, cards, value, onChange }: Prop
         aria-activedescendant={open ? `${listId}-${active}` : undefined}
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={handleKeyDown}
-        className="flex h-14 w-full min-w-0 items-center gap-3 rounded-xl border border-border bg-surface px-3 text-left text-textMain outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+        className="flex h-16 w-full min-w-0 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 text-left text-textMain outline-none transition-colors hover:border-primary/50 focus:border-primary focus:ring-2 focus:ring-primary/20"
       >
-        <CardOption card={options[selectedIndex]} />
+        <CardOption card={options[selectedIndex]} cashOption={cashOption} />
         <ChevronDown size={16} aria-hidden="true" className={`shrink-0 text-secondary transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
@@ -109,9 +123,9 @@ export default function CardPicker({ id, labelId, cards, value, onChange }: Prop
               onMouseDown={event => event.preventDefault()}
               onMouseMove={() => setActive(index)}
               onClick={() => select(index)}
-              className={`flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-textMain ${index === active ? 'bg-primary/10' : ''}`}
+              className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2.5 text-textMain ${index === active ? 'bg-primary/10' : ''}`}
             >
-              <CardOption card={card} />
+              <CardOption card={card} cashOption={cashOption} />
               <Check size={16} aria-hidden="true" className={`shrink-0 text-primary ${index === selectedIndex ? '' : 'invisible'}`} />
             </div>
           ))}

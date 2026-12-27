@@ -1145,7 +1145,7 @@ function App() {
     else showToast(`Deleted ${account.name}`);
   };
 
-  const portfolioHoldings = investments.filter(isPortfolioHolding);
+  const portfolioHoldings = useMemo(() => investments.filter(isPortfolioHolding), [investments]);
 
   const handleClearData = async () => {
       if(confirm("This will wipe all your subscriptions, income sources, expenses, and cards. Are you sure?")) {

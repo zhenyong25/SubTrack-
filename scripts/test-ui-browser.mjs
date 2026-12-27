@@ -147,6 +147,31 @@ try {
         await evaluate(`document.querySelector('.app-navigation button[aria-label="${tab}"]').click(); window.scrollTo(0,0);`);
         await waitFor(`!!document.querySelector('.app-main > *')`);
         await inspect(tab, width, theme, [390, 1440].includes(width));
+        if (tab === 'Investments' && width === 1440 && theme === 'light') {
+          // A clock tick used to replace all the SVG paths even with no new prices.
+          await waitFor(`document.querySelector('.investment-chart .recharts-line-curve') &&
+            document.querySelector('.investment-chart [title^="Stock/crypto"]')?.textContent.includes('ago')`);
+          const point = await evaluate(`(() => {
+            const grid = document.querySelector('.investment-chart .recharts-cartesian-grid');
+            grid.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const rect = grid.getBoundingClientRect();
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+          })()`);
+          await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+          await waitFor(`document.querySelector('.investment-chart .recharts-tooltip-wrapper')?.textContent.includes('Total')`);
+          const stable = await evaluate(`(async () => {
+            const chart = document.querySelector('.investment-chart');
+            const badge = chart.querySelector('[title^="Stock/crypto"]');
+            const initial = badge.textContent;
+            const paths = [...chart.querySelectorAll('.recharts-line-curve, .recharts-area-area')];
+            const tooltip = chart.querySelector('.recharts-tooltip-wrapper');
+            await new Promise(resolve => setTimeout(resolve, 2200));
+            return initial !== badge.textContent && paths.length > 0 && paths.every(path => path.isConnected)
+              && tooltip.isConnected && getComputedStyle(tooltip).visibility === 'visible';
+          })()`);
+          assert.ok(stable, 'Portfolio curves and tooltip stay mounted while the live badge counts up');
+          await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+        }
         if (typography) {
           if (tab === 'Investments') {
             await evaluate(`Array.from(document.querySelectorAll('.investment-controls button')).find(b => b.textContent.trim().startsWith('Pokemon Cards')).click()`);
