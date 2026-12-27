@@ -3,6 +3,7 @@ import type { PokemonTrackedCard } from '../services/pokemonCardService';
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
 import { freeMarketPoints } from '../services/pokemonMarketService';
 import { ownedValuePoints, type PptPoint, type ValueSource } from '../services/pptPriceService';
+import { loadPptPrices } from '../services/pptPriceStore';
 import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import { quoteToUsd, useUsdRates, type Fx } from './PokemonPptPrices';
 
@@ -46,7 +47,12 @@ export function usePokemonCollection(currency: string, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    openPokemonCardStore().then(store => { if (active) setCards(current => current ?? store.cards); }).catch(() => { if (active) setCards(current => current ?? []); });
+    openPokemonCardStore().then(async store => {
+      if (!active) return;
+      setCards(current => current ?? store.cards);
+      await loadPptPrices(store.cards);
+      if (active) setTick(n => n + 1);
+    }).catch(() => { if (active) setCards(current => current ?? []); });
     const listen = (event: Event) => { const next = (event as CustomEvent<PokemonTrackedCard[]>).detail; if (Array.isArray(next)) { setCards(next); setTick(n => n + 1); } };
     window.addEventListener(POKEMON_CARDS_EVENT, listen);
     return () => { active = false; window.removeEventListener(POKEMON_CARDS_EVENT, listen); };

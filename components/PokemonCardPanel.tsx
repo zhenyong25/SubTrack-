@@ -8,6 +8,7 @@ import { dailyRawHistory } from '../services/pokemonSetPrices';
 import { fetchPokemonMarket, freeMarketDue, marketIdentityKey, readMarketSnapshots, saveMarketSnapshot } from '../services/pokemonMarketService';
 import { findCardPictures } from '../services/pokemonCatalogService';
 import { cachedPptPrices, fetchPptPrices, latestOwnedPoint, priceTrend } from '../services/pptPriceService';
+import { loadPptPrices } from '../services/pptPriceStore';
 import { fallbackRate, fetchUsdRate } from '../services/fxService';
 import PokemonPptPrices, { formatMoney, type Fx } from './PokemonPptPrices';
 import { VariantField } from './PokemonVariant';
@@ -83,36 +84,41 @@ export default function PokemonCardPanel({ baseCurrency }: { baseCurrency: strin
   useEffect(() => {
     if (!store || refreshed.current) return;
     refreshed.current = true;
-    const today = new Date().toISOString().slice(0, 10);
-    const due = cards.filter(card => card.ppt && cachedPptPrices(card)?.cachedOn !== today).slice(0, 10);
-    void (async () => { for (const card of due) { try { await fetchPptPrices(card); setPriceTick(n => n + 1); } catch { break; } } })();
-    // Copies share one history. Bulk quotes cover the whole collection in at most
-    // two downloads. Only misses and slabs need individual requests.
-    const unique = new Map<string, { raw?: PokemonTrackedCard; slab?: PokemonTrackedCard }>();
-    for (const card of cards) {
-      if (!card.name || latestOwnedPoint(card)) continue;
-      const key = marketIdentityKey(card);
-      const group = unique.get(key) || {};
-      if (card.grade === 'Raw') group.raw = card;
-      else group.slab = card;
-      unique.set(key, group);
-    }
     void (async () => {
-      const pending = await Promise.all([...unique.values()].map(async ({ raw, slab }) => {
-        const daily = raw && await cacheDailyQuotes(raw);
-        const fallback = slab || (!daily && raw);
-        return fallback && freeMarketDue(fallback) ? fallback : null;
-      }));
+      // Bring back saved prices first, so only cards that still need one are fetched.
+      await loadPptPrices(cards);
       setPriceTick(n => n + 1);
-      const queue = pending.filter((card): card is PokemonTrackedCard => !!card)
-        .map(card => ({ card, last: readMarketSnapshots(card)[0]?.fetchedAt || '' }))
-        .sort((a, b) => a.last.localeCompare(b.last));
-      for (const { card } of queue) {
-        try {
-          saveMarketSnapshot(card, await fetchPokemonMarket(card, AbortSignal.timeout(15000)));
-          setPriceTick(n => n + 1);
-        } catch { /* retry on next visit */ }
+      const today = new Date().toISOString().slice(0, 10);
+      const due = cards.filter(card => card.ppt && cachedPptPrices(card)?.cachedOn !== today).slice(0, 10);
+      void (async () => { for (const card of due) { try { await fetchPptPrices(card); setPriceTick(n => n + 1); } catch { break; } } })();
+      // Copies share one history. Bulk quotes cover the whole collection in at most
+      // two downloads. Only misses and slabs need individual requests.
+      const unique = new Map<string, { raw?: PokemonTrackedCard; slab?: PokemonTrackedCard }>();
+      for (const card of cards) {
+        if (!card.name || latestOwnedPoint(card)) continue;
+        const key = marketIdentityKey(card);
+        const group = unique.get(key) || {};
+        if (card.grade === 'Raw') group.raw = card;
+        else group.slab = card;
+        unique.set(key, group);
       }
+      void (async () => {
+        const pending = await Promise.all([...unique.values()].map(async ({ raw, slab }) => {
+          const daily = raw && await cacheDailyQuotes(raw);
+          const fallback = slab || (!daily && raw);
+          return fallback && freeMarketDue(fallback) ? fallback : null;
+        }));
+        setPriceTick(n => n + 1);
+        const queue = pending.filter((card): card is PokemonTrackedCard => !!card)
+          .map(card => ({ card, last: readMarketSnapshots(card)[0]?.fetchedAt || '' }))
+          .sort((a, b) => a.last.localeCompare(b.last));
+        for (const { card } of queue) {
+          try {
+            saveMarketSnapshot(card, await fetchPokemonMarket(card, AbortSignal.timeout(15000)));
+            setPriceTick(n => n + 1);
+          } catch { /* retry on next visit */ }
+        }
+      })();
     })();
   }, [store]);
 

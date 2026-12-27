@@ -1,6 +1,7 @@
 import { getSupabaseClient } from './appDataService';
 import type { PokemonTrackedCard } from './pokemonCardService';
 import { freeMarketPoints } from './pokemonMarketService';
+import { readPptPrices, savePptPrices } from './pptPriceStore';
 
 // Client side of server/pokemonPriceTracker.ts. Calls carry the signed-in user's token, which the
 // server needs to draw on the shared free-tier budget.
@@ -40,17 +41,15 @@ export function parsePptId(text: string): string | null {
 }
 
 // One call per card per day at most: the device cache answers until the date changes.
-const cacheKey = (card: Pick<PokemonTrackedCard, 'ppt'>) => card.ppt ? `subtrack_ppt_prices_v1:${card.ppt.language}:${card.ppt.tcgPlayerId}` : '';
-export function cachedPptPrices(card: Pick<PokemonTrackedCard, 'ppt'>): (PptPrices & { cachedOn: string }) | null {
-  if (!card.ppt) return null;
-  try { const value = JSON.parse(localStorage.getItem(cacheKey(card)) || 'null'); return value && Array.isArray(value.points) ? value : null; } catch { return null; }
-}
+export const cachedPptPrices = readPptPrices;
 export async function fetchPptPrices(card: PokemonTrackedCard, { force = false, signal }: { force?: boolean; signal?: AbortSignal } = {}): Promise<PptPrices> {
   const cached = cachedPptPrices(card);
   if (!force && cached?.cachedOn === today() && cached.fetchedToday) return cached;
   const result = await post<PptPrices>('/api/pokemon/ppt/prices', { language: card.ppt!.language, tcgPlayerId: card.ppt!.tcgPlayerId }, signal);
-  try { localStorage.setItem(cacheKey(card), JSON.stringify({ ...result, cachedOn: today() })); } catch { /* the server keeps the history */ }
-  return result;
+  // The server answers with no points when it can't read the history: keep the ones we have.
+  const kept = !result.points.length && cached?.points.length ? { ...result, points: cached.points } : result;
+  await savePptPrices(card, { ...kept, cachedOn: today() });
+  return kept;
 }
 
 // The latest price for the grade you own, from what this device has cached.

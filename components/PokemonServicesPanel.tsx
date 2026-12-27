@@ -7,6 +7,7 @@ import {
 } from '../services/pokemonExtrasService';
 import type { PokemonTrackedCard } from '../services/pokemonCardService';
 import { openPokemonCardStore } from '../services/pokemonCardStorage';
+import { loadPptPrices } from '../services/pptPriceStore';
 import { singaporeDate } from '../services/pokemonEventService';
 import { fetchPokemonMarket, freeMarketDue, saveMarketSnapshot } from '../services/pokemonMarketService';
 import { DEFAULT_EXPECTED_GRADE, ESTIMATE_GRADES, estimateSubmission, latestGradePrices, type SubmissionEstimate } from '../services/gradingEstimate';
@@ -208,7 +209,12 @@ export default function PokemonServicesPanel({ extras, busy, baseCurrency, onSav
 
   useEffect(() => {
     let active = true;
-    openPokemonCardStore().then(store => { if (active) setCollection(store.cards); }).catch(() => {});
+    openPokemonCardStore().then(async store => {
+      if (!active) return;
+      setCollection(store.cards);
+      await loadPptPrices(store.cards);
+      if (active) setCollection([...store.cards]); // read the estimates again with the loaded prices
+    }).catch(() => {});
     return () => { active = false; };
   }, []);
 

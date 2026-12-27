@@ -1,14 +1,13 @@
 // When this device's storage (about 5 MB on phones) is full, saving your own records must still work.
 // Space is freed in order of what costs least to lose:
 //  1. caches the app simply downloads again;
-//  2. PokemonPriceTracker price caches (the server keeps their history);
-//  3. the oldest days of free-source price snapshots (kept on this device only), down to 30 days.
+//  2. the oldest days of free-source price snapshots (kept on this device only), down to 30 days.
+// PokemonPriceTracker prices are never freed: they live in IndexedDB (services/pptPriceStore.ts).
 const REFETCHABLE = [
   'subtrack_pokemon_set_info_v2', 'subtrack_pokemon_events_v1:', 'subtrack_pokemon_shops_v1:',
   'subtrack_card_market_v1:', 'subtrack_service_catalog_v1', 'subtrack_crypto_cache_v1',
   'subtrack_crypto_daily_prices_v1', 'subtrack_crypto_past_prices_v1',
 ];
-const PPT_PREFIX = 'subtrack_ppt_prices_v1:';
 const MARKET_PREFIX = 'subtrack_pokemon_market_v1:';
 const KEEP_SNAPSHOTS = 30;
 
@@ -28,10 +27,6 @@ function freeStep(step: number): boolean {
     return true;
   }
   if (step === 1) {
-    all.filter(k => k.startsWith(PPT_PREFIX)).forEach(k => localStorage.removeItem(k));
-    return true;
-  }
-  if (step === 2) {
     for (const k of all.filter(key => key.startsWith(MARKET_PREFIX))) {
       try {
         const list = JSON.parse(localStorage.getItem(k) || '[]');

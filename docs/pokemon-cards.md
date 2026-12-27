@@ -69,6 +69,7 @@ Open a card and use **Connect live prices**. The server finds the card's set fir
 
 - **Raw** is TCGplayer's near-mint market price. **PSA 1-10** use PPT's smart market price from eBay and Fanatics sales of that grade, with sale count, last sale date and confidence. Half grades and other graders aren't shown.
 - Each fetched day's prices go into `pokemon_price_points`, one row per card, day and grade, shared by all users. The chart reads that table, so it starts on the day a card is first matched and gains a point each day it's refreshed.
+- Each device keeps fetched prices in IndexedDB (`services/pptPriceStore.ts`), so full browser storage can't erase them. Prices missing from a device are restored from `pokemon_price_points` when the collection opens, at no credit cost.
 - When the collection opens, up to 10 matched cards not yet refreshed today are refreshed one at a time. A card someone else already refreshed today costs nothing and returns the stored history.
 - Prices are USD and shown in the app currency at Yahoo's live USD rate, falling back to the app's fixed table. **Overview** shows the total value of your slabs and of the whole collection, counting only priced cards. Cards without a match say so.
 
