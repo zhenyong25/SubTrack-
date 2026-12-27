@@ -13,6 +13,7 @@ import {
   saveExpenseCategories,
   saveExpenseCategoryColor,
 } from '../services/storageService';
+import CardPicker from './CardPicker';
 
 interface AddExpenseProps {
   onSave: (expense: Omit<Expense, 'id'>) => void | Promise<void>;
@@ -359,20 +360,8 @@ const AddExpense: React.FC<AddExpenseProps> = ({ onSave, onCancel, initialData, 
           </div>
 
           <div className="border-t border-border pt-6">
-            <label htmlFor="expense-card" className={LABEL_CLASS}>Linked card <span className="font-normal opacity-70">· Optional</span></label>
-            <select
-              id="expense-card"
-              value={linkedCardId}
-              onChange={e => setLinkedCardId(e.target.value)}
-              className={FIELD_CLASS}
-            >
-              <option value="">No card linked</option>
-              {cards.map(card => (
-                <option key={card.id} value={card.id}>
-                  {card.name} · {card.kind} · **** {card.last4Digits}
-                </option>
-              ))}
-            </select>
+            <label id="expense-card-label" htmlFor="expense-card" className={LABEL_CLASS}>Linked card <span className="font-normal opacity-70">· Optional</span></label>
+            <CardPicker id="expense-card" labelId="expense-card-label" cards={cards} value={linkedCardId} onChange={setLinkedCardId} />
             <p className="mt-2 text-[11px] text-secondary">Choose the card used for this payment.</p>
 
             {isCashback && (
