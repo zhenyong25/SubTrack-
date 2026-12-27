@@ -14,6 +14,11 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       VITE_LOGO_DEV_PUBLISHABLE_KEY: ${{ vars.VITE_LOGO_DEV_PUBLISHABLE_KEY }}
+      # Public values: every visitor's browser receives them. Without them sign-in fails.
+      VITE_SUPABASE_URL: https://btbtaeofknkgtzpdgkvj.supabase.co
+      VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_jT1XhngwD06l0FbMss2ADg_2DsjyDbI
+      VITE_APP_URL: https://subtrack.zhenyong25.workers.dev/
+      VITE_VAPID_PUBLIC_KEY: BPIG6PtgfOM_toGHixUjBiRAcmIoQir5KJrOJkY4D9ixzfnXZHjz5-pjegraTONqmzXVDH6q-2L2gy6-ZbIMNuM
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
