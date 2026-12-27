@@ -1,27 +1,27 @@
 import React, { useId, useMemo, useState } from 'react';
 import { CurrencySelect } from './CurrencySelect';
-import { ArrowRight, Calculator, Car, CircleDollarSign, House, Info, Wallet } from 'lucide-react';
+import { ArrowRight, Calculator, Car, House, Info, Plus, Wallet } from 'lucide-react';
 import { CURRENCIES } from '../types';
-import type { Loan, LoanInterestMethod, LoanPayment } from '../types';
+import type { Loan, LoanInterestMethod, LoanKind } from '../types';
 import { convertCurrency } from '../services/storageService';
 import { dateKeyToUtc } from '../services/portfolioAnalyticsService';
 import { isStatementLoan, loanInstalment, loanStatus, projectPayoff } from '../services/loanService';
 import {
-  affordability, carLoanPercent, effectiveRate, extraPayments, MAX_TERM_MONTHS, offerCost, propertyLoanPercent, propertyMaxMonths,
+  affordability, homeBudget, MY, carLoanPercent, effectiveRate, extraPayments, MAX_TERM_MONTHS, offerCost, propertyLoanPercent, propertyMaxMonths,
   refinance, repayment, SG, type PropertyType,
 } from '../services/loanCalculators';
+import DebtsTab, { type DebtsTabProps, type LoanDraft } from './DebtsTab';
 import { moneyFormatters, SeriesChart, slotColor, useDarkMode } from './SeriesChart';
 
-interface Props {
-  baseCurrency: string;
-  loans: Loan[];
-  payments: LoanPayment[];
-  onOpenDebts: () => void;
-}
+type Props = Pick<DebtsTabProps, 'baseCurrency' | 'loans' | 'payments' | 'onSaveLoan' | 'onDeleteLoan' | 'onAddPayment' | 'onUpdatePayment' | 'onDeletePayment'> & { onOpenExpenses: () => void };
+
+// Which lending rules apply follows from the currency: only Singapore and Malaysia have theirs built in.
+type Country = 'SG' | 'MY' | 'other';
+const countryOf = (currency: string): Country => (currency === 'SGD' ? 'SG' : currency === 'MYR' ? 'MY' : 'other');
 
 type Money = (value: number) => string;
 interface TrackedLoan { id: string; name: string; currency: string; balance: number; annualRate: number; payment: number; months: number }
-interface ToolProps { money: Money; currency: string }
+interface ToolProps { money: Money; currency: string; country: Country }
 interface TrackedToolProps extends ToolProps { tracked: TrackedLoan[]; onCurrency: (currency: string) => void }
 
 const TOOLS = [
@@ -113,7 +113,7 @@ const NEED_VALUES = `Fill in the fields to see the result. Terms can be up to ${
 const TrackedPicker: React.FC<{ tracked: TrackedLoan[]; onPick: (loan: TrackedLoan) => void }> = ({ tracked, onPick }) => {
   const [value, setValue] = useState('');
   if (!tracked.length) return null;
-  return <Select label="Fill in from a loan in Debts" value={value} onChange={id => {
+  return <Select label="Fill in from one of my loans" value={value} onChange={id => {
     setValue(id);
     const loan = tracked.find(item => item.id === id);
     if (loan) onPick(loan);
@@ -128,19 +128,39 @@ type LoanType = 'home' | 'car' | 'other';
 const LOAN_TYPES: Array<{ id: LoanType; label: string; icon: typeof House }> = [
   { id: 'home', label: 'Home', icon: House }, { id: 'car', label: 'Car', icon: Car }, { id: 'other', label: 'Personal', icon: Wallet },
 ];
-const EXAMPLES: Record<LoanType, { price: string; deposit: string; rate: string; years: string; method: LoanInterestMethod }> = {
+type Example = { price: string; deposit: string; rate: string; years: string; method: LoanInterestMethod };
+const SG_EXAMPLES: Record<LoanType, Example> = {
   home: { price: '600000', deposit: '25', rate: '3', years: '25', method: 'Reducing' },
   car: { price: '120000', deposit: '40', rate: '2.5', years: '7', method: 'Flat' },
   other: { price: '20000', deposit: '0', rate: '6', years: '3', method: 'Reducing' },
 };
+const EXAMPLES: Record<Country, Record<LoanType, Example>> = {
+  SG: SG_EXAMPLES,
+  MY: {
+    home: { price: '500000', deposit: '10', rate: '4', years: '35', method: 'Reducing' },
+    car: { price: '80000', deposit: '10', rate: '5', years: '7', method: 'Reducing' },
+    other: { price: '20000', deposit: '0', rate: '8', years: '3', method: 'Reducing' },
+  },
+  other: {
+    home: { price: '300000', deposit: '20', rate: '5', years: '25', method: 'Reducing' },
+    car: { price: '30000', deposit: '20', rate: '6', years: '5', method: 'Reducing' },
+    other: SG_EXAMPLES.other,
+  },
+};
+const LOAN_KINDS: Record<LoanType, LoanKind> = { home: 'Mortgage', car: 'Car', other: 'Personal' };
+const METHOD_HINT: Record<Country, string> = {
+  SG: 'Home loans usually charge on what you still owe (reducing balance). Car loans usually charge on the full amount for the whole term (flat rate).',
+  MY: 'Home loans, and car loans signed from 1 June 2026, charge on what you still owe (reducing balance). Older car loans and many personal loans use a flat rate.',
+  other: 'Reducing balance charges on what you still owe. Flat rate charges on the full amount for the whole term. Check which one your lender uses.',
+};
 
-const RepaymentTool: React.FC<ToolProps> = ({ money, currency }) => {
+const RepaymentTool: React.FC<ToolProps & { onSave: (draft: LoanDraft) => void }> = ({ money, currency, country, onSave }) => {
   const [type, setType] = useState<LoanType>('home');
   const [forms, setForms] = useState(EXAMPLES);
   const [omv, setOmv] = useState('');
   const dark = useDarkMode();
-  const form = forms[type];
-  const set = (change: Partial<typeof form>) => setForms(current => ({ ...current, [type]: { ...current[type], ...change } }));
+  const form = forms[country][type];
+  const set = (change: Partial<typeof form>) => setForms(current => ({ ...current, [country]: { ...current[country], [type]: { ...current[country][type], ...change } } }));
 
   const price = num(form.price);
   const depositPercent = type === 'other' ? 0 : orZero(form.deposit);
@@ -161,7 +181,8 @@ const RepaymentTool: React.FC<ToolProps> = ({ money, currency }) => {
   const axis = moneyFormatters(currency).axis;
 
   const limits: string[] = [];
-  if (plan && currency === 'SGD') {
+  if (plan && country === 'MY' && type === 'home' && months > MY.homeMaxMonths) limits.push('Home loans in Malaysia can run for at most 35 years.');
+  if (plan && country === 'SG') {
     const share = 100 - depositPercent;
     if (type === 'car') {
       if (months > SG.carMaxMonths) limits.push('Car loans in Singapore can run for at most 7 years.');
@@ -184,16 +205,16 @@ const RepaymentTool: React.FC<ToolProps> = ({ money, currency }) => {
           </button>
         ))}
       </div>
-      <Field label={type === 'home' ? 'Property price' : type === 'car' ? 'Car price, including COE' : 'Amount to borrow'} value={form.price} onChange={value => set({ price: value })} suffix={currency} />
+      <Field label={type === 'home' ? 'Property price' : type === 'car' ? (country === 'SG' ? 'Car price, including COE' : 'Car price') : 'Amount to borrow'} value={form.price} onChange={value => set({ price: value })} suffix={currency} />
       {type !== 'other' && <Field label="Down payment" value={form.deposit} onChange={value => set({ deposit: value })} suffix="%"
         hint={principal > 0 && depositPercent >= 0 ? `Pay ${money(price - principal)}, borrow ${money(principal)}` : undefined} />}
-      {type === 'car' && currency === 'SGD' && <Field label="Open market value (OMV), optional" value={omv} onChange={setOmv} suffix="SGD" hint="Sets how much of the price you can borrow in Singapore." />}
+      {type === 'car' && country === 'SG' && <Field label="Open market value (OMV), optional" value={omv} onChange={setOmv} suffix="SGD" hint="Sets how much of the price you can borrow in Singapore." />}
       <Pair>
         <Field label="Interest rate" value={form.rate} onChange={value => set({ rate: value })} suffix="% / yr" />
         <Field label="Loan term" value={form.years} onChange={value => set({ years: value })} suffix="years" />
       </Pair>
       <Select label="How interest is charged" value={form.method} onChange={value => set({ method: value as LoanInterestMethod })} options={METHODS} />
-      <p className="text-[11px] text-secondary">Home loans usually charge on what you still owe (reducing balance). Car loans usually charge on the full amount for the whole term (flat rate).</p>
+      <p className="text-[11px] text-secondary">{METHOD_HINT[country]}</p>
     </>}
     result={!plan ? <Waiting>{NEED_VALUES}</Waiting> : <>
       <Results label="Monthly payment" value={money(plan.instalment)} note={`For ${duration(months)}`} rows={[
@@ -204,6 +225,8 @@ const RepaymentTool: React.FC<ToolProps> = ({ money, currency }) => {
       ]}>
         {form.method === 'Flat' && effective !== undefined && rate > 0 && <Note>A {rate}% flat rate costs the same as {percent(effective)} on a reducing balance, because you pay interest on the full amount even as you repay it.</Note>}
         {limits.map(text => <Note key={text}>{text}</Note>)}
+        <button type="button" onClick={() => onSave({ kind: LOAN_KINDS[type], currency, principal, annualRate: rate, interestMethod: form.method, termMonths: months })}
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-bold text-white hover:opacity-90"><Plus size={16} aria-hidden="true" />Add to my loans</button>
       </Results>
       <div className={PANEL}>
         <h3 className="text-sm font-bold text-textMain">Balance over time</h3>
@@ -228,7 +251,7 @@ const RepaymentTool: React.FC<ToolProps> = ({ money, currency }) => {
     </>} />;
 };
 
-const AffordTool: React.FC<ToolProps & { trackedInstalments: number }> = ({ money, currency, trackedInstalments }) => {
+const SingaporeHomeBudget: React.FC<ToolProps & { trackedInstalments: number }> = ({ money, currency, trackedInstalments }) => {
   const [form, setForm] = useState({ type: 'HDB' as PropertyType, income: '', debts: '', deposit: '', rate: String(SG.stressRate), years: '25', age: '', homeLoans: '0' });
   const set = (change: Partial<typeof form>) => setForm(current => ({ ...current, ...change }));
   const input = {
@@ -251,7 +274,7 @@ const AffordTool: React.FC<ToolProps & { trackedInstalments: number }> = ({ mone
       </Pair>
       <Field label="Monthly income before CPF and tax" value={form.income} onChange={value => set({ income: value })} suffix={currency} hint="Banks usually count only part of variable income, such as commission." />
       <Field label="Other monthly debt payments" value={form.debts} onChange={value => set({ debts: value })} suffix={currency} hint="Include car, study and personal loans, and credit cards." />
-      {trackedInstalments > 0 && <button type="button" onClick={() => set({ debts: trackedInstalments.toFixed(2) })} className="text-left text-xs font-semibold text-primary hover:underline">Use {money(trackedInstalments)} from Debts (credit cards not included)</button>}
+      {trackedInstalments > 0 && <button type="button" onClick={() => set({ debts: trackedInstalments.toFixed(2) })} className="text-left text-xs font-semibold text-primary hover:underline">Use {money(trackedInstalments)} from my loans</button>}
       <Field label="Cash and CPF for the down payment" value={form.deposit} onChange={value => set({ deposit: value })} suffix={currency} />
       <Pair>
         <Field label="Your age" value={form.age} onChange={value => set({ age: value })} suffix="years" />
@@ -273,6 +296,46 @@ const AffordTool: React.FC<ToolProps & { trackedInstalments: number }> = ({ mone
           <p className="mt-3 text-[11px] text-secondary">Limits checked with <a className="font-semibold text-primary hover:underline" href="https://www.mas.gov.sg/regulation/explainers/new-housing-loans" target="_blank" rel="noopener noreferrer">MAS</a> in December 2026.</p>
         </Results>} />;
 };
+
+// Outside Singapore: Malaysia's fixed limits where there are some, and the lender's own shares otherwise.
+const GeneralHomeBudget: React.FC<ToolProps & { trackedInstalments: number }> = ({ money, currency, country, trackedInstalments }) => {
+  const malaysia = country === 'MY';
+  const [form, setForm] = useState({ income: '', debts: '', deposit: '', rate: malaysia ? '4' : '5', years: malaysia ? '35' : '25', debtShare: malaysia ? '60' : '40', loanPercent: malaysia ? '90' : '80', homeLoans: '0' });
+  const set = (change: Partial<typeof form>) => setForm(current => ({ ...current, ...change }));
+  const input = { income: num(form.income), debts: orZero(form.debts), deposit: num(form.deposit), rate: num(form.rate), months: Math.round(num(form.years) * 12), debtShare: num(form.debtShare), loanPercent: num(form.loanPercent) };
+  const tooLong = malaysia && input.months > MY.homeMaxMonths;
+  const valid = nonNegative(input.income, input.debts, input.deposit) && input.income > 0 && validRate(input.rate) && validTerm(input.months)
+    && [input.debtShare, input.loanPercent].every(value => value > 0 && value <= 100);
+  const loanPercent = malaysia && form.homeLoans === '2' ? Math.min(MY.thirdHomePercent, input.loanPercent) : input.loanPercent;
+  const result = valid && !tooLong ? homeBudget({ ...input, loanPercent }) : null;
+  return <Layout intro={malaysia ? 'Estimate the most you could borrow for a home in Malaysia.' : 'Estimate the most you could borrow for a home. Set the last two fields to what your lender allows.'}
+    form={<>
+      <Field label={malaysia ? 'Monthly income after EPF and tax' : 'Monthly income'} value={form.income} onChange={value => set({ income: value })} suffix={currency} hint="Some lenders count income before deductions, so ask yours." />
+      <Field label="Other monthly debt payments" value={form.debts} onChange={value => set({ debts: value })} suffix={currency} />
+      {trackedInstalments > 0 && <button type="button" onClick={() => set({ debts: trackedInstalments.toFixed(2) })} className="text-left text-xs font-semibold text-primary hover:underline">Use {money(trackedInstalments)} from my loans</button>}
+      <Field label="Savings for the down payment" value={form.deposit} onChange={value => set({ deposit: value })} suffix={currency} />
+      <Pair>
+        <Field label="Interest rate" value={form.rate} onChange={value => set({ rate: value })} suffix="% / yr" />
+        <Field label="Loan term" value={form.years} onChange={value => set({ years: value })} suffix="years" />
+        <Field label="Income allowed for debt" value={form.debtShare} onChange={value => set({ debtShare: value })} suffix="%" />
+        <Field label="Most the bank will lend" value={form.loanPercent} onChange={value => set({ loanPercent: value })} suffix="%" />
+      </Pair>
+      {malaysia && <Select label="Home loans you already have" value={form.homeLoans} onChange={value => set({ homeLoans: value })} options={[['0', 'None or one'], ['2', 'Two or more']]} />}
+    </>}
+    result={tooLong ? <Waiting>Home loans in Malaysia can run for at most 35 years.</Waiting>
+      : !result ? <Waiting>Enter your income and down payment to see your budget.</Waiting>
+        : <Results label="Highest property price" value={money(result.price)} note={result.limitedBy === 'deposit' ? 'Your down payment is what limits the price.' : 'Your income is what limits the price.'} rows={[
+          ['Loan amount', money(result.loan)],
+          ['Most you can borrow on your income', money(result.incomeLoan)],
+          ['Highest monthly payment', money(result.maxPayment)],
+        ]}>
+          {malaysia && form.homeLoans === '2' && <Note>A third or later home loan in Malaysia can cover at most {MY.thirdHomePercent}% of the price.</Note>}
+          <Note>This is an estimate, not a loan approval. Each bank sets its own share of income for debt, so ask yours and change the {form.debtShare}% above. Legal fees and stamp duty are not included.</Note>
+        </Results>} />;
+};
+
+const AffordTool: React.FC<ToolProps & { trackedInstalments: number }> = props =>
+  (props.country === 'SG' ? <SingaporeHomeBudget {...props} /> : <GeneralHomeBudget key={props.country} {...props} />);
 
 const ExtraTool: React.FC<TrackedToolProps> = ({ money, currency, tracked, onCurrency }) => {
   const [form, setForm] = useState({ balance: '', rate: '', payment: '', extra: '', lump: '' });
@@ -410,10 +473,14 @@ const RateTool: React.FC<ToolProps> = ({ money, currency }) => {
 // Tab
 // ---------------------------------------------------------------------------------------------
 
-const LoansTab: React.FC<Props> = ({ baseCurrency, loans, payments, onOpenDebts }) => {
+const LoansTab: React.FC<Props> = ({ onOpenExpenses, ...debts }) => {
+  const { baseCurrency, loans, payments } = debts;
+  const [view, setView] = useState<'loans' | 'calculators'>('loans');
+  const [draft, setDraft] = useState<LoanDraft | null>(null);
   const [tool, setTool] = useState<ToolId>('repay');
   const [currency, setCurrency] = useState(baseCurrency);
   const money = useMemo(() => moneyFormatters(currency).money, [currency]);
+  const country = countryOf(currency);
   const currencies = CURRENCIES.includes(currency) ? CURRENCIES : [currency, ...CURRENCIES];
 
   const active = useMemo(() => loans.filter(loan => !loan.isArchived && !isStatementLoan(loan) && !loanStatus(loan, payments).cleared), [loans, payments]);
@@ -429,9 +496,9 @@ const LoansTab: React.FC<Props> = ({ baseCurrency, loans, payments, onOpenDebts 
   }, [active, payments]);
   const trackedInstalments = active.reduce((sum, loan) => sum + convertCurrency(loanInstalment(loan) ?? 0, loan.currency, currency), 0);
 
-  const shared = { money, currency };
+  const shared = { money, currency, country };
   const panels: Record<ToolId, React.ReactNode> = {
-    repay: <RepaymentTool {...shared} />,
+    repay: <RepaymentTool {...shared} onSave={next => { setDraft(next); setView('loans'); }} />,
     afford: <AffordTool {...shared} trackedInstalments={trackedInstalments} />,
     extra: <ExtraTool {...shared} tracked={tracked} onCurrency={setCurrency} />,
     refinance: <RefinanceTool {...shared} tracked={tracked} onCurrency={setCurrency} />,
@@ -439,29 +506,39 @@ const LoansTab: React.FC<Props> = ({ baseCurrency, loans, payments, onOpenDebts 
     rate: <RateTool {...shared} />,
   };
 
+  const pill = (on: boolean) => `rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${on ? 'border-primary bg-primary text-white' : 'border-border bg-surface text-secondary hover:border-primary/50 hover:text-textMain'}`;
+
   return (
     <div className="space-y-4 pb-24 animate-fade-in">
       <header className="flex flex-col gap-4 rounded-3xl border border-border bg-surface p-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <span className="rounded-2xl bg-primary/10 p-3 text-primary"><Calculator size={24} aria-hidden="true" /></span>
           <div>
-            <h2 className="text-xl font-bold text-textMain">Loan calculators</h2>
-            <p className="mt-1 text-xs text-secondary">Plan a home, car or personal loan before you sign.</p>
-            <button type="button" onClick={onOpenDebts} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">Track loans you already have in Debts <ArrowRight size={12} aria-hidden="true" /></button>
+            <h2 className="text-xl font-bold text-textMain">Loans</h2>
+            <p className="mt-1 text-xs text-secondary">Track your home, car and other loans, and plan new ones.</p>
+            <button type="button" onClick={onOpenExpenses} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">See them in monthly expenses <ArrowRight size={12} aria-hidden="true" /></button>
           </div>
         </div>
-        <label className="flex items-center gap-2 text-xs font-semibold text-secondary"><CircleDollarSign size={16} aria-hidden="true" />Currency
-          <CurrencySelect value={currency} onChange={event => setCurrency(event.target.value)} codes={currencies} compact />
-        </label>
+        <div role="group" aria-label="Loans view" className="flex shrink-0 gap-1 rounded-xl border border-border bg-background p-1">
+          {([['loans', 'My loans'], ['calculators', 'Calculators']] as const).map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)} className={`flex-1 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-bold ${view === id ? 'bg-primary text-white' : 'text-secondary hover:text-textMain'}`}>{label}</button>
+          ))}
+        </div>
       </header>
-      <div role="group" aria-label="Loan calculators" className="flex flex-wrap gap-2">
-        {TOOLS.map(({ id, label }) => (
-          <button key={id} type="button" aria-pressed={tool === id} onClick={() => setTool(id)}
-            className={`rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${tool === id ? 'border-primary bg-primary text-white' : 'border-border bg-surface text-secondary hover:border-primary/50 hover:text-textMain'}`}>{label}</button>
-        ))}
+
+      {view === 'loans' && <DebtsTab {...debts} scope="loans" draft={draft} onDraftHandled={() => setDraft(null)} cards={[]} cardStatements={[]} />}
+
+      {/* The calculators stay mounted so leaving them keeps what was typed. */}
+      <div hidden={view !== 'calculators'} className="space-y-4">
+        <div className={`${PANEL} grid gap-3 sm:max-w-md ${country === 'other' ? 'grid-cols-2' : ''}`}>
+          <Select label="Country" value={country} onChange={value => setCurrency(value === 'SG' ? 'SGD' : value === 'MY' ? 'MYR' : countryOf(baseCurrency) === 'other' ? baseCurrency : 'USD')} options={[['SG', 'Singapore'], ['MY', 'Malaysia'], ['other', 'Another country']]} />
+          {country === 'other' && <Select label="Currency" value={currency} onChange={setCurrency} options={currencies.map((code): [string, string] => [code, code])} />}
+        </div>
+        <div role="group" aria-label="Loan calculators" className="flex flex-wrap gap-2">
+          {TOOLS.map(({ id, label }) => <button key={id} type="button" aria-pressed={tool === id} onClick={() => setTool(id)} className={pill(tool === id)}>{label}</button>)}
+        </div>
+        {TOOLS.map(({ id }) => <div key={id} hidden={tool !== id}>{panels[id]}</div>)}
       </div>
-      {/* All tools stay mounted so switching between them keeps what was typed. */}
-      {TOOLS.map(({ id }) => <div key={id} hidden={tool !== id}>{panels[id]}</div>)}
     </div>
   );
 };

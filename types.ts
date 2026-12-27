@@ -438,6 +438,7 @@ export interface Loan {
   openingBalance?: number;
   openingBalanceDate?: string;
   cardId?: string; // the PaymentCard a credit card debt belongs to
+  inExpenses?: boolean; // false keeps its payments out of the Expenses tab; absent = counted
   color: string;
   notes?: string;
   isArchived?: boolean;

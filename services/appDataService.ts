@@ -507,6 +507,7 @@ type LoanRow = {
   opening_balance: number | null;
   opening_balance_date: string | null;
   card_id?: string | null; // absent until the updated supabase_loans_schema.sql is run
+  in_expenses?: boolean | null; // same; null = counted
   color: string;
   notes: string | null;
   is_archived: boolean | null;
@@ -557,6 +558,7 @@ const mapLoanRow = (row: LoanRow): Loan => ({
   openingBalance: row.opening_balance == null ? undefined : Number(row.opening_balance),
   openingBalanceDate: row.opening_balance_date ? dateOnly(row.opening_balance_date) : undefined,
   cardId: row.card_id || undefined,
+  inExpenses: row.in_expenses ?? undefined,
   color: row.color,
   notes: row.notes || undefined,
   isArchived: row.is_archived ?? false,
@@ -564,6 +566,8 @@ const mapLoanRow = (row: LoanRow): Loan => ({
   updatedAt: row.updated_at,
 });
 
+// in_expenses is only sent once it's been set, so saving keeps working on a database without the
+// column until someone uses it.
 const mapLoanToRow = (loan: Loan, userId: string) => ({
   id: loan.id,
   user_id: userId,
@@ -581,6 +585,7 @@ const mapLoanToRow = (loan: Loan, userId: string) => ({
   opening_balance: loan.openingBalance ?? null,
   opening_balance_date: loan.openingBalanceDate ? dateOnly(loan.openingBalanceDate) : null,
   card_id: loan.cardId || null,
+  ...(loan.inExpenses === undefined ? {} : { in_expenses: loan.inExpenses }),
   color: loan.color,
   notes: loan.notes || null,
   is_archived: loan.isArchived ?? false,
@@ -1941,6 +1946,7 @@ const replaceUserRows = async <T,>(table: string, items: T[], toRow: (item: T, u
 export const saveLoans = async (loans: Loan[]) => {
   writeLocalJson(LOANS_STORAGE_KEY, loans);
   const failure = await replaceUserRows('loans', loans, mapLoanToRow);
+  if (failure?.includes('in_expenses')) return 'leaving a loan out of monthly expenses needs the database update - run supabase_loans_schema.sql again in Supabase';
   return failure?.includes('card_id')
     ? 'linking cards needs the database update - run supabase_loans_schema.sql again in Supabase'
     : failure;

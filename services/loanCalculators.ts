@@ -1,5 +1,5 @@
 // Planning maths for the Loans tab. Loans already being repaid are tracked in loanService.
-import type { LoanInterestMethod } from '../types';
+import type { LoanInterestMethod, LoanKind } from '../types';
 import { standardInstalment } from './loanService';
 
 const SETTLED = 0.005;
@@ -139,4 +139,28 @@ export const affordability = (input: AffordInput) => {
     loan: Math.max(0, price - input.deposit),
     limitedBy: depositPrice < incomeLoan + input.deposit ? 'deposit' as const : msrRoom < tdsrRoom ? 'msr' as const : 'tdsr' as const,
   };
+};
+
+// ---------------------------------------------------------------------------------------------
+// Malaysia and everywhere else (checked 27 Dec 2026)
+// Home loans run at most 35 years, and a third or later one covers at most 70% of the price
+// (Bank Negara Malaysia). How much of your income can go to debt is each bank's own policy, so
+// that share is only a starting value the user can change.
+// ---------------------------------------------------------------------------------------------
+export const MY = { homeMaxMonths: 420, thirdHomePercent: 70 };
+
+// The Hire-Purchase (Amendment) Act 2026 ended flat-rate car loans in Malaysia on 1 June 2026.
+export const MY_REDUCING_CAR_LOANS_FROM = '2026-06-01';
+export const usualInterestMethod = (kind: LoanKind, currency: string, startDate: string): LoanInterestMethod => {
+  if (kind === 'Car') return currency === 'MYR' && startDate >= MY_REDUCING_CAR_LOANS_FROM ? 'Reducing' : 'Flat';
+  return kind === 'Instalment plan' ? 'Flat' : 'Reducing';
+};
+
+export interface HomeBudgetInput { income: number; debts: number; deposit: number; rate: number; months: number; debtShare: number; loanPercent: number }
+export const homeBudget = (input: HomeBudgetInput) => {
+  const maxPayment = Math.max(0, (input.income * input.debtShare) / 100 - input.debts);
+  const incomeLoan = loanForPayment(maxPayment, input.rate, input.months);
+  const depositPrice = input.loanPercent >= 100 ? Infinity : input.deposit / (1 - input.loanPercent / 100);
+  const price = Math.min(incomeLoan + input.deposit, depositPrice);
+  return { maxPayment, incomeLoan, price, loan: Math.max(0, price - input.deposit), limitedBy: depositPrice < incomeLoan + input.deposit ? 'deposit' as const : 'income' as const };
 };

@@ -32,6 +32,7 @@ export default defineConfig(({ mode }) => {
           output: {
             manualChunks(id) {
               if (id.includes('/country-flag-icons/')) return 'currency-flags';
+              if (id.includes('/node_modules/@supabase/')) return 'supabase';
             },
           },
         },

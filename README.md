@@ -21,7 +21,7 @@
 | **Trade — beta** | Plan position sizes and risk, explore Time Machine simulations, scan watchlists and in-play stocks, review earnings, study candlestick patterns, and keep stock/options journals. |
 | **Net worth** | Combine recorded cash-account balances, investments, and EPF/CPF retirement funds. Explore balance trends, 30/60/90-day forecasts, safe-to-spend estimates, and monthly financial reviews. |
 | **Debts** | Track loans and credit-card statements, repayments, interest, due dates, and payoff estimates. Record money owed to you, partial repayments, agreed interest, and write-offs separately. |
-| **Loans** | Work out repayments for home, car, and personal loans, estimate a home budget under Singapore's MAS limits, see what extra payments or refinancing would save, compare offers, and find the true yearly rate behind a flat rate or quoted payment. |
+| **Loans** | Log home, car, study, and personal loans in any currency, with their payments counted in monthly expenses. Calculators cover repayments, home budgets (Singapore and Malaysia rules built in), extra payments, refinancing, offer comparison, and true yearly rates. |
 | **Goals** | Create savings goals and recurring sinking funds, set targets and deadlines, and record contributions, withdrawals, and funding history. |
 | **Referrals** | Keep invite codes and links from every app in one place, copy any of them in one tap, and share a selection with friends as one message, email draft, Gmail, or WhatsApp. See [referral codes](docs/referrals.md). |
 | **Insurance** | Organize personal and travel policies, insured people, premiums, coverage limits, deductibles, renewal dates, and claims contacts. Filter policies and inspect metrics per currency. |

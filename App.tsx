@@ -1472,6 +1472,9 @@ function App() {
             <ExpenseTab
                 expenses={expenses}
                 subscriptions={subscriptions}
+                loans={loans}
+                loanPayments={loanPayments}
+                onOpenLoans={() => setActiveTab(Tab.Loans)}
                 budgetPlans={budgetPlans}
                 baseCurrency={userProfile.currency}
                 onCurrencyChange={handleCurrencyChange}
@@ -1551,7 +1554,9 @@ function App() {
             />
         )}
 
-        {activeTab === Tab.Loans && <LoansTab key={session?.user.id || 'local'} baseCurrency={userProfile.currency} loans={loans} payments={loanPayments} onOpenDebts={() => setActiveTab(Tab.Debts)} />}
+        {activeTab === Tab.Loans && <LoansTab key={session?.user.id || 'local'} baseCurrency={userProfile.currency} loans={loans} payments={loanPayments}
+            onSaveLoan={handleSaveLoan} onDeleteLoan={handleDeleteLoan} onAddPayment={handleAddLoanPayment} onUpdatePayment={handleUpdateLoanPayment} onDeletePayment={handleDeleteLoanPayment}
+            onOpenExpenses={() => setActiveTab(Tab.Expenses)} />}
 
         {activeTab === Tab.CashFlow && (
             <CashFlowTab
