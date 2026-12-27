@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, CreditCard, Eye, EyeOff, Landmark, Link2, Loader2, Maximize2, Plus, Trash2, X } from 'lucide-react';
 import type { CashAccount, FinancialAccount, PaymentCard } from '../types';
 import { ACCOUNT_CATEGORIES, maskValue, MAX_LOGIN_IDS, relatedAccounts } from '../services/financialAccountService';
-import { AccountTagPickers, cardLabel, tagClass, useReveal } from './AccountParts';
+import { AccountTagPicker, cardLabel, Popover, tagClass, useReveal } from './AccountParts';
 import ReferralLogo from './ReferralLogo';
 import { useCopyFeedback } from './ReferralsTab';
 
@@ -70,6 +70,7 @@ function AccountRow({ item, cards, cashAccounts, accounts, deleting, failed, onC
   key?: string; item: FinancialAccount; deleting: boolean; failed?: string; onChange: (patch: Partial<FinancialAccount>) => void; onRetry: () => void; onOpen: () => void; onDelete: () => void;
 }) {
   const [tagging, setTagging] = useState(false);
+  const tagButton = useRef<HTMLButtonElement>(null);
   const [addingId, setAddingId] = useState(false);
   const tags = [
     ...cards.filter(card => item.cardIds.includes(card.id)).map(card => ({ id: card.id, label: cardLabel(card), Icon: CreditCard })),
@@ -97,9 +98,10 @@ function AccountRow({ item, cards, cashAccounts, accounts, deleting, failed, onC
       </td>
       <td className={cell}><SecretCell value={item.password || ''} masked="••••••••" label={`${item.name} password`} password disabled={deleting} onSave={password => onChange({ password })} /></td>
       <td className={cell}>
-        <button type="button" disabled={deleting} aria-expanded={tagging} aria-label={`Edit ${item.name} tags`} onClick={() => setTagging(value => !value)} className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-md px-2 py-1 text-left hover:bg-primary/5">
+        <button ref={tagButton} type="button" disabled={deleting} aria-haspopup="dialog" aria-expanded={tagging} aria-label={`Edit ${item.name} tags`} onClick={() => setTagging(value => !value)} className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-md px-2 py-1 text-left hover:bg-primary/5">
           {tags.length ? tags.map(({ id, label, Icon }) => <span key={id} className={tagClass}><Icon size={12} className="shrink-0" /><span className="truncate">{label}</span></span>) : <span className="text-sm text-secondary/70">Empty</span>}
         </button>
+        {tagging && <Popover anchor={tagButton} label={`${item.name} tags`} onClose={() => setTagging(false)}><AccountTagPicker item={item} cards={cards} cashAccounts={cashAccounts} accounts={accounts} disabled={deleting} onChange={onChange} /></Popover>}
       </td>
       <td className={cell}><EditableCell value={item.notes || ''} label={`${item.name} remarks`} maxLength={1000} multiline disabled={deleting} onSave={notes => onChange({ notes })} /></td>
       <td className={cell}><div className="flex">
@@ -107,13 +109,6 @@ function AccountRow({ item, cards, cashAccounts, accounts, deleting, failed, onC
         <button type="button" disabled={deleting} onClick={onDelete} aria-label={`Delete ${item.name}`} title="Delete" className="shrink-0 rounded-md p-1.5 text-secondary hover:bg-red-500/10 hover:text-red-500">{deleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}</button>
       </div></td>
     </tr>
-    {tagging && <tr><td colSpan={7} className="border-b border-border bg-background p-4">
-      <div className="max-w-3xl space-y-3" onKeyDown={event => { if (event.key === 'Escape') setTagging(false); }}>
-        <AccountTagPickers item={item} cards={cards} cashAccounts={cashAccounts} accounts={accounts} disabled={deleting} onChange={onChange} />
-        {!cards.length && !cashAccounts.length && accounts.length < 2 && <p className="text-xs text-secondary">Add a card or another account first, then tag it here.</p>}
-        <button type="button" onClick={() => setTagging(false)} className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-secondary hover:text-primary">Done</button>
-      </div>
-    </td></tr>}
   </>;
 }
 

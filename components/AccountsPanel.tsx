@@ -3,7 +3,7 @@ import { Check, Copy, CreditCard, Eye, EyeOff, KeyRound, Landmark, Link2, Loader
 import type { CashAccount, FinancialAccount, PaymentCard } from '../types';
 import { ACCOUNT_CATEGORIES, accountMatches, deleteFinancialAccount, loadFinancialAccounts, maskValue, MAX_LOGIN_IDS, normalizeAccount, relatedAccounts, saveFinancialAccount, sortAccounts, validateAccount } from '../services/financialAccountService';
 import { useRemoteRefresh } from '../services/crossTabSync';
-import { AccountTagPickers, cardLabel, tagClass, useReveal } from './AccountParts';
+import { AccountTagPicker, cardLabel, tagClass, useReveal } from './AccountParts';
 import AccountsTable, { type AccountDraft } from './AccountsTable';
 import ReferralLogo from './ReferralLogo';
 import { Modal, useCopyFeedback } from './ReferralsTab';
@@ -30,6 +30,7 @@ function AccountForm({ item, isNew, cards, cashAccounts, accounts, onSaved, onCl
   const [showPassword, togglePassword] = useReveal();
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const set = (patch: Partial<FinancialAccount>) => setDraft(current => ({ ...current, ...patch }));
+  const tagCount = cards.filter(card => draft.cardIds.includes(card.id)).length + cashAccounts.filter(account => draft.cashAccountIds.includes(account.id)).length + accounts.filter(other => draft.linkedAccountIds.includes(other.id)).length;
   return <Modal title={isNew ? 'Add an account' : `Edit ${item.name}`} busy={busy} onClose={onClose}>
     <form autoComplete="off" className="space-y-4 overflow-y-auto p-5" onSubmit={async event => {
       event.preventDefault(); if (busy) return; setError('');
@@ -56,7 +57,10 @@ function AccountForm({ item, isNew, cards, cashAccounts, accounts, onSaved, onCl
         </div>
         <p id="financial-account-password-help" className="mt-1 text-[11px] text-secondary">Hidden on screen but not encrypted. Use a hint or dummy value, not a real password, PIN or wallet key.</p>
       </div>
-      <AccountTagPickers item={draft} cards={cards} cashAccounts={cashAccounts} accounts={accounts} disabled={busy} onChange={set} />
+      <div>
+        <p className={labelClass}>Tags{tagCount > 0 && ` (${tagCount} selected)`}</p>
+        <div className="mt-1 flex max-h-56 flex-col overflow-hidden rounded-xl border border-border bg-background"><AccountTagPicker item={draft} cards={cards} cashAccounts={cashAccounts} accounts={accounts} disabled={busy} onChange={set} /></div>
+      </div>
       <label className={labelClass}>Remarks<textarea rows={3} maxLength={1000} value={draft.notes || ''} disabled={busy} onChange={event => set({ notes: event.target.value })} placeholder="Minimum balance, hotline, fee waiver date..." className={inputClass} /></label>
       {error && <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">{error}</p>}
       <div className="flex justify-end gap-2 pt-1">
