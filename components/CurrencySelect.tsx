@@ -16,6 +16,15 @@ const flagStyles = new Map(Object.entries(flags).map(([code, flag]) => [
   code, { '--currency-flag': `url("data:image/svg+xml,${encodeURIComponent(flag)}")` } as React.CSSProperties,
 ]));
 
+/** A currency's flag in a logo-sized tile; `fallback` shows for currencies without one. */
+export function CurrencyFlagTile({ code, fallback }: { code: string; fallback: React.ReactNode }) {
+  const style = flagStyles.get(code);
+  if (!style) return <>{fallback}</>;
+  return <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-surface">
+    <span className="currency-flag" style={{ ...style, width: 30, height: 20 }} />
+  </span>;
+}
+
 type CurrencyProps = Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'children'> & {
   value: string;
   codes?: string[];

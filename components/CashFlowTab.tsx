@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CurrencySelect } from './CurrencySelect';
+import { CurrencyFlagTile, CurrencySelect } from './CurrencySelect';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   ArrowDownRight,
@@ -907,6 +907,14 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
               const list = balancesByAccount.get(account.id) || [];
               const latest = list[list.length - 1];
               const AccountIcon = ACCOUNT_TYPE_ICON[account.accountType];
+              // Cash is often saved as another type but named after its currency, e.g. "SGD".
+              const isCash = account.accountType === 'Cash' || account.name.trim().toUpperCase() === account.currency;
+              const typeTile = <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0"
+                style={{ backgroundColor: account.color }}
+              >
+                <AccountIcon size={18} />
+              </div>;
               const isExpanded = expandedAccountId === account.id;
               const isSelected = selectedAccountId === account.id;
               const isStatementsExpanded = expandedStatementsAccountId === account.id;
@@ -925,12 +933,7 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
                     aria-pressed={isSelected}
                     aria-label={`${isSelected ? 'Hide' : 'Show'} ${account.name} trend on the chart`}
                   >
-                    <BankLogo bank={findBank(account.name, account.institution)} className="h-10 w-10" fallback={<div
-                      className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: account.color }}
-                    >
-                      <AccountIcon size={18} />
-                    </div>} />
+                    <BankLogo bank={findBank(account.name, account.institution)} className="h-10 w-10" fallback={isCash ? <CurrencyFlagTile code={account.currency} fallback={typeTile} /> : typeTile} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <p className="text-sm font-semibold text-textMain truncate">{account.name}</p>
