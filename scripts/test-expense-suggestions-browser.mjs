@@ -72,8 +72,15 @@ try {
   await until(`document.querySelector('#expense-name')?.value === 'Chips'`, 'edit form');
   await type('#expense-name', 'netf'); await press('ArrowDown', 40); await press('Enter', 13);
   assert.deepEqual([await value('#expense-name'), await value('#expense-amount'), await value('#expense-category')], ['Netflix', '3', 'Food']);
+
+  // The other forms default to the local date too.
+  for (const form of ['income', 'subscription']) {
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?${form}` });
+    await until(`location.search === '?${form}' && !!document.querySelector('input[type=date]')`, form + ' form');
+    assert.equal(await value('input[type=date]'), '2026-12-29', form + ' defaults to the local date');
+  }
   assert.deepEqual(errors, []);
-  console.log('PASS: suggestions, tap and keyboard pick, details filled, typed amount kept, edit changes name only.');
+  console.log('PASS: suggestions, tap and keyboard pick, details filled, typed amount kept, edit changes name only, local default dates.');
 
 } finally {
   socket?.close(); if (browser?.exitCode === null) { if (process.platform === 'win32') await new Promise(r => spawn('taskkill', ['/pid', String(browser.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('close', r)); else browser.kill(); }

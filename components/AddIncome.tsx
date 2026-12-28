@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CurrencySelect } from './CurrencySelect';
 import { Check, CircleDollarSign, Loader2, Tag, X } from 'lucide-react';
 import { Income, IncomeCycle, IncomeKind, IncomeMode } from '../types';
+import { todayDate } from '../services/savingsGoalMath';
 
 interface AddIncomeProps {
   onSave: (income: Omit<Income, 'id'>) => void | Promise<void>;
@@ -20,7 +21,7 @@ const AddIncome: React.FC<AddIncomeProps> = ({ onSave, onCancel, initialData }) 
   const [incomeType, setIncomeType] = useState<IncomeKind>(IncomeKind.Active);
   const [incomeMode, setIncomeMode] = useState<IncomeMode>('Recurring');
   const [incomeCycle, setIncomeCycle] = useState<IncomeCycle>(IncomeCycle.Monthly);
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(todayDate);
   const [category, setCategory] = useState('Salary');
   const [notes, setNotes] = useState('');
   const [selectedColor, setSelectedColor] = useState(COLORS[1]);

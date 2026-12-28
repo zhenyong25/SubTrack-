@@ -30,6 +30,7 @@ import LoansTab from './components/LoansTab';
 import SmartReminders from './components/SmartReminders';
 import { applyInvestmentTransaction, isPortfolioHolding } from './services/investmentService';
 import { Subscription, BillingCycle, UserProfile, PaymentCard, Income, Expense, BudgetPlan, CardBenefit, CashbackProgram, InvestmentAccount, InvestmentHolding, InvestmentTransaction, InvestmentValuation, CardPointTransaction, PokerMttTournament, PokerMttBankrollTransaction, PokerCashSession, CryptoSource, CashAccount, CashBalanceEntry, RetirementFund, RetirementBalanceEntry, AccountStatement, AccountStatementKind, Loan, LoanPayment } from './types';
+import { todayDate } from './services/savingsGoalMath';
 import { calculateNextPayment, getExpenseCategoryColor } from './services/storageService';
 import { clearStoredAppData, createDefaultProfile, deleteCashbackProgram, deleteExpenseRecord, getLastSaveError, getSupabaseClient, getSupabaseSession, isSupabaseConfigured, loadAppData, saveBudgetPlans, saveCardPointTransactions, saveCards, saveCashAccounts, saveCashBalanceEntries, saveCashbackProgram, saveExpenses, saveIncomes, saveInvestmentAccounts, saveInvestmentTransactions, saveInvestmentValuations, saveInvestments, saveLoanPayments, saveLoans, deleteCryptoSource, deletePokerCashSession, deletePokerMttBankrollTransaction, deletePokerMttTournament, saveCryptoSources, savePokerCashSessions, savePokerMttBankrollTransactions, savePokerMttTournaments, saveProfile, saveRetirementEntries, saveRetirementFunds, saveSubscriptions, signOut as supabaseSignOut } from './services/appDataService';
 import { getCardBenefitsForCard } from './services/cardBenefitsService';
@@ -774,8 +775,8 @@ function App() {
       const newSub: Subscription = {
           ...originalSub,
           id: crypto.randomUUID(),
-          firstPaymentDate: new Date().toISOString(),
-          nextPaymentDate: calculateNextPayment(new Date().toISOString(), originalSub.billingCycle),
+          firstPaymentDate: todayDate(),
+          nextPaymentDate: calculateNextPayment(todayDate(), originalSub.billingCycle),
           status: 'Active',
           cancellationDate: undefined,
           paymentHistory: {} // Start fresh history

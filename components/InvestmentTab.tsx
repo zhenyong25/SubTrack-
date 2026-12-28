@@ -29,6 +29,7 @@ import {
   Telescope,
 } from 'lucide-react';
 import { CURRENCIES } from '../types';
+import { todayDate } from '../services/savingsGoalMath';
 import type { CryptoSource, InvestmentAccount, InvestmentAccountType, InvestmentHolding, InvestmentKind, InvestmentPositionSide, InvestmentTransaction, InvestmentTransactionType, InvestmentValuation } from '../types';
 import { fetchStockIntradayHistory, type StockIntradayHistory, fetchStockQuote, isHongKongSymbol, normalizeTickerSymbol } from '../services/stockQuoteService';
 import { convertCurrency } from '../services/storageService';
@@ -291,7 +292,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   }, []);
   const [hiddenParts, toggleHiddenPart] = useHiddenSeries();
   const [valuationTarget, setValuationTarget] = useState<InvestmentHolding | null>(null);
-  const [valuationDate, setValuationDate] = useState(new Date().toISOString().split('T')[0]);
+  const [valuationDate, setValuationDate] = useState(todayDate);
   const [valuationPrice, setValuationPrice] = useState('');
   const [valuationNotes, setValuationNotes] = useState('');
   const [valuationSaving, setValuationSaving] = useState(false);
@@ -300,7 +301,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [entryMode, setEntryMode] = useState<EntryMode>(investments.length === 0 ? 'holding' : 'transaction');
   const [entryInvestmentId, setEntryInvestmentId] = useState('');
   const [entryType, setEntryType] = useState<InvestmentTransactionType>('Buy');
-  const [entryDate, setEntryDate] = useState(new Date().toISOString().split('T')[0]);
+  const [entryDate, setEntryDate] = useState(todayDate);
   const [entryUnits, setEntryUnits] = useState('');
   const [entryPrice, setEntryPrice] = useState('');
   const [entryFees, setEntryFees] = useState('0');
@@ -634,7 +635,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const openLogValue = (holding: InvestmentHolding) => {
     setValuationError('');
     setValuationTarget(holding);
-    setValuationDate(new Date().toISOString().split('T')[0]);
+    setValuationDate(todayDate());
     setValuationPrice(String(holding.currentPrice));
     setValuationNotes('');
   };
@@ -734,7 +735,7 @@ const InvestmentTab: React.FC<InvestmentTabProps> = ({
         currency: newHoldingCurrency,
         color: colorForInvestmentKind(newHoldingKind),
         notes: notes || undefined,
-        acquiredDate: new Date().toISOString().split('T')[0],
+        acquiredDate: todayDate(),
         source: source || undefined,
         positionSide: newHoldingPositionSide,
         accountId,

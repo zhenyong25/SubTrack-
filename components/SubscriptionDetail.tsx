@@ -1,6 +1,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { Subscription, Friend } from '../types';
+import { todayDate } from '../services/savingsGoalMath';
 import { calculateNextPayment } from '../services/storageService';
 import { generateNaughtyReminder } from '../services/geminiService';
 import { ArrowLeft, Trash2, CheckCircle2, Circle, MessageCircle, AlertTriangle, ChevronLeft, ChevronRight, Share2, Copy, CreditCard, Tag, Users, Edit, Plus, Bell, RotateCcw, PlayCircle } from 'lucide-react';
@@ -63,7 +64,7 @@ const SubscriptionDetail: React.FC<SubscriptionDetailProps> = ({ subscription, f
              onUpdate({
                 ...subscription,
                 status: 'Past',
-                cancellationDate: new Date().toISOString()
+                cancellationDate: todayDate()
              });
              onShowToast("Subscription Cancelled");
           }

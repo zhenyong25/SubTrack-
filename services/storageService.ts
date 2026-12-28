@@ -1,6 +1,7 @@
 
 import { Subscription, BillingCycle, PaymentCard, Friend, Income, IncomeCycle, Expense } from '../types';
 import { LOAN_EXPENSE_CATEGORY, type LoanExpense } from './loanExpenses';
+import { todayDate } from './savingsGoalMath';
 
 const STORAGE_KEY = 'subtrack_data_v1';
 const STORAGE_KEY_CARDS = 'subtrack_cards_v1';
@@ -766,7 +767,7 @@ export const exportSubscriptionsToCSV = (subs: Subscription[]) => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.setAttribute('href', url);
-  link.setAttribute('download', `subtrack_export_${new Date().toISOString().split('T')[0]}.csv`);
+  link.setAttribute('download', `subtrack_export_${todayDate()}.csv`);
   link.style.visibility = 'hidden';
   document.body.appendChild(link);
   link.click();

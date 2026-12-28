@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { CurrencySelect } from './CurrencySelect';
 import { Subscription, BillingCycle, DEFAULT_CATEGORIES, CardType, PaymentCard, PaymentCardKind } from '../types';
+import { todayDate } from '../services/savingsGoalMath';
 import { X, Plus, Check, DollarSign, Loader2, Tag, CreditCard as CardIcon, Users } from 'lucide-react';
 import CardPicker from './CardPicker';
 import ServicePicker from './ServicePicker';
@@ -34,7 +35,7 @@ const AddSubscription: React.FC<AddSubscriptionProps> = ({ onSave, onCancel, ini
   const [price, setPrice] = useState('');
   const [currency, setCurrency] = useState('SGD');
   const [cycle, setCycle] = useState<BillingCycle>(BillingCycle.Monthly);
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(todayDate);
   
   // Card Selection Logic
   const [selectedCardId, setSelectedCardId] = useState('');
