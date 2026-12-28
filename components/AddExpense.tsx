@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CurrencySelect } from './CurrencySelect';
 import { Check, ChevronDown, CircleDollarSign, Loader2, Tag, X } from 'lucide-react';
 import { CashbackProgram, Expense, PaymentCard } from '../types';
@@ -14,7 +14,9 @@ import {
   saveExpenseCategories,
   saveExpenseCategoryColor,
 } from '../services/storageService';
+import { todayDate } from '../services/savingsGoalMath';
 import CardPicker from './CardPicker';
+import ExpenseNameInput from './ExpenseNameInput';
 
 interface AddExpenseProps {
   onSave: (expense: Omit<Expense, 'id'>) => void | Promise<void>;
@@ -82,7 +84,7 @@ const AddExpense: React.FC<AddExpenseProps> = ({ onSave, onCancel, initialData, 
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('SGD');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(todayDate);
   const [category, setCategory] = useState('Food');
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [newCategory, setNewCategory] = useState('');
@@ -91,11 +93,13 @@ const AddExpense: React.FC<AddExpenseProps> = ({ onSave, onCancel, initialData, 
   const [linkedCardId, setLinkedCardId] = useState('');
   const [cashbackCategoryId, setCashbackCategoryId] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const amountInput = useRef<HTMLInputElement>(null);
+  const suggestedAmount = useRef('');
 
   const linkedCard = cards.find(card => card.id === linkedCardId);
   const isCashback = isCashbackCard(linkedCard);
   const cycle = useMemo(
-    () => (isCashback && linkedCard ? getStatementCycle(date || new Date().toISOString().split('T')[0], linkedCard.statementDay) : null),
+    () => (isCashback && linkedCard ? getStatementCycle(date || todayDate(), linkedCard.statementDay) : null),
     [isCashback, linkedCard, date],
   );
   const program = useMemo(
@@ -163,6 +167,26 @@ const AddExpense: React.FC<AddExpenseProps> = ({ onSave, onCancel, initialData, 
   const selectCategory = (value: string) => {
     setCategory(value);
     setSelectedColor(getExpenseCategoryColor(value));
+  };
+
+  // Reuse a past expense's details. When editing, only the name changes.
+  const applyPastExpense = (past: Expense) => {
+    setName(past.name);
+    if (initialData) return;
+    selectCategory(past.category);
+    setLinkedCardId(cards.some(card => card.id === past.linkedCardId) ? past.linkedCardId! : '');
+    setCashbackCategoryId(past.cashbackCategoryId || '');
+    // Keep an amount the user typed, along with its currency.
+    if (!amount || amount === suggestedAmount.current) {
+      suggestedAmount.current = past.amount.toString();
+      setAmount(suggestedAmount.current);
+      setCurrency(past.currency);
+    }
+    // Select the amount so typing replaces it.
+    requestAnimationFrame(() => {
+      amountInput.current?.focus();
+      amountInput.current?.select();
+    });
   };
 
   const updateCategoryInput = (value: string) => {
@@ -236,13 +260,12 @@ const AddExpense: React.FC<AddExpenseProps> = ({ onSave, onCancel, initialData, 
         <form onSubmit={handleSubmit} className="space-y-6">
           <div>
               <label htmlFor="expense-name" className={LABEL_CLASS}>Expense name</label>
-              <input
+              <ExpenseNameInput
                 id="expense-name"
-                required
-                type="text"
                 value={name}
-                onChange={e => setName(e.target.value)}
-                placeholder="e.g. Lunch, groceries, Netflix"
+                expenses={expenses}
+                onChange={setName}
+                onPick={applyPastExpense}
                 className={FIELD_CLASS}
               />
           </div>
@@ -253,6 +276,7 @@ const AddExpense: React.FC<AddExpenseProps> = ({ onSave, onCancel, initialData, 
               <div className="relative">
                 <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary"><CircleDollarSign size={16} /></span>
                 <input
+                  ref={amountInput}
                   id="expense-amount"
                   required
                   type="number"

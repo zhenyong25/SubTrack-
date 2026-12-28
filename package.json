@@ -78,6 +78,8 @@
     "test:city": "node scripts/test-city-game.mjs",
     "test:agents": "node scripts/test-city-agents.mjs",
     "test:receivables": "node scripts/test-receivables.mjs",
+    "test:expense-suggestions": "node scripts/test-expense-suggestions.mjs",
+    "test:expense-suggestions:browser": "node scripts/test-expense-suggestions-browser.mjs",
     "test:referrals": "node scripts/test-referrals.mjs",
     "test:accounts": "node scripts/test-financial-accounts.mjs",
     "test:cardmarket": "node scripts/test-card-market.mjs",
