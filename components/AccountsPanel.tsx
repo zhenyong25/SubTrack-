@@ -99,7 +99,7 @@ function AccountCard({ item, cards, cashAccounts, accounts, busy, onViewCard, on
 
 const blankAccount = (): FinancialAccount => { const now = new Date().toISOString(); return { id: newId(), name: '', category: 'Bank', loginIds: [], cardIds: [], cashAccountIds: [], linkedAccountIds: [], createdAt: now, updatedAt: now }; };
 
-export default function AccountsPanel({ cards, cashAccounts, onViewCard }: { key?: string; cards: PaymentCard[]; cashAccounts: CashAccount[]; onViewCard: (card: PaymentCard) => void }) {
+export default function AccountsPanel({ owner = 'local', cards, cashAccounts, onViewCard }: { key?: string; owner?: string; cards: PaymentCard[]; cashAccounts: CashAccount[]; onViewCard: (card: PaymentCard) => void }) {
   const [items, setItems] = useState<FinancialAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(''); const [actionError, setActionError] = useState('');
@@ -107,6 +107,13 @@ export default function AccountsPanel({ cards, cashAccounts, onViewCard }: { key
   const [query, setQuery] = useState(''); const [category, setCategory] = useState('All');
   const [form, setForm] = useState<{ item: FinancialAccount; isNew: boolean } | null>(null);
   const [view, setView] = useState<'table' | 'cards'>(() => { try { return localStorage.getItem('subtrack_accounts_view') === 'cards' ? 'cards' : 'table'; } catch { return 'table'; } });
+  const orderKey = 'subtrack_accounts_order_v1:' + owner;
+  const [order, setOrder] = useState<string[]>(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(orderKey) || '[]');
+      return Array.isArray(ids) && ids.every(id => typeof id === 'string') ? ids : [];
+    } catch { return []; }
+  });
   const chooseView = (next: 'table' | 'cards') => { setView(next); try { localStorage.setItem('subtrack_accounts_view', next); } catch { /* storage blocked */ } };
   const newRowName = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
@@ -166,13 +173,25 @@ export default function AccountsPanel({ cards, cashAccounts, onViewCard }: { key
 
   const categories = useMemo(() => [...new Set(items.map(item => item.category))].sort(), [items]);
   const activeCategory = categories.includes(category) ? category : 'All';
-  const visible = sortAccounts(items).filter(item => (activeCategory === 'All' || item.category === activeCategory) && accountMatches(item, query, [
+  const alphabetical = sortAccounts(items);
+  const positions = new Map(order.map((id, index) => [id, index]));
+  const ordered = [...alphabetical].sort((a, b) =>
+    (positions.get(a.id) ?? order.length) - (positions.get(b.id) ?? order.length)
+    || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const visible = (view === 'table' ? ordered : alphabetical).filter(item => (activeCategory === 'All' || item.category === activeCategory) && accountMatches(item, query, [
     ...cards.filter(card => item.cardIds.includes(card.id)).map(cardLabel),
     ...cashAccounts.filter(account => item.cashAccountIds.includes(account.id)).map(account => account.name),
     ...relatedAccounts(item, items).map(other => other.name),
   ]));
-  // Rows stay in the order they were added, so renaming one doesn't move it.
-  const rows = [...visible].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const reorder = (ids: string[]) => {
+    // Replace only visible slots so filtered-out accounts keep their positions.
+    const moved = new Set(ids);
+    let index = 0;
+    const next = ordered.map(item => moved.has(item.id) ? ids[index++] : item.id);
+    setOrder(next);
+    try { localStorage.setItem(orderKey, JSON.stringify(next)); }
+    catch { setActionError('Could not save the row order on this device.'); }
+  };
   const add = () => { if (view === 'table') newRowName.current?.focus(); else setForm({ item: blankAccount(), isNew: true }); };
   const remove = async (item: FinancialAccount) => {
     if (!confirm(`Delete “${item.name}” from your accounts?`)) return;
@@ -204,7 +223,7 @@ export default function AccountsPanel({ cards, cashAccounts, onViewCard }: { key
         </>}
         {view === 'table' ? <>
           {items.length > 0 && !visible.length && <p className="text-sm text-secondary">No accounts match this search.</p>}
-          <AccountsTable items={rows} cards={cards} cashAccounts={cashAccounts} accounts={items} busyId={busyId} failures={failures} defaultCategory={activeCategory === 'All' ? 'Bank' : activeCategory} nameRef={newRowName}
+          <AccountsTable items={visible} onReorder={reorder} cards={cards} cashAccounts={cashAccounts} accounts={items} busyId={busyId} failures={failures} defaultCategory={activeCategory === 'All' ? 'Bank' : activeCategory} nameRef={newRowName}
             onAdd={addRow} onChange={editRow} onRetry={queueSave} onOpen={item => setForm({ item, isNew: false })} onDelete={item => void remove(item)} />
         </> : visible.length ? <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {visible.map(item => <AccountCard key={item.id} item={item} cards={cards} cashAccounts={cashAccounts} accounts={items} busy={busyId === item.id} onViewCard={onViewCard} onEdit={() => setForm({ item, isNew: false })} onDelete={() => void remove(item)} />)}

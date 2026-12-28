@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, CreditCard, Eye, EyeOff, Landmark, Link2, Loader2, Maximize2, Plus, Trash2, X } from 'lucide-react';
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { GripVertical, Check, Copy, CreditCard, Eye, EyeOff, Landmark, Link2, Loader2, Maximize2, Plus, Trash2, X } from 'lucide-react';
 import type { CashAccount, FinancialAccount, PaymentCard } from '../types';
 import { ACCOUNT_CATEGORIES, maskValue, MAX_LOGIN_IDS, relatedAccounts } from '../services/financialAccountService';
 import { AccountTagPicker, cardLabel, Popover, tagClass, useReveal } from './AccountParts';
@@ -69,6 +72,8 @@ interface Links { cards: PaymentCard[]; cashAccounts: CashAccount[]; accounts: F
 function AccountRow({ item, cards, cashAccounts, accounts, deleting, failed, onChange, onRetry, onOpen, onDelete }: Links & {
   key?: string; item: FinancialAccount; deleting: boolean; failed?: string; onChange: (patch: Partial<FinancialAccount>) => void; onRetry: () => void; onOpen: () => void; onDelete: () => void;
 }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
+    useSortable({ id: item.id, disabled: deleting });
   const [tagging, setTagging] = useState(false);
   const tagButton = useRef<HTMLButtonElement>(null);
   const [addingId, setAddingId] = useState(false);
@@ -79,10 +84,16 @@ function AccountRow({ item, cards, cashAccounts, accounts, deleting, failed, onC
   ];
   const setId = (index: number, value: string) => onChange({ loginIds: item.loginIds.map((other, i) => i === index ? value : other) });
   return <>
-    <tr className={deleting ? 'opacity-50' : undefined}>
+    <tr ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={isDragging ? 'relative z-20 bg-surface shadow-lg outline outline-2 outline-primary' : deleting ? 'opacity-50' : undefined}>
       <th scope="row" className={`${cell} bg-surface text-left font-normal sm:sticky sm:left-0 sm:z-10`}>
         <div className="flex items-start gap-1">
-          <span className="ml-1 mt-1 flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-white p-0.5"><ReferralLogo app={item.name} /></span>
+          <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} disabled={deleting}
+            aria-label={`Reorder ${item.name}`} title="Drag to reorder, or press Space and use the arrow keys"
+            className="flex h-8 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-secondary/60 hover:bg-primary/10 hover:text-primary focus-visible:text-primary active:cursor-grabbing">
+            <GripVertical size={16} aria-hidden="true" />
+          </button>
+          <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-white p-0.5"><ReferralLogo app={item.name} /></span>
           <div className="min-w-0 flex-1 font-semibold"><EditableCell value={item.name} label={`${item.name} name`} maxLength={80} disabled={deleting} onSave={name => { if (name.trim()) onChange({ name }); }} /></div>
         </div>
         {failed && <p role="alert" className="px-2 pb-1 text-[11px] text-red-500">Not saved: {failed} <button type="button" onClick={onRetry} className="font-bold underline">Retry</button></p>}
@@ -145,25 +156,41 @@ function NewRow({ defaultCategory, nameRef, onAdd }: { defaultCategory: string; 
   </tr>;
 }
 
-export default function AccountsTable({ items, cards, cashAccounts, accounts, busyId, failures, defaultCategory, nameRef, onAdd, onChange, onRetry, onOpen, onDelete }: Links & {
-  items: FinancialAccount[]; busyId: string; failures: Record<string, string>; defaultCategory: string; nameRef: React.RefObject<HTMLInputElement>;
+export default function AccountsTable({ items, onReorder, cards, cashAccounts, accounts, busyId, failures, defaultCategory, nameRef, onAdd, onChange, onRetry, onOpen, onDelete }: Links & {
+  items: FinancialAccount[]; onReorder: (ids: string[]) => void; busyId: string; failures: Record<string, string>; defaultCategory: string; nameRef: React.RefObject<HTMLInputElement>;
   onAdd: (draft: AccountDraft) => void; onChange: (id: string, patch: Partial<FinancialAccount>) => void; onRetry: (id: string) => void; onOpen: (item: FinancialAccount) => void; onDelete: (item: FinancialAccount) => void;
 }) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const ids = items.map(item => item.id);
   return <div>
-    <div className="relative overflow-x-auto rounded-2xl border border-border bg-surface">
-      <table className="w-full min-w-[1080px] table-fixed border-separate border-spacing-0">
-        <colgroup><col className="w-[19%]" /><col className="w-[11%]" /><col className="w-[18%]" /><col className="w-[15%]" /><col className="w-[17%]" /><col /><col className="w-[76px]" /></colgroup>
-        <thead><tr className="text-left text-xs text-secondary">
-          {['Account', 'Category', 'User ID / account number', 'Password', 'Tags', 'Remarks'].map((name, index) => <th key={name} scope="col" className={`border-b border-r border-border bg-surface px-3 py-2.5 font-semibold ${index ? '' : 'sm:sticky sm:left-0 sm:z-10'}`}>{name}</th>)}
-          <th scope="col" className="border-b border-border"><span className="sr-only">Actions</span></th>
-        </tr></thead>
-        <tbody>
-          {items.map(item => <AccountRow key={item.id} item={item} cards={cards} cashAccounts={cashAccounts} accounts={accounts} deleting={busyId === item.id} failed={failures[item.id]}
-            onChange={patch => onChange(item.id, patch)} onRetry={() => onRetry(item.id)} onOpen={() => onOpen(item)} onDelete={() => onDelete(item)} />)}
-          <NewRow defaultCategory={defaultCategory} nameRef={nameRef} onAdd={onAdd} />
-        </tbody>
-      </table>
-    </div>
-    <p className="mt-2 px-1 text-[11px] text-secondary">Type in the last row and press Enter to add it. Click any cell to edit; changes save when you leave the cell. Passwords are hidden but not encrypted, so use a hint or dummy value.</p>
+    <DndContext sensors={sensors} collisionDetection={closestCenter}
+      modifiers={[({ transform }) => ({ ...transform, x: 0 })]}
+      onDragEnd={({ active, over }) => {
+        if (!over || active.id === over.id) return;
+        const from = ids.indexOf(String(active.id));
+        const to = ids.indexOf(String(over.id));
+        if (from >= 0 && to >= 0) onReorder(arrayMove(ids, from, to));
+      }}>
+      <div className="relative overflow-x-auto rounded-2xl border border-border bg-surface">
+        <table className="w-full min-w-[1080px] table-fixed border-separate border-spacing-0">
+          <colgroup><col className="w-[19%]" /><col className="w-[11%]" /><col className="w-[18%]" /><col className="w-[15%]" /><col className="w-[17%]" /><col /><col className="w-[76px]" /></colgroup>
+          <thead><tr className="text-left text-xs text-secondary">
+            {['Account', 'Category', 'User ID / account number', 'Password', 'Tags', 'Remarks'].map((name, index) => <th key={name} scope="col" className={`border-b border-r border-border bg-surface px-3 py-2.5 font-semibold ${index ? '' : 'sm:sticky sm:left-0 sm:z-10'}`}>{name}</th>)}
+            <th scope="col" className="border-b border-border"><span className="sr-only">Actions</span></th>
+          </tr></thead>
+          <tbody>
+            <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+              {items.map(item => <AccountRow key={item.id} item={item} cards={cards} cashAccounts={cashAccounts} accounts={accounts} deleting={busyId === item.id} failed={failures[item.id]}
+                onChange={patch => onChange(item.id, patch)} onRetry={() => onRetry(item.id)} onOpen={() => onOpen(item)} onDelete={() => onDelete(item)} />)}
+            </SortableContext>
+            <NewRow defaultCategory={defaultCategory} nameRef={nameRef} onAdd={onAdd} />
+          </tbody>
+        </table>
+      </div>
+    </DndContext>
+    <p className="mt-2 px-1 text-[11px] text-secondary">Drag the six dots to reorder rows. Type in the last row and press Enter to add it. Click any cell to edit; changes save when you leave the cell. Passwords are hidden but not encrypted, so use a hint or dummy value.</p>
   </div>;
 }

@@ -91,7 +91,7 @@ const CardsTab: React.FC<CardsTabProps> = ({ ownerKey = 'local', cards, cashAcco
       </div>
 
       {/* Cards don't record a country, so your base currency decides which list they're matched in. */}
-      {view === 'accounts' ? <AccountsPanel key={ownerKey} cards={cards} cashAccounts={cashAccounts} onViewCard={onViewCard} /> : view === 'board' ? <CardPlanningBoard key={ownerKey} owner={ownerKey} ownCards={cards} baseCurrency={baseCurrency} /> : view !== 'mine' ? <CreditCardMarket country={view} ownCardNames={baseCurrency === (view === 'sg' ? 'MYR' : 'SGD') ? [] : ownCardNames} /> : (<>
+      {view === 'accounts' ? <AccountsPanel key={ownerKey} owner={ownerKey} cards={cards} cashAccounts={cashAccounts} onViewCard={onViewCard} /> : view === 'board' ? <CardPlanningBoard key={ownerKey} owner={ownerKey} ownCards={cards} baseCurrency={baseCurrency} /> : view !== 'mine' ? <CreditCardMarket country={view} ownCardNames={baseCurrency === (view === 'sg' ? 'MYR' : 'SGD') ? [] : ownCardNames} /> : (<>
       <div className="cards-overview bg-gradient-to-br from-[#1f2a44] via-[#18233a] to-[#11182b] rounded-2xl border border-white/5 p-5 shadow-[0_20px_60px_-30px_rgba(59,130,246,0.45)] text-white">
         <div className="flex flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
